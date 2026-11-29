@@ -63,7 +63,9 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
 		s.zone = zone
 		s.start = time.Date(2026, 12, 1, 0, 0, 0, 0, zone)
 		s.end = s.start.AddDate(0, 1, 0)
-		s.galleryEnd = s.end.AddDate(0, 0, 7)
+		// The tree stays viewable until January 15 inclusive; watering itself
+		// stops at the end of December because mutations require the active phase.
+		s.galleryEnd = s.end.AddDate(0, 0, 15)
 		s.expiry = s.end.AddDate(0, 1, 0)
 		now := s.now()
 		if !now.Before(s.expiry) {
@@ -112,7 +114,26 @@ func (s *Service) phase(now time.Time) Phase {
 }
 
 func (s *Service) Support() Support {
-	return Support{APIVersion: APIVersion, Season: Season, Phase: s.phase(s.now())}
+	now := s.now()
+	result := Support{APIVersion: APIVersion, Season: Season, Phase: s.phase(now)}
+	var end time.Time
+	switch result.Phase {
+	case Upcoming:
+		end = s.start
+	case Active:
+		end = s.end
+	case Gallery:
+		end = s.galleryEnd
+	}
+	if !end.IsZero() {
+		// Round up so a client does not refresh before the server switches phase.
+		remaining := end.Sub(now)
+		result.PhaseEndsInMs = remaining.Milliseconds()
+		if remaining%time.Millisecond != 0 {
+			result.PhaseEndsInMs++
+		}
+	}
+	return result
 }
 
 func (s *Service) Zone() string { return s.zone.String() }

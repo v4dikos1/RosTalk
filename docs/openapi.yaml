@@ -144,13 +144,18 @@ components:
           description: Plaintext token, present only in the 201 reply to POST /tokens.
     NewYearSupport:
       type: object
-      required: [apiVersion, season, phase]
+      required: [apiVersion, season, phase, phaseEndsInMs]
       properties:
         apiVersion: { type: integer, enum: [1] }
         season: { type: string, example: '2026-12' }
         phase:
           type: string
           enum: [upcoming, active, gallery, closed]
+        phaseEndsInMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Milliseconds until the next phase according to the server clock. Zero when closed.
     NewYearPlacement:
       type: object
       additionalProperties: false
@@ -805,7 +810,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/NewYearSupport' }
-              example: { apiVersion: 1, season: '2026-12', phase: active }
+              example: { apiVersion: 1, season: '2026-12', phase: active, phaseEndsInMs: 86400000 }
         '400': { $ref: '#/components/responses/NewYearBadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

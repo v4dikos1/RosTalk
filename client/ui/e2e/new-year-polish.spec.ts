@@ -20,11 +20,10 @@ for (const width of [1280, 640]) {
     const dialog = page.getByTestId("new-year-game");
     await expect(page.locator(".ny-day")).toHaveCount(31);
     await dialog.screenshot({ path: info.outputPath(`calendar-${width}.png`), animations: "disabled" });
-    await page.getByRole("tab", { name: "Reel" }).click();
+    await page.getByRole("button", { name: "Prize reel" }).click();
     await page.getByRole("button", { name: "Open for 6 flakes" }).click();
     await expect(page.getByText(/You received:/)).toBeVisible();
     await dialog.screenshot({ path: info.outputPath(`reel-${width}.png`), animations: "disabled" });
-    await page.getByRole("tab", { name: "Tree" }).click();
     await dialog.screenshot({ path: info.outputPath(`editor-${width}.png`), animations: "disabled" });
     await game(page, { kind: "peer", userId: 11, nickname: "Anya" });
     await expect(page.locator(".ny-placement")).toHaveCount(1);

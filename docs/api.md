@@ -243,7 +243,7 @@ object. Successful responses are JSON with status 200 and
 
 | Method and suffix | Request | Success |
 |---|---|---|
-| GET `/support` | Empty | `apiVersion: 1`, `season: "2026-12"`, current `phase` |
+| GET `/support` | Empty | `apiVersion: 1`, `season: "2026-12"`, current `phase`, and `phaseEndsInMs` according to the server clock (zero when closed) |
 | GET `/me` | Empty | State, with empty progress when the caller has yet to enroll |
 | PUT `/me/enrollment` | `{}` | State after idempotent enrollment |
 | POST `/me/claim` | `{"day":"2026-12-01"}` | `{itemId, state}` after claiming one water and one catalog item |
@@ -253,13 +253,15 @@ object. Successful responses are JSON with status 200 and
 | GET `/trees/{id}` | Canonical positive decimal user ID up to signed 64-bit max | `{tree: {growthDays, background, placements}}` or `{tree: null}` |
 
 The season is active from local midnight December 1 until local midnight
-January 1, then in read-only gallery mode through January 7. Before the
-season, support and state report `upcoming`. After the gallery, support
-reports `closed`. Claims and water use the current server day and allow one
-of each per day. The state includes `zone`, `day`, `nextDayAt`, balances,
-growth, claims, watered days, inventory, layout, unlocked backgrounds and
-the latest 20 ledger entries. Times are UTC RFC3339 and day keys are local
-ISO dates.
+January 1, then in read-only gallery mode through January 15. Before the
+season, support and state report `upcoming`, and the client neither offers
+nor opens the tree: it appears exactly on December 1 in the season zone.
+Watering and claiming need the active phase, so they end with December.
+After the gallery, support reports `closed`. Claims and water use the current
+server day and allow one of each per day. The state includes `zone`, `day`,
+`nextDayAt`, balances, growth, claims, watered days, inventory, layout,
+unlocked backgrounds and the latest 20 ledger entries. Times are UTC RFC3339
+and day keys are local ISO dates.
 
 Enrollment enables activity accrual even when the client closes or disables
 the plugin. Qualifying five-minute voice checkpoints earn 2 flakes up to

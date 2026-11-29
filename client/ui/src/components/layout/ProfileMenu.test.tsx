@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -61,6 +61,18 @@ describe("ProfileMenu", () => {
     await userEvent.click(screen.getByTestId("profile-menu-settings"));
     expect(useAppStore.getState().settingsOpen).toBe(true);
     expect(useAppStore.getState().settingsSection).toBe("general");
+  });
+
+  it("offers the user's tree in the gallery and hides it before December", async () => {
+    await i18n.changeLanguage("en");
+    useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled" });
+    useAppStore.setState({ newYearPhase: "upcoming", newYearTarget: null });
+    render(<ProfileMenu />);
+    await userEvent.click(screen.getByTestId("profile-panel"));
+    expect(screen.queryByText("Open tree")).toBeNull();
+    act(() => useAppStore.getState().setNewYearPhase("gallery"));
+    await userEvent.click(screen.getByText("Open tree"));
+    expect(useAppStore.getState().newYearTarget).toEqual({ kind: "self" });
   });
 
   it("opens the saved-server list for switching", async () => {

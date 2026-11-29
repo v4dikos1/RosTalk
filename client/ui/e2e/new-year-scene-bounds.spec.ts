@@ -12,7 +12,6 @@ test("ornaments remain bounded and individually selectable as the tree grows", a
   await page.waitForFunction(() => "nyFixture" in window);
   for (const growthDays of [0, 1, 8, 16, 24, 31]) {
     await page.evaluate((days) => (window as unknown as FixtureWindow).nyFixture.mount({ state: { growthDays: days, inventory: [{ itemId: "ball-red", qty: 1 }, { itemId: "ball-blue", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 460, y: 600, scale: 100, rotation: 45 }, { itemId: "ball-blue", x: 540, y: 600, scale: 140, rotation: -45 }] } } }), growthDays);
-    await page.getByRole("tab", { name: "Tree" }).click();
     const stage = growthDays === 31 ? "tree-base" : `stage-${growthDays === 0 ? 0 : growthDays === 1 ? 1 : growthDays === 8 ? 2 : growthDays === 16 ? 3 : 4}`;
     await expect(page.locator(".ny-tree-image")).toHaveAttribute("src", new RegExp(`${stage}.*\\.webp`));
     const crown = page.locator(".ny-crown");

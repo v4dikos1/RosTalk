@@ -86,7 +86,6 @@ describe("GameRoot calendar", () => {
     expect(screen.getByTestId("ny-water")).toHaveTextContent("2");
     await user.click(screen.getByRole("button", { name: "Water the tree" }));
     await waitFor(() => expect(screen.getByTestId("ny-water")).toHaveTextContent("1"));
-    expect(screen.getByTestId("ny-growth")).toHaveTextContent("1 / 31");
     expect(screen.getByRole("button", { name: "Water the tree" })).toBeDisabled();
     expect(screen.getByText("The tree is already watered today.")).toBeInTheDocument();
   });
@@ -110,9 +109,35 @@ describe("GameRoot calendar", () => {
     server = new FakeServer(makeState({ phase: "upcoming", day: "", enrolled: false }));
     vi.stubGlobal("fetch", server.fetch);
     mount();
-    expect(await screen.findByText("Until December 1 · calendar preview")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Claim reward" })).toBeNull();
+    expect(await screen.findByTestId("ny-before-start")).toHaveTextContent("The tree appears on December 1");
+    expect(screen.queryByRole("group", { name: "Calendar" })).toBeNull();
     expect(server.count("PUT", "/me/enrollment")).toBe(0);
+  });
+
+  it("resets a saved tree as a draft, then restores the saved tree when gallery opens", async () => {
+    const saved = { itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 };
+    server.state = makeState({ inventory: [{ itemId: saved.itemId, qty: 1 }], layout: { version: 3, background: "dusk", placements: [saved] } });
+    mount();
+    const reset = await screen.findByRole("button", { name: "Reset" });
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    await userEvent.click(reset);
+    expect(screen.queryByRole("button", { name: /^Red bauble$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(server.count("PUT", "/me/layout")).toBe(0);
+
+    server.state.phase = "gallery";
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset" })).toBeNull());
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "New Year tree" })).getByRole("img", { name: "Red bauble" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Red bauble.*0.*1/ })).toBeDisabled();
+    expect(server.state.layout.placements).toEqual([saved]);
+
+    server.state.phase = "closed";
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByTestId("ny-fatal")).toHaveTextContent("The event is over.");
+    expect(screen.queryByRole("img", { name: "Red bauble" })).toBeNull();
+    expect(screen.queryByTestId("ny-day-detail")).toBeNull();
   });
 
   it("shows the current day and no history for an empty calendar", async () => {

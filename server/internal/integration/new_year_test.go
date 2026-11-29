@@ -122,8 +122,8 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 	set(day)
 	support := call("GET", "/support", memberToken, "")
 	if got := eventDecode[newyear.Support](t, support); got != (newyear.Support{
-		APIVersion: 1, Season: "2026-12", Phase: newyear.Active,
-	}) || len(support.body) != 3 || len(support.raw) >= 256 {
+		APIVersion: 1, Season: "2026-12", Phase: newyear.Active, PhaseEndsInMs: ((31*24 - 12) * time.Hour).Milliseconds(),
+	}) || len(support.body) != 4 || len(support.raw) >= 256 {
 		t.Fatalf("unexpected support response: %s", support.raw)
 	}
 	if got := call("GET", adminTree, memberToken, ""); got.status != 200 || string(got.raw) != "{\"tree\":null}\n" {
@@ -235,9 +235,18 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 	}
 	expectEvent(t, call("GET", "/support", adminToken, ""), 401, "unauthenticated")
 
-	set(eventTime(time.January, 8))
-	if got := eventDecode[newyear.Support](t, call("GET", "/support", memberToken, "")); got.Phase != newyear.Closed {
-		t.Fatalf("support phase = %q, want closed", got.Phase)
+	galleryEnd := time.Date(2027, time.January, 16, 0, 0, 0, 0, time.UTC)
+	set(galleryEnd.Add(-time.Millisecond))
+	if got := eventDecode[newyear.Support](t, call("GET", "/support", memberToken, "")); got.Phase != newyear.Gallery || got.PhaseEndsInMs != 1 {
+		t.Fatalf("support at the end of January 15 = %+v, want gallery with 1 ms left", got)
+	}
+	if got := eventDecode[newyear.State](t, call("GET", "/me", memberToken, "")); got.Phase != newyear.Gallery || got.Day != "2027-01-15" || !got.Enrolled {
+		t.Fatalf("state at the end of January 15 = %+v, want enrolled gallery", got)
+	}
+
+	set(galleryEnd)
+	if got := eventDecode[newyear.Support](t, call("GET", "/support", memberToken, "")); got.Phase != newyear.Closed || got.PhaseEndsInMs != 0 {
+		t.Fatalf("support at the start of January 16 = %+v, want closed with no deadline", got)
 	}
 	expectEvent(t, call("GET", "/me", memberToken, ""), 409, "event_closed")
 }

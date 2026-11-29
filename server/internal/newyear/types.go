@@ -36,9 +36,10 @@ const (
 )
 
 type Support struct {
-	APIVersion int    `json:"apiVersion"`
-	Season     string `json:"season"`
-	Phase      Phase  `json:"phase"`
+	APIVersion    int    `json:"apiVersion"`
+	Season        string `json:"season"`
+	Phase         Phase  `json:"phase"`
+	PhaseEndsInMs int64  `json:"phaseEndsInMs"`
 }
 
 type State struct {

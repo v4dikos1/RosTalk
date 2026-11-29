@@ -1,4 +1,3 @@
-import { Check } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -65,6 +64,7 @@ export function formatMoment(iso: string, locale: ArtLocale, zone: string): stri
 
 const HISTORY_KINDS = ["chat", "voice", "spin", "duplicate"];
 
+/** The floating calendar card: 31 doors, the selected day and the two daily actions. */
 export function Calendar({ state, busy, locale, lastClaim, onClaim, onWater }: {
   state: GameState;
   busy: Operation | null;
@@ -84,54 +84,62 @@ export function Calendar({ state, busy, locale, lastClaim, onClaim, onWater }: {
   const canClaim = active && state.enrolled && selected.status === "today" && busy === null;
   const waterBlocker = !active ? "readOnly" : !state.enrolled ? "notEnrolled" : wateredToday ? "wateredToday" : state.water < 1 ? "noWater" : null;
   const status = (cell: CalendarDay) => t(`status.${cell.status}`);
+  const reward = selected.itemId ? itemName(selected.itemId, locale) : "";
 
-  return <div className="ny-calendar">
-    <p className="ny-calendar-context">{state.phase === "upcoming" ? t("calendar.preview") : todayCell ? `${formatDay(todayCell.iso, locale)} · ${status(todayCell)}` : t(`phase.${state.phase}`)}</p>
-    <div className="ny-calendar-layout">
-      <section aria-labelledby="ny-days-title">
-        <h3 id="ny-days-title" className="ny-heading">{t("calendar.title")}</h3>
-        <div className="ny-grid" role="group" aria-label={t("calendar.title")}>
-          {weekdays.map((name) => <span key={name} className="ny-weekday" aria-hidden="true">{name}</span>)}
-          {Array.from({ length: firstOffset(state.season) }, (_, index) => <span key={`gap-${index}`} aria-hidden="true" />)}
-          {days.map((cell) => <Button variant="ghost" key={cell.iso} className="ny-day" data-status={cell.status} data-today={cell.isToday || undefined}
-            aria-pressed={cell.iso === selected.iso} aria-current={cell.isToday ? "date" : undefined}
-            aria-label={t("calendar.dayLabel", { date: formatDay(cell.iso, locale), status: status(cell), watered: cell.watered ? t("calendar.wateredSuffix") : "" })}
-            onClick={() => setPicked(cell.iso)}>
-            <span className="ny-day-number" aria-hidden="true">{cell.day}</span>
-            {cell.itemId && <span className="ny-day-item" aria-hidden="true"><Ornament itemId={cell.itemId} locale={locale} /></span>}{cell.status === "claimed" && <Check className="ny-day-stamp" size={12} aria-hidden="true" />}
-          </Button>)}
-        </div>
-      </section>
-      <section aria-labelledby="ny-tree-title">
-        <div className="ny-detail" data-testid="ny-day-detail">
-          <h4>{formatDay(selected.iso, locale)}</h4>
-          <p>{status(selected)}{selected.watered ? ` · ${t("calendar.watered")}` : ""}</p>
-          {selected.itemId
-            ? <p className="ny-reward"><span className="ny-reward-art"><Ornament itemId={selected.itemId} locale={locale} /></span><span>{t("detail.reward", { item: itemName(selected.itemId, locale) })}<br /><span className={`ny-rarity-text ny-rarity-${rarityOf(selected.itemId) ?? "common"}`}>{rarityOf(selected.itemId) ? t(`rarity.${rarityOf(selected.itemId)}`) : t("detail.unknownRarity")}</span></span></p>
-            : <p>{t(`detail.${selected.status}`)}</p>}
-        </div>
-        <div role="status" aria-live="polite" className="ny-live">{lastClaim ? t("calendar.claimed", { item: itemName(lastClaim, locale) }) : ""}</div>
-        <h3 id="ny-tree-title" className="ny-heading">{t("tree.title")}</h3>
-        <div className="ny-ledger"><p className="ny-growth" data-testid="ny-growth">{t("tree.growth", { days: state.growthDays, total: SEASON_DAYS })}</p>
-          <dl className="ny-stats"><div><dt>{t("tree.water")}</dt><dd data-testid="ny-water">{state.water}</dd></div><div><dt>{t("tree.flakes")}</dt><dd data-testid="ny-flakes">{state.flakes}</dd></div></dl>
-        </div>
-        <div className="ny-progress" role="progressbar" aria-label={t("tree.growthLabel")} aria-valuemin={0} aria-valuemax={SEASON_DAYS} aria-valuenow={state.growthDays}>
-          <span style={{ width: `${Math.min(100, (state.growthDays / SEASON_DAYS) * 100)}%` }} />
-        </div>
-        <Button variant="secondary" onClick={onWater} disabled={waterBlocker !== null || busy !== null}>{busy === "water" ? t("tree.watering") : t("tree.waterAction")}</Button>
-        {waterBlocker && <p className="ny-hint">{t(`blockers.${waterBlocker}`)}</p>}
-        <h4 className="ny-heading">{t("history.title")}</h4>
-        {state.history.length === 0
-          ? <p className="ny-hint">{t("history.empty")}</p>
-          : <ul className="ny-history" data-testid="ny-history">
-            {state.history.map((entry, index) => <li key={`${entry.at}-${index}`}>
-              <span>{t(`history.kind.${HISTORY_KINDS.includes(entry.kind) ? entry.kind : "other"}`)}</span>
-              <time dateTime={entry.at}>{formatMoment(entry.at, locale, state.zone)}</time>
-              <strong>{entry.delta > 0 ? `+${entry.delta}` : entry.delta}</strong>
-            </li>)}
-          </ul>}
-      </section>
+  return <aside className="ny-card ny-card-cal" aria-labelledby="ny-calendar-title">
+    <header className="ny-card-h">
+      <h3 id="ny-calendar-title">{t("calendar.title")}</h3>
+      <span>{state.phase === "upcoming" ? t("calendar.preview") : todayCell ? formatDay(todayCell.iso, locale) : t(`phase.${state.phase}`)}</span>
+    </header>
+
+    <div className="ny-grid" role="group" aria-label={t("calendar.title")}>
+      {weekdays.map((name) => <span key={name} className="ny-weekday" aria-hidden="true">{name}</span>)}
+      {Array.from({ length: firstOffset(state.season) }, (_, index) => <span key={`gap-${index}`} aria-hidden="true" />)}
+      {days.map((cell) => <Button variant="ghost" key={cell.iso} className="ny-day" data-status={cell.status} data-today={cell.isToday || undefined}
+        aria-pressed={cell.iso === selected.iso} aria-current={cell.isToday ? "date" : undefined}
+        aria-label={t("calendar.dayLabel", { date: formatDay(cell.iso, locale), status: status(cell), watered: cell.watered ? t("calendar.wateredSuffix") : "" })}
+        onClick={() => setPicked(cell.iso)}>
+        <span className="ny-day-number" aria-hidden="true">{cell.day}</span>
+        {cell.itemId && <span className="ny-day-item" aria-hidden="true"><Ornament itemId={cell.itemId} locale={locale} /></span>}
+      </Button>)}
     </div>
-    {selected.status === "today" && active && <div className="ny-claim-dock"><Button className="ny-claim" onClick={onClaim} disabled={!canClaim}>{busy === "claim" ? t("calendar.claiming") : t("calendar.claim")}</Button>{!state.enrolled && <p className="ny-hint">{t("blockers.notEnrolled")}</p>}</div>}
-  </div>;
+
+    <dl className="ny-stats">
+      <div><dt>{t("tree.water")}</dt><dd data-testid="ny-water">{state.water}</dd></div>
+      <div><dt>{t("tree.flakes")}</dt><dd data-testid="ny-flakes">{state.flakes}</dd></div>
+    </dl>
+
+    <div className="ny-day-detail" data-testid="ny-day-detail">
+      <b>{formatDay(selected.iso, locale)} · {status(selected)}{selected.watered ? ` · ${t("calendar.watered")}` : ""}</b>
+      {selected.itemId
+        ? <span className="ny-day-reward"><Ornament itemId={selected.itemId} locale={locale} />{t("detail.reward", { item: reward })}
+          {rarityOf(selected.itemId) && <span className={`ny-rarity-text ny-rarity-${rarityOf(selected.itemId)}`}>{t(`rarity.${rarityOf(selected.itemId)}`)}</span>}</span>
+        : <p>{t(`detail.${selected.status}`)}</p>}
+    </div>
+
+    <div role="status" aria-live="polite" className="ny-live">{lastClaim ? t("calendar.claimed", { item: itemName(lastClaim, locale) }) : ""}</div>
+
+    <div className="ny-card-actions">
+      <Button variant="secondary" onClick={onWater} disabled={waterBlocker !== null || busy !== null}>{busy === "water" ? t("tree.watering") : t("tree.waterAction")}</Button>
+      {selected.isToday && active && <div className="ny-action-slot">
+        {selected.itemId
+          ? <span className="ny-action-note">{t("calendar.claimedShort")}</span>
+          : <Button className="ny-claim" onClick={onClaim} disabled={!canClaim}>{busy === "claim" ? t("calendar.claiming") : t("calendar.claim")}</Button>}
+      </div>}
+    </div>
+    {waterBlocker && <p className="ny-hint">{t(`blockers.${waterBlocker}`)}</p>}
+
+    <details className="ny-ledger">
+      <summary>{t("history.title")}</summary>
+      {state.history.length === 0
+        ? <p className="ny-hint">{t("history.empty")}</p>
+        : <ul className="ny-history" data-testid="ny-history">
+          {state.history.map((entry, index) => <li key={`${entry.at}-${index}`}>
+            <span>{t(`history.kind.${HISTORY_KINDS.includes(entry.kind) ? entry.kind : "other"}`)}</span>
+            <time dateTime={entry.at}>{formatMoment(entry.at, locale, state.zone)}</time>
+            <strong>{entry.delta > 0 ? `+${entry.delta}` : entry.delta}</strong>
+          </li>)}
+        </ul>}
+    </details>
+  </aside>;
 }

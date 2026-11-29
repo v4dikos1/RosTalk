@@ -11,17 +11,18 @@ test("keyboard placement and public tree", async ({ page }, testInfo) => {
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
   await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { inventory: [{ itemId: "ball-red", qty: 1 }] } }));
-  await page.getByRole("tab", { name: "Tree" }).click();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("before.png"), animations: "disabled" });
   const item = page.getByRole("button", { name: /Red bauble/ });
   await item.click(); await item.focus(); await page.keyboard.press("Enter");
   await expect(page.locator(".ny-placement")).toHaveCount(1);
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("editor.png"), animations: "disabled" });
+  await page.getByText("Flake history").click();
+  await expect(page.getByText("No changes yet.")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await expect(page.locator(".ny-shelf")).toBeFocused();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("saved.png"), animations: "disabled" });
-  await page.getByRole("tab", { name: "Calendar" }).click();
-  await page.getByRole("tab", { name: "Tree" }).click();
+  await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.locator(".ny-placement")).toHaveCount(1);
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("reopened.png"), animations: "disabled" });
   await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ target: { kind: "peer", userId: 11, nickname: "Test" } }));
@@ -29,13 +30,40 @@ test("keyboard placement and public tree", async ({ page }, testInfo) => {
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("peer.png"), animations: "disabled" });
 });
+
+test("arrow and Delete target the ornament reached by Tab", async ({ page }, testInfo) => {
+  await page.goto("http://127.0.0.1:1431/");
+  await page.evaluate(() => { document.body.innerHTML = ""; });
+  await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
+  await page.waitForFunction(() => "nyFixture" in window);
+  await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: {
+    inventory: [{ itemId: "ball-red", qty: 1 }, { itemId: "ball-blue", qty: 1 }],
+    layout: { version: 3, background: "dusk", placements: [
+      { itemId: "ball-red", x: 440, y: 600, scale: 100, rotation: 0 },
+      { itemId: "ball-blue", x: 540, y: 600, scale: 100, rotation: 0 },
+    ] },
+  } }));
+  const red = page.getByRole("button", { name: "Red bauble", exact: true });
+  const blue = page.getByRole("button", { name: "Blue bauble", exact: true });
+  await red.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(blue).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(blue).toHaveAttribute("style", /left: 55%/);
+  await expect(red).toHaveAttribute("style", /left: 44%/);
+  await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("keyboard-blue.png"), animations: "disabled" });
+  await page.keyboard.press("Delete");
+  await expect(blue).toHaveCount(0);
+  await expect(red).toHaveAttribute("style", /left: 44%/);
+});
 test("reel reveals the receipt", async ({ page }, testInfo) => {
   await page.goto("http://127.0.0.1:1431/");
   await page.evaluate(() => { document.body.innerHTML = ""; });
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
   await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { flakes: 6 } }));
-  await page.getByRole("tab", { name: "Reel" }).click();
+  await page.getByRole("button", { name: "Prize reel" }).click();
   await page.getByRole("button", { name: "Open for 6 flakes" }).click();
   await expect(page.getByText(/You received:/)).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("reel.png"), animations: "disabled" });

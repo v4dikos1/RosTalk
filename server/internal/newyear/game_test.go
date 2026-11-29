@@ -73,9 +73,15 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	if preview.Enrolled || preview.Phase != Upcoming || preview.NextDayAt != "2026-11-30T16:00:00Z" {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
+	if support := s.Support(); support.Phase != Upcoming || support.PhaseEndsInMs != 1000 {
+		t.Fatalf("upcoming phase must end at the season start: %+v", support)
+	}
 	_, err = s.Enroll(ctx, user)
 	wantError(t, err, ErrClosed)
 	now = now.Add(time.Second)
+	if support := s.Support(); support.Phase != Active || support.PhaseEndsInMs != (31*24*time.Hour).Milliseconds() {
+		t.Fatalf("active phase must end at the new year in the season zone: %+v", support)
+	}
 	_, err = s.Claim(ctx, user, "2026-12-01")
 	wantError(t, err, ErrNotEnrolled)
 	_, err = s.Enroll(ctx, user)
@@ -113,9 +119,25 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	}
 	_, err = restarted.Claim(ctx, user, "2026-12-31")
 	wantError(t, err, ErrClosed)
-	now = now.AddDate(0, 0, 7)
+	// The gallery is readable through January 15, and the tree cannot be
+	// watered outside December.
+	now = now.AddDate(0, 0, 14)
+	state, err = restarted.Me(ctx, user)
+	check(t, err)
+	if state.Phase != Gallery {
+		t.Fatalf("gallery closed early: %+v", state)
+	}
+	if support := restarted.Support(); support.Phase != Gallery || support.PhaseEndsInMs != (24*time.Hour).Milliseconds() {
+		t.Fatalf("gallery must close after January 15 in the season zone: %+v", support)
+	}
+	_, err = restarted.Water(ctx, user, "2026-12-31")
+	wantError(t, err, ErrClosed)
+	now = now.AddDate(0, 0, 1)
 	_, err = restarted.Me(ctx, user)
 	wantError(t, err, ErrClosed)
+	if support := restarted.Support(); support.Phase != Closed || support.PhaseEndsInMs != 0 {
+		t.Fatalf("closed season advertised another boundary: %+v", support)
+	}
 
 	now = now.AddDate(0, 0, 24)
 	for range 2 {

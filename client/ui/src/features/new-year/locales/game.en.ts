@@ -12,21 +12,19 @@ export const gameEn: Shape<typeof gameRu> = {
   retry: "Retry",
   dismiss: "Dismiss message",
   loading: "Loading…",
-  tabsLabel: "Event sections",
-  tabs: { calendar: "Calendar", tree: "Tree", roulette: "Reel" },
   rarity: { common: "Common", rare: "Rare", epic: "Epic", legendary: "Legendary" },
-  reel: { title: "Prize reel", open: "Open for 6 flakes", retry: "Retry opening", balance: "Flakes", result: "You received", duplicate: "Duplicate: +2 flakes returned", skip: "Skip" },
-  editor: { inventory: "Inventory", unused: "unused", place: "Select an ornament, then tap the tree or press Enter to place it.", scale: "Scale", rotation: "Rotation", remove: "Remove", reset: "Reset", save: "Save", conflict: "The tree changed elsewhere. Reload or reapply your draft.", reload: "Reload", reapply: "Reapply", background: "Background", dusk: "Dusk", aurora: "Aurora", empty: "No ornaments yet" },
+  reel: { title: "Prize reel", open: "Open for 6 flakes", retry: "Retry opening", balance: "Flakes", result: "You received", duplicate: "Duplicate: +2 flakes returned", skip: "Skip", hint: "One open costs 6 flakes; a duplicate returns 2." },
+  editor: { inventory: "Inventory", unused: "unused", place: "Tap a branch to place the ornament.", slotLabel: "{{item}}: {{unused}} of {{qty}} free", unsaved: "Unsaved changes", scale: "Scale", rotation: "Rotation", remove: "Remove", reset: "Reset", save: "Save", conflict: "The tree changed elsewhere. Reload or reapply your draft.", reload: "Reload", reapply: "Reapply", background: "Background", dusk: "Dusk", aurora: "Aurora", empty: "No ornaments yet" },
   phase: {
-    upcoming: "Calendar preview",
+    upcoming: "The tree appears on December 1",
     active: "December",
-    gallery: "Tree gallery · through January 7",
+    gallery: "Tree gallery · through January 15",
     closed: "Event ended",
   },
   welcome: {
     title: "Winter evenings",
     body: "Claim an ornament every day, water the tree and decorate it.",
-    upcoming: "The calendar opens on {{date}}. Come back on the first day of the event.",
+    upcoming: "The tree appears on {{date}}. Come back that day.",
   },
   calendar: {
     title: "Calendar",
@@ -38,6 +36,7 @@ export const gameEn: Shape<typeof gameRu> = {
     claim: "Claim reward",
     claiming: "Claiming…",
     claimed: "You received: {{item}}",
+    claimedShort: "Claimed",
   },
   status: { claimed: "reward claimed", missed: "missed", today: "today, reward waiting", future: "not yet open" },
   detail: {
@@ -50,8 +49,6 @@ export const gameEn: Shape<typeof gameRu> = {
   },
   tree: {
     title: "Tree",
-    growth: "Growth: {{days}} / {{total}}",
-    growthLabel: "Tree growth in watered days",
     water: "Water",
     flakes: "Flakes",
     waterAction: "Water the tree",
@@ -71,6 +68,7 @@ export const gameEn: Shape<typeof gameRu> = {
   state: {
     empty: "Event data is not available yet.",
     ended: "The event is over.",
+    beforeStart: "The tree appears on December 1. Until then the event is not shown.",
   },
   peer: {
     loading: "Loading the tree…",

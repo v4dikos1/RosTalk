@@ -153,10 +153,18 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         const state = await api.me(abort.signal);
         if (!alive(e) || id < applied || get().busy) return null;
         applied = id;
-        set({ state });
+        set(state.phase === "active" ? { state } : { state, draft: null, conflict: false });
         return state;
       } catch (error) {
-        if (!isAbort(error) && alive(e) && id >= applied) set({ error: failure("load", error) });
+        if (!isAbort(error) && alive(e) && id >= applied && !get().busy) {
+          const info = failure("load", error);
+          if (info.code === "event_closed") {
+            applied = id;
+            set({ error: info, state: null, draft: null, conflict: false, lastClaim: null, receipt: null });
+          } else {
+            set({ error: info });
+          }
+        }
         return null;
       }
     }
@@ -252,7 +260,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
 
       saveLayout: async () => {
         const { state, draft } = get();
-        if (!state || !draft || get().busy) return false;
+        if (state?.phase !== "active" || !draft || get().busy) return false;
         if (draft.placements.some((placement) => !validRotation(placement.rotation))) {
           set({ error: { op: "layout", status: 400, code: "invalid_layout" } });
           return false;

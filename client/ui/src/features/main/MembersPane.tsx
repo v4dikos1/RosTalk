@@ -63,6 +63,8 @@ export function MembersPane({
 }: MembersPaneProps) {
   const gameEnabled = useSettingsStore((s) => s.persistedNewYear === "enabled" && s.settings?.plugins.newYear === "enabled");
   const gameTarget = useAppStore((s) => s.newYearTarget);
+  const gamePhase = useAppStore((s) => s.newYearPhase);
+  const gameOpen = gameEnabled && (gamePhase === "active" || gamePhase === "gallery");
   const { t } = useTranslation();
   // The open viewer remembers its server and the participant's join: the
   // target is resolved from the current users every render, so a new hash
@@ -337,7 +339,7 @@ export function MembersPane({
           }
         }}
         serverId={serverId}
-        onOpenTree={avatarUser && connected && gameEnabled ? () => { treeRestore.current = avatarRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: avatarUser.id, nickname: avatarUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setAvatarView(null); } : undefined}
+        onOpenTree={avatarUser && connected && gameOpen ? () => { treeRestore.current = avatarRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: avatarUser.id, nickname: avatarUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setAvatarView(null); } : undefined}
       />
     </aside>
   );

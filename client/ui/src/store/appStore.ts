@@ -41,6 +41,9 @@ interface AppState {
   newYearTarget: { kind: "self" } | { kind: "peer"; userId: number; nickname: string } | null;
   openNewYear: (target: { kind: "self" } | { kind: "peer"; userId: number; nickname: string }) => void;
   closeNewYear: () => void;
+  /** Season phase reported by the server probe; null until it answers. */
+  newYearPhase: "upcoming" | "active" | "gallery" | "closed" | null;
+  setNewYearPhase: (phase: "upcoming" | "active" | "gallery" | "closed" | null) => void;
   view: MainView;
   /** Selected channel in the tree; UI-only, not part of the core state. */
   selectedChannelId: number | null;
@@ -103,6 +106,8 @@ export const useAppStore = create<AppState>()((set) => ({
   newYearTarget: null,
   openNewYear: (newYearTarget) => set({ newYearTarget }),
   closeNewYear: () => set({ newYearTarget: null }),
+  newYearPhase: null,
+  setNewYearPhase: (newYearPhase) => set({ newYearPhase }),
   view: "chat",
   selectedChannelId: null,
   dmPeerId: null,

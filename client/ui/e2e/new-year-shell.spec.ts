@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
@@ -45,4 +45,64 @@ test("an avatar opened during the lazy import keeps focus until it closes", asyn
   await expect(page.getByTestId("new-year-game")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-year-game")).toBeVisible();
+});
+
+async function openBoundarySession(page: Page) {
+  await page.route("**/shell-fixture?auto=1&boundary=1", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></head><body></body></html>` }));
+  await page.clock.install({ time: new Date("2026-11-30T23:59:00Z") });
+  await page.goto("http://127.0.0.1:1432/shell-fixture?auto=1&boundary=1");
+  await page.waitForFunction(() => "__vite_plugin_react_preamble_installed__" in window);
+  await page.addScriptTag({ type: "module", url: "/e2e/new-year-shell.fixture.tsx" });
+  const body = page.locator("body");
+  await expect(body).toHaveAttribute("data-support-reads", "1");
+  return body;
+}
+
+test("one connected session advances through the season on server boundaries", async ({ page }, testInfo) => {
+  const body = await openBoundarySession(page);
+  const game = page.getByTestId("new-year-game");
+  await expect(game).toHaveCount(0);
+  await page.clock.fastForward(30_000);
+  await expect(body).toHaveAttribute("data-support-reads", "1");
+  await page.clock.fastForward(30_100);
+  await expect(body).toHaveAttribute("data-support-reads", "2");
+  await expect(game.getByRole("button", { name: "Reset" })).toBeEnabled();
+  await game.getByRole("button", { name: "Reset" }).click();
+  await expect(game.locator(".ny-placement")).toHaveCount(0);
+  await expect(game.getByRole("button", { name: "Save" })).toBeEnabled();
+
+  await page.clock.fastForward(60_000);
+  await expect(body).toHaveAttribute("data-support-reads", "3");
+  await expect(game.locator(".ny-placement")).toHaveCount(1);
+  await expect(game.locator("button.ny-placement")).toHaveCount(0);
+  await expect(game.getByRole("button", { name: "Reset" })).toHaveCount(0);
+  await expect(game.getByRole("button", { name: "Save" })).toHaveCount(0);
+  await game.screenshot({ path: testInfo.outputPath("season-gallery.png"), animations: "disabled" });
+
+  await page.clock.fastForward(60_000);
+  await expect(body).toHaveAttribute("data-support-reads", "4");
+  await expect(game).toHaveCount(0);
+  const ended = page.getByRole("dialog");
+  await expect(ended).toContainText("The event is over.");
+  await ended.screenshot({ path: testInfo.outputPath("season-ended.png"), animations: "disabled" });
+  await page.clock.fastForward(10 * 60_000);
+  await expect(body).toHaveAttribute("data-support-reads", "4");
+});
+
+test("a revised deadline in the same phase still opens the game on time", async ({ page }) => {
+  const body = await openBoundarySession(page);
+  await page.clock.fastForward(30_000);
+  await expect(body).toHaveAttribute("data-support-reads", "1");
+  await body.evaluate((element) => { element.dataset.serverClockOffsetMs = "-10000"; });
+
+  await page.clock.fastForward(30_100);
+  await expect(body).toHaveAttribute("data-support-reads", "2");
+  const game = page.getByTestId("new-year-game");
+  await expect(game).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  await expect(body).toHaveAttribute("data-support-reads", "2");
+
+  await page.clock.fastForward(5_000);
+  await expect(body).toHaveAttribute("data-support-reads", "3");
+  await expect(game.getByRole("button", { name: "Claim reward" })).toBeEnabled();
 });

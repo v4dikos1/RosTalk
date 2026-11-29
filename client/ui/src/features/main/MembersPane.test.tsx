@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,6 +54,18 @@ describe("MembersPane", () => {
     useChatStore.setState({
       proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
     });
+  });
+
+  it("offers a peer's tree in the gallery and hides it before December", async () => {
+    await i18n.changeLanguage("en");
+    useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled" });
+    useAppStore.setState({ newYearPhase: "upcoming", newYearTarget: null, avatarViewerOpen: false });
+    renderPane({ channelId: 3 });
+    await userEvent.click(screen.getByTestId("member-pane-2"));
+    expect(screen.queryByRole("button", { name: "Open tree" })).toBeNull();
+    act(() => useAppStore.getState().setNewYearPhase("gallery"));
+    await userEvent.click(screen.getByRole("button", { name: "Open tree" }));
+    expect(useAppStore.getState().newYearTarget).toMatchObject({ kind: "peer", userId: 2 });
   });
 
   it("returns focus to the member after closing their tree", async () => {

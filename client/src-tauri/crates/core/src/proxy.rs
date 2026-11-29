@@ -45,7 +45,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, OnceCell};
+use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 use tokio_rustls::TlsConnector;
 
 use crate::error::CoreError;
@@ -122,7 +122,7 @@ impl ChatProxy {
             token: token.clone(),
             max_upload: max_upload.max(1),
             avatars: Mutex::new(AvatarCache::default()),
-            new_year_support: OnceCell::new(),
+            new_year_support: AsyncMutex::new(None),
         });
 
         tokio::spawn(async move {
@@ -186,7 +186,7 @@ struct ProxyState {
     max_upload: u64,
     /// Avatars already downloaded in this session, keyed by content hash.
     avatars: Mutex<AvatarCache>,
-    new_year_support: OnceCell<Result<Bytes, ProxyError>>,
+    new_year_support: AsyncMutex<Option<CachedEventSupport>>,
 }
 
 async fn handle(
@@ -439,20 +439,10 @@ async fn route_event(
 
     if matches!(route, EventRoute::Support) {
         // A WebView can disappear while discovery is running. Keep the shared
-        // probe alive and remember even an inconclusive result until reconnect.
-        let bytes = tokio::spawn(async move {
-            state
-                .new_year_support
-                .get_or_init(|| async {
-                    tokio::time::timeout(IO_TIMEOUT, fetch_event_support(&state))
-                        .await
-                        .map_err(|_| ProxyError::timeout())?
-                })
-                .await
-                .clone()
-        })
-        .await
-        .map_err(ProxyError::internal)??;
+        // probe alive and cache its result for the phase or until reconnect.
+        let bytes = tokio::spawn(async move { event_support(&state).await })
+            .await
+            .map_err(ProxyError::internal)??;
         return event_response(StatusCode::OK, bytes);
     }
 
@@ -490,15 +480,17 @@ async fn forward_event(
     .await
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EventSupport {
     api_version: u32,
     season: String,
     phase: EventPhase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase_ends_in_ms: Option<u64>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 enum EventPhase {
     Upcoming,
@@ -507,7 +499,41 @@ enum EventPhase {
     Closed,
 }
 
-async fn fetch_event_support(state: &ProxyState) -> Result<Bytes, ProxyError> {
+struct CachedEventSupport {
+    result: Result<EventSupport, ProxyError>,
+    expires_at: Option<Instant>,
+}
+
+async fn event_support(state: &ProxyState) -> Result<Bytes, ProxyError> {
+    let mut cache = state.new_year_support.lock().await;
+    let cached = match cache.as_ref() {
+        Some(cached) if cached.expires_at.is_none_or(|at| at > Instant::now()) => cached,
+        _ => {
+            let result = tokio::time::timeout(IO_TIMEOUT, fetch_event_support(state))
+                .await
+                .unwrap_or_else(|_| Err(ProxyError::timeout()));
+            let expires_at = result
+                .as_ref()
+                .ok()
+                .and_then(|support| support.phase_ends_in_ms)
+                .filter(|ms| *ms > 0)
+                .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+            cache.insert(CachedEventSupport { result, expires_at })
+        }
+    };
+    let mut support = cached.result.clone()?;
+    if let Some(at) = cached.expires_at {
+        // The WebView can be recreated mid-phase. Send the remaining delay
+        // from this cached read using the monotonic clock.
+        let remaining = at.saturating_duration_since(Instant::now());
+        support.phase_ends_in_ms = Some((remaining.as_nanos().div_ceil(1_000_000) as u64).max(1));
+    }
+    serde_json::to_vec(&support)
+        .map(Bytes::from)
+        .map_err(ProxyError::internal)
+}
+
+async fn fetch_event_support(state: &ProxyState) -> Result<EventSupport, ProxyError> {
     let target = format!("{API_PREFIX}{EVENT_PREFIX}/support");
     let upstream = forward_event(
         state,
@@ -532,9 +558,12 @@ async fn fetch_event_support(state: &ProxyState) -> Result<Bytes, ProxyError> {
     if !valid_season {
         return Err(ProxyError::upstream("invalid event season"));
     }
-    serde_json::to_vec(&support)
-        .map(Bytes::from)
-        .map_err(ProxyError::internal)
+    if support.phase_ends_in_ms.is_some_and(|ms| {
+        ms > 9_223_372_036_855 || ((ms == 0) != matches!(support.phase, EventPhase::Closed))
+    }) {
+        return Err(ProxyError::upstream("invalid event phase duration"));
+    }
+    Ok(support)
 }
 
 fn event_upstream_error(status: StatusCode) -> ProxyError {
@@ -1760,6 +1789,33 @@ mod tests {
             "{response}"
         );
         assert_eq!(captured.lock().expect("capture").len(), 4);
+    }
+
+    #[tokio::test]
+    async fn new_year_support_refreshes_once_after_its_cached_phase_expires() {
+        let body = r#"{"apiVersion":1,"season":"2026-12","phase":"upcoming","phaseEndsInMs":400}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let (authority, fingerprint) =
+            mock_upstream_capturing(response, Some(captured.clone())).await;
+        let proxy = event_proxy(&authority, fingerprint).await;
+        let first = ask_event(&proxy, "GET", "/support", "", "").await;
+        let first: EventSupport =
+            serde_json::from_str(first.split_once("\r\n\r\n").expect("response body").1)
+                .expect("support");
+        let delay = first.phase_ends_in_ms.expect("phase duration");
+        assert!((1..=400).contains(&delay));
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        let (a, b) = tokio::join!(
+            ask_event(&proxy, "GET", "/support", "", ""),
+            ask_event(&proxy, "GET", "/support", "", "")
+        );
+        assert!(a.starts_with("HTTP/1.1 200"), "{a}");
+        assert!(b.starts_with("HTTP/1.1 200"), "{b}");
+        assert_eq!(captured.lock().expect("capture").len(), 2);
     }
 
     #[tokio::test]

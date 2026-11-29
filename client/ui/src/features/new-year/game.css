@@ -1,41 +1,247 @@
-.new-year-game.ny-dialog { height: min(620px, calc(90vh / var(--fixed-scale))); background: #0e1a17; color: #f2ebdd; border: 1px solid #35443b; border-radius: 14px; scrollbar-width: none; }
-.new-year-game.ny-dialog::-webkit-scrollbar { display: none; }
-.new-year-game .ny-head { display: flex; flex: none; align-items: center; gap: 12px; min-height: 60px; padding: 0 52px 0 16px; border-bottom: 1px solid #2a3a33; }
-.new-year-game .ny-event-mark { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: #c9a227; }
+/* New Year plugin: one scene, a floating calendar, a reel card and an ornament shelf. */
+.new-year-game.ny-dialog {
+  width: min(900px, calc(94vw / var(--fixed-scale)));
+  height: min(620px, calc(90vh / var(--fixed-scale)));
+  container-type: inline-size;
+  overflow: hidden;
+  border: 1px solid #35443b;
+  border-radius: 14px;
+  background: #0b1514;
+  color: #f2ebdd;
+  scrollbar-width: none;
+}
+.new-year-game .ny-shell { position: absolute; inset: 0; display: flex; flex-direction: column; }
+
+/* header over the scene */
+.new-year-game .ny-top {
+  position: absolute;
+  z-index: 6;
+  inset: 0 0 auto 0;
+  display: flex;
+  height: 66px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 50px 0 18px;
+  background: linear-gradient(180deg, rgb(4 13 13 / .88), rgb(4 13 13 / .35) 62%, transparent);
+}
+.new-year-game .ny-event-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(201 162 39 / .55);
+  border-radius: 50%;
+  color: #e6c98e;
+}
 .new-year-game .ny-titles { min-width: 0; flex: 1; }
-.new-year-game .ny-titles h2 { overflow: hidden; margin: 0; color: #f2ebdd; font: 400 20px/1.1 Georgia, 'Times New Roman', serif; text-overflow: ellipsis; white-space: nowrap; }
-.new-year-game .ny-titles p { overflow: hidden; margin: 4px 0 0; color: #b9c4bc; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.new-year-game .ny-titles h2 {
+  overflow: hidden;
+  margin: 0;
+  color: #f6efdf;
+  font: 600 16px/1.15 Golos, system-ui, sans-serif;
+  letter-spacing: .01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.new-year-game .ny-titles p {
+  overflow: hidden;
+  margin: 4px 0 0;
+  color: rgb(233 224 203 / .62);
+  font-size: 10.5px;
+  letter-spacing: .1em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.new-year-game .ny-top-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.new-year-game .ny-flake {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px 0 9px;
+  border: 1px solid rgb(201 162 39 / .35);
+  border-radius: 9px;
+  background: rgb(5 18 20 / .6);
+  color: #f0e7d4;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.new-year-game .ny-flake svg { color: #bcd9e6; }
+.new-year-game .ny-flake span:last-child { color: rgb(233 224 203 / .55); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.new-year-game .ny-flake[aria-pressed="true"] { border-color: rgb(201 162 39 / .8); background: rgb(201 162 39 / .16); }
 .new-year-game .ny-refresh, .new-year-game.ny-dialog > button { color: #d7dfd6; }
-.new-year-game .ny-tabs { display: flex; flex: none; gap: 8px; margin: 0 16px; border-bottom: 1px solid #2a3a33; overflow-x: auto; }
-.new-year-game .ny-tabs [role="tab"] { display: flex; height: 40px; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #b9c4bc; }
-.new-year-game .ny-tabs [role="tab"][aria-selected="true"] { color: #f2ebdd; border-bottom-color: #c9a227; }
-.new-year-game button:focus-visible, .new-year-game input:focus-visible { outline: 2px solid #c9a227; outline-offset: 2px; }
-.new-year-game .ny-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; scrollbar-width: none; }
-.new-year-game .ny-body::-webkit-scrollbar { display: none; }
-.new-year-game .ny-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid #8e3b46; border-radius: 8px; background: #16231f; font-size: 13px; }.new-year-game .ny-banner span { flex: 1; }
-.new-year-game .ny-fatal { display: grid; justify-items: center; gap: 12px; padding: 48px 16px; text-align: center; }.new-year-game .ny-peer { padding: 48px 16px; text-align: center; color: #b9c4bc; }
-.new-year-game .ny-skeleton { display: grid; gap: 12px; }.new-year-game .ny-skeleton span { height: 44px; border-radius: 8px; background: #24332c; }
-.new-year-game .ny-calendar { display: grid; gap: 12px; }
-.new-year-game .ny-calendar-context { margin: 0; color: #b9c4bc; font-size: 12px; }
-.new-year-game .ny-calendar-layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 760px) { .new-year-game .ny-calendar-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
-.new-year-game .ny-calendar-layout > section:first-child { padding: 12px; border-radius: 14px; background: #efe6d2; color: #26352d; }
-.new-year-game .ny-heading { margin: 0 0 8px; font-size: 13px; font-weight: 600; }.new-year-game h4.ny-heading { margin-top: 16px; }
-.new-year-game .ny-calendar-layout > section:first-child .ny-heading { font: 400 21px Georgia, 'Times New Roman', serif; }
-.new-year-game .ny-calendar-layout > section:first-child .ny-heading::after { content: ""; display: inline-block; width: 48px; height: 1px; margin-left: 12px; vertical-align: middle; background: #c9a227; transform: rotate(-1deg); }
-.new-year-game .ny-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; max-width: 464px; margin-inline: auto; }
-.new-year-game .ny-weekday { padding-bottom: 2px; color: #5b675e; font-size: 11px; text-align: center; }
-.new-year-game .ny-day { position: relative; display: flex; width: 100%; min-width: 36px; min-height: 36px; height: auto; aspect-ratio: 1; flex-direction: column; gap: 0; padding: 2px; border: 1px dotted #c6b99f; border-radius: 0; background: transparent; color: #29392f; cursor: pointer; }
-.new-year-game .ny-day:hover { background: #f7f0df; }.new-year-game .ny-day[data-status="future"] { color: #58665b; }.new-year-game .ny-day[data-status="missed"] { opacity: .55; }.new-year-game .ny-day[aria-pressed="true"] { border-bottom: 2px solid #ad8f36; }
-.new-year-game .ny-day-number { display: grid; width: 36px; height: 36px; place-items: center; font: 400 23px/1 Georgia, 'Times New Roman', serif; }.new-year-game .ny-day[data-today] .ny-day-number { border: 1px dashed #8e3b46; border-radius: 50%; color: #8e3b46; }.new-year-game .ny-day[data-status="future"]::after { content: ""; position: absolute; right: 6px; top: 6px; width: 3px; height: 3px; border-radius: 50%; background: #a89b82; }.new-year-game .ny-day-item { display: block; width: 20px; height: 20px; }.new-year-game .ny-day-stamp { position: absolute; right: 3px; top: 3px; color: #766226; }
-.new-year-game .ny-detail { display: grid; gap: 6px; justify-items: start; padding: 12px; border: 1px solid #34483c; border-radius: 12px; background: #16231f; font-size: 13px; }.new-year-game .ny-detail h4 { margin: 0; font: 400 20px Georgia, 'Times New Roman', serif; }.new-year-game .ny-detail p { margin: 0; }
-.new-year-game .ny-reward { display: flex; align-items: center; gap: 8px; }.new-year-game .ny-reward-art { display: block; flex: none; width: 48px; height: 48px; }
-.new-year-game .ny-hint, .new-year-game .ny-history time { margin: 6px 0 0; color: #b9c4bc; font-size: 12px; }.new-year-game .ny-live { min-height: 16px; color: #b9c4bc; font-size: 12px; }
-.new-year-game .ny-ledger { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }.new-year-game .ny-growth { flex: 1; margin: 0; font: 400 16px Georgia, 'Times New Roman', serif; }.new-year-game .ny-stats { display: flex; margin: 0; }.new-year-game .ny-stats div { display: flex; align-items: baseline; gap: 4px; padding: 0 8px; border-left: 1px solid #526157; }.new-year-game .ny-stats dt { color: #b9c4bc; font-size: 11px; }.new-year-game .ny-stats dd { margin: 0; font: 400 17px Georgia, 'Times New Roman', serif; }.new-year-game .ny-progress { height: 2px; margin-bottom: 12px; background: repeating-linear-gradient(90deg,#78857b 0 1px,transparent 1px calc(100% / 31)); }.new-year-game .ny-progress span { display: block; height: 1px; background: #ad8f36; }
-.new-year-game .ny-history { display: grid; max-height: 220px; gap: 2px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: 12px; }.new-year-game .ny-history li { display: grid; grid-template-columns: minmax(0,1fr) auto 40px; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid #2a3a33; }.new-year-game .ny-history strong { text-align: right; }
-.new-year-game button:not([role="tab"]):not(.ny-day):not(.ny-inventory-item)[class*="bg-accent"] { background: #efe6d2; color: #18241e; }.new-year-game button.ny-claim[class*="bg-accent"] { background: #8e3b46; color: #fff7ea; }.new-year-game button:disabled { opacity: .5; }
-.new-year-game .ny-claim-dock { position: sticky; bottom: -16px; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 0 16px; background: #0e1a17; }
-.new-year-game .ny-claim-dock button.ny-claim:not(:disabled)[class*="bg-accent"] { background: #8e3b46; color: #fff7ea; }
-.new-year-game .ny-rarity-text { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #b9c4bc; }.new-year-game .ny-rarity-text::before, .new-year-game .ny-inventory-dot::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #aeb8ad; }.new-year-game .ny-rarity-rare::before { background: #88a7a4; }.new-year-game .ny-rarity-epic::before { background: #ae9aab; }.new-year-game .ny-rarity-legendary::before { background: #c9a227; }
-.new-year-game .ny-body-scene { padding: 0; }
-@media (max-width: 760px) { .new-year-game .ny-body { padding: 12px; }.new-year-game .ny-tabs { margin: 0 12px; }.new-year-game .ny-head { padding-left: 12px; }.new-year-game .ny-claim-dock { bottom: -12px; padding-bottom: 12px; } }
+.new-year-game.ny-dialog > button { z-index: 11; }
+
+/* the scene layer */
+.new-year-game .ny-board { position: absolute; inset: 0; }
+.new-year-game .ny-board .ny-scene { position: absolute; inset: 0; aspect-ratio: auto; animation: none; }
+.new-year-game .ny-board .ny-tree { bottom: calc(4% + 76px); left: -84px; right: 84px; max-height: calc(100% - 148px); }
+.new-year-game .ny-board-peer { inset: 0; }
+.new-year-game .ny-board-peer .ny-tree { bottom: 4%; left: 0; right: 0; }
+.new-year-game .ny-peer-note {
+  position: absolute;
+  z-index: 6;
+  left: 18px;
+  bottom: 20px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid rgb(201 162 39 / .3);
+  border-radius: 9px;
+  background: rgb(6 20 20 / .85);
+  color: #cfd8d0;
+  font-size: 12px;
+}
+
+/* floating cards */
+.new-year-game .ny-card {
+  position: absolute;
+  z-index: 7;
+  top: 72px;
+  right: 16px;
+  display: grid;
+  width: 300px;
+  max-height: calc(100% - 72px - 88px);
+  gap: 7px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid rgb(201 162 39 / .3);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgb(9 26 25 / .93), rgb(6 20 20 / .96));
+  box-shadow: 0 30px 50px -32px rgb(0 0 0 / .9);
+  scrollbar-width: none;
+  backdrop-filter: blur(10px);
+}
+.new-year-game .ny-card::-webkit-scrollbar { display: none; }
+.new-year-game .ny-shell:has(.ny-save) .ny-card { max-height: calc(100% - 72px - 146px); }
+.new-year-game .ny-card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.new-year-game .ny-card-h h3 { margin: 0; color: #f6efdf; font: 600 14px Golos, system-ui, sans-serif; }
+.new-year-game .ny-card-h span { color: rgb(233 224 203 / .55); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.new-year-game .ny-card-actions { display: flex; gap: 8px; position: sticky; bottom: 0; z-index: 1; padding-top: 4px; background: linear-gradient(180deg, rgb(6 20 20 / 0), rgb(6 20 20 / .96) 45%); }
+.new-year-game .ny-card-actions > button { flex: 1; }
+.new-year-game .ny-action-slot { display: grid; flex: 1; min-width: 0; place-items: center; }
+.new-year-game .ny-action-note { color: rgb(233 224 203 / .48); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+
+/* calendar grid */
+.new-year-game .ny-grid { display: grid; grid-template-columns: repeat(7, 36px); gap: 4px; justify-content: space-between; }
+.new-year-game .ny-weekday { padding-bottom: 1px; color: rgb(233 224 203 / .45); font-size: 9px; letter-spacing: .08em; text-align: center; text-transform: uppercase; }
+.new-year-game .ny-day {
+  display: grid;
+  width: 36px;
+  min-width: 0;
+  height: 36px;
+  padding: 1px 0 2px;
+  place-items: center;
+  border: 1px solid rgb(201 162 39 / .16);
+  border-radius: 5px;
+  background: transparent;
+  color: rgb(233 224 203 / .42);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.new-year-game .ny-day:hover { background: rgb(201 162 39 / .08); }
+.new-year-game .ny-day[data-status="claimed"] { border-color: rgb(201 162 39 / .34); background: rgb(201 162 39 / .07); color: #f6efdf; }
+.new-year-game .ny-day[data-status="missed"] { opacity: .55; }
+.new-year-game .ny-day[data-today] { border-color: #c9a227; background: rgb(201 162 39 / .16); box-shadow: inset 0 0 0 1px rgb(201 162 39 / .32); color: #fff6e0; }
+.new-year-game .ny-day[aria-pressed="true"] { outline: 1px solid #c9a227; outline-offset: 1px; }
+.new-year-game .ny-day-number { line-height: 1; }
+.new-year-game .ny-stats { display: flex; gap: 16px; margin: 0; }
+.new-year-game .ny-stats div { display: flex; align-items: baseline; gap: 5px; }
+.new-year-game .ny-stats dt { color: rgb(233 224 203 / .45); font-size: 9px; letter-spacing: .09em; text-transform: uppercase; }
+.new-year-game .ny-stats dd { margin: 0; color: #f6efdf; font: 400 15px Georgia, 'Times New Roman', serif; font-variant-numeric: tabular-nums; }
+.new-year-game .ny-day .ny-day-item { width: 20px; height: 20px; }
+.new-year-game .ny-day .ny-day-item img, .new-year-game .ny-day .ny-day-item .ny-ornament-fallback { width: 20px; height: 20px; }
+.new-year-game .ny-day-stamp { position: absolute; right: 2px; top: 2px; color: #b08f38; }
+
+/* day detail and ledger */
+.new-year-game .ny-day-detail { display: grid; gap: 3px; min-height: 44px; padding: 8px 9px; border: 1px solid rgb(201 162 39 / .18); border-radius: 9px; background: rgb(255 255 255 / .02); }
+.new-year-game .ny-day-detail b { font: 400 15px Georgia, 'Times New Roman', serif; color: #f6efdf; }
+.new-year-game .ny-day-detail p { margin: 0; color: #b9c4bc; font-size: 11.5px; line-height: 1.4; }
+.new-year-game .ny-day-reward { display: flex; align-items: center; gap: 7px; color: #dbe2d8; font-size: 11.5px; }
+.new-year-game .ny-day-reward .ny-ornament-image, .new-year-game .ny-day-reward .ny-ornament-fallback { width: 22px; height: 22px; }
+.new-year-game .ny-live { min-height: 0; color: #b9c4bc; font-size: 11px; }
+.new-year-game .ny-ledger { border-top: 1px solid rgb(201 162 39 / .16); padding-top: 6px; }
+.new-year-game .ny-ledger summary { cursor: pointer; color: rgb(233 224 203 / .62); font-size: 10.5px; letter-spacing: .08em; list-style: none; text-transform: uppercase; }
+.new-year-game .ny-ledger summary::-webkit-details-marker { display: none; }
+.new-year-game .ny-ledger summary::after { content: " →"; }
+.new-year-game .ny-ledger[open] summary::after { content: " ↓"; }
+.new-year-game .ny-history { display: grid; max-height: 108px; gap: 1px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; font-size: 11px; }
+.new-year-game .ny-history li { display: grid; grid-template-columns: minmax(0, 1fr) auto 34px; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid rgb(201 162 39 / .12); }
+.new-year-game .ny-history strong { text-align: right; font-weight: 600; }
+.new-year-game .ny-hint { margin: 0; color: #b9c4bc; font-size: 10.5px; line-height: 1.35; }
+
+/* reel card */
+.new-year-game .ny-card-reel .ny-reel-panel { display: grid; gap: 10px; padding: 0; }
+.new-year-game .ny-card-reel .ny-reel-heading { display: none; }
+.new-year-game .ny-card-reel .ny-reel { height: 76px; }
+.new-year-game .ny-card-reel .ny-reel-card { width: 56px; height: 56px; }
+.new-year-game .ny-card-reel .ny-reel-track { gap: 6px; margin-left: -464px; }
+.new-year-game .ny-card-reel .ny-reel-result { gap: 9px; min-height: 70px; padding: 9px; font-size: 11.5px; }
+.new-year-game .ny-card-reel .ny-reel-result .ny-result-art { width: 46px; height: 46px; }
+.new-year-game .ny-card-reel .ny-reel-actions { display: grid; gap: 6px; }
+.new-year-game .ny-card-reel .ny-reel-actions > button { width: 100%; }
+.new-year-game .ny-balance-inline { display: flex; align-items: baseline; gap: 5px; color: rgb(233 224 203 / .55); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.new-year-game .ny-balance-inline strong { color: #f6efdf; font: 400 16px Georgia, serif; }
+.new-year-game .ny-reel-note { margin: 0; color: #b9c4bc; font-size: 11px; line-height: 1.4; }
+
+/* banner and states */
+.new-year-game .ny-banner {
+  position: absolute;
+  z-index: 9;
+  top: 72px;
+  left: 18px;
+  right: 334px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #8e3b46;
+  border-radius: 8px;
+  background: rgb(22 35 31 / .96);
+  font-size: 12px;
+}
+.new-year-game .ny-banner span { flex: 1; }
+.new-year-game .ny-fatal { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
+.new-year-game .ny-summary { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
+.new-year-game .ny-skeleton { position: absolute; inset: 90px 340px auto 18px; display: grid; gap: 10px; }
+.new-year-game .ny-skeleton span { height: 40px; border-radius: 8px; background: #24332c; }
+.new-year-game button:focus-visible, .new-year-game input:focus-visible, .new-year-game summary:focus-visible { outline: 2px solid #c9a227; outline-offset: 2px; }
+.new-year-game button:disabled { opacity: .45; }
+.new-year-game .ny-rarity-text { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #b9c4bc; }
+.new-year-game .ny-rarity-text::before, .new-year-game .ny-rarity-dot::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #aeb8ad; }
+.new-year-game .ny-rarity-rare::before { background: #88a7a4; }
+.new-year-game .ny-rarity-epic::before { background: #ae9aab; }
+.new-year-game .ny-rarity-legendary::before { background: #c9a227; }
+
+@container (max-width: 700px) {
+  .new-year-game .ny-shell { overflow: auto; scroll-padding-top: 66px; }
+  .new-year-game .ny-shell > *, .new-year-game .ny-board > * { flex-shrink: 0; }
+  .new-year-game .ny-top { position: sticky; top: 0; padding-right: 46px; background: #0b1514; z-index: 10; }
+  .new-year-game .ny-board:not(.ny-board-peer) { display: contents; }
+  .new-year-game .ny-board .ny-scene { position: relative; }
+  .new-year-game .ny-board:not(.ny-board-peer) .ny-scene { height: 260px; }
+  .new-year-game .ny-board:not(.ny-board-peer) .ny-tree { bottom: 4%; left: 0; right: 0; max-height: 92%; }
+  .new-year-game .ny-board-peer { position: relative; flex: 1; }
+  .new-year-game .ny-board-peer .ny-scene { height: 100%; }
+  .new-year-game .ny-shell .ny-card,
+  .new-year-game .ny-shell:has(.ny-save) .ny-card,
+  .new-year-game .ny-board .ny-inspect,
+  .new-year-game .ny-board .ny-save,
+  .new-year-game .ny-board .ny-board-error {
+    position: relative;
+    inset: auto;
+    width: auto;
+    max-height: none;
+    margin: 8px 12px 0;
+  }
+  .new-year-game .ny-shell .ny-card { z-index: auto; overflow: visible; }
+  .new-year-game .ny-card-actions { position: static; grid-row: 2; }
+  .new-year-game .ny-card-cal > .ny-hint { grid-row: 3; }
+  .new-year-game .ny-board .ny-shelf { position: relative; margin-top: 8px; }
+  .new-year-game .ny-board .ny-save { justify-content: flex-end; }
+  .new-year-game .ny-card .ny-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .new-year-game .ny-day { width: 100%; }
+  .new-year-game .ny-banner { position: relative; inset: auto; margin: 8px 12px 0; }
+  .new-year-game .ny-skeleton { inset: 80px 12px auto 12px; }
+}

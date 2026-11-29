@@ -1,4 +1,4 @@
-import { CalendarDays, CircleDot, RefreshCw, Snowflake, TreePine } from "lucide-react";
+import { RefreshCw, Snowflake } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { ChatProxyView } from "@/core/api";
 import { createGameApi, errorKey, type GameTarget } from "./api";
-import { Calendar } from "./Calendar";
+import { Calendar, formatDay } from "./Calendar";
 import { Roulette } from "./Roulette";
 import { TreeEditor } from "./TreeEditor";
 import { TreeViewer } from "./TreeViewer";
@@ -23,8 +23,7 @@ export interface GameRootProps {
   onClose: () => void;
 }
 
-type TabId = "calendar" | "roulette" | "tree";
-const TABS: TabId[] = ["calendar", "roulette", "tree"];
+type CardId = "calendar" | "reel";
 
 function Skeleton() {
   return <div className="ny-skeleton" aria-hidden="true"><span /><span /><span /></div>;
@@ -33,7 +32,7 @@ function Skeleton() {
 function Game({ store, target, locale }: { store: GameStore; target: GameTarget; locale: ArtLocale }) {
   const { t } = useTranslation(GAME_NS);
   const s = useStore(store);
-  const [tab, setTab] = useState<TabId>("calendar");
+  const [card, setCard] = useState<CardId>("calendar");
   const self = target.kind === "self";
 
   useEffect(() => {
@@ -43,47 +42,73 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
     return () => window.removeEventListener("focus", refresh);
   }, [store, self]);
 
-  const choose = (next: TabId) => {
-    setTab(next);
-    if (self) void s.load();
-  };
   const reload = () => void (self ? s.load() : s.loadPeer());
   const errorText = s.error ? t(`errors.${errorKey(s.error)}`) : "";
   const banner = s.error && s.error.op !== "spin" && s.error.op !== "layout" ? errorText : "";
   const fatal = self && s.state === null && s.error !== null;
   const title = self ? t("title") : t("titlePeer", { name: target.kind === "peer" ? target.nickname : "" });
-  const description = self ? (s.state ? t(`phase.${s.state.phase}`) : t("description")) : t("descriptionPeer");
+  const description = self
+    ? s.state ? (s.state.phase === "active" ? formatDay(s.state.day, locale) : t(`phase.${s.state.phase}`)) : t("description")
+    : t("descriptionPeer");
+  const toggleCard = () => setCard((current) => current === "reel" ? "calendar" : "reel");
 
-  return <>
-    <div className="ny-head">
+  return <div className="ny-shell">
+    <header className="ny-top">
       <span className="ny-event-mark" aria-hidden="true"><Snowflake size={16} /></span>
       <div className="ny-titles">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        <DialogTitle asChild><h2>{title}</h2></DialogTitle>
+        <DialogDescription asChild><p>{description}</p></DialogDescription>
       </div>
-      <Button variant="ghost" size="icon" className="ny-refresh" aria-label={t("refresh")} title={t("refresh")} disabled={s.loading || s.busy !== null} onClick={reload}>
-        <RefreshCw className={s.loading ? "animate-spin" : undefined} size={16} aria-hidden="true" />
-      </Button>
-    </div>
-    {self && <div className="ny-tabs" role="tablist" aria-label={t("tabsLabel")}>
-      {TABS.map((id) => { const Icon = id === "calendar" ? CalendarDays : id === "roulette" ? CircleDot : TreePine; return <Button variant="ghost" key={id} id={`ny-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`ny-panel-${id}`} onClick={() => choose(id)}><Icon size={15} aria-hidden="true" />{t(`tabs.${id}`)}</Button>; })}
+      <div className="ny-top-actions">
+        {self && s.state && <Button variant="ghost" className="ny-flake" aria-pressed={card === "reel"} aria-label={t("reel.title")} title={t("reel.title")} onClick={toggleCard}>
+          <Snowflake size={14} aria-hidden="true" /><span>{s.state.flakes}</span>
+        </Button>}
+        <Button variant="ghost" size="icon" className="ny-refresh" aria-label={t("refresh")} title={t("refresh")} disabled={s.loading || s.busy !== null} onClick={reload}>
+          <RefreshCw className={s.loading ? "animate-spin" : undefined} size={16} aria-hidden="true" />
+        </Button>
+      </div>
+    </header>
+
+    {banner && <div className="ny-banner" role="alert" data-testid="ny-error">
+      <span>{banner}</span>
+      {!fatal && <Button variant="ghost" size="xs" onClick={reload}>{t("retry")}</Button>}
+      <Button variant="ghost" size="xs" onClick={() => s.clearError()}>{t("dismiss")}</Button>
     </div>}
-    <div className={`ny-body${!self || tab === "tree" ? " ny-body-scene" : ""}`} id={`ny-panel-${tab}`} role={self ? "tabpanel" : undefined} aria-labelledby={self ? `ny-tab-${tab}` : undefined} aria-busy={s.loading || undefined}>
-      {banner && <div className="ny-banner" role="alert" data-testid="ny-error">
-        <span>{banner}</span>
-        {!fatal && <Button variant="ghost" size="xs" onClick={reload}>{t("retry")}</Button>}
-        <Button variant="ghost" size="xs" onClick={() => s.clearError()}>{t("dismiss")}</Button>
-      </div>}
-      {fatal
-        ? <div className="ny-fatal" data-testid="ny-fatal">
-          <p>{s.error?.code === "event_closed" ? t("state.ended") : errorText}</p>
-          <Button onClick={reload} disabled={s.loading}>{t("retry")}</Button>
-        </div>
-        : self && s.state
-          ? tab === "calendar" ? <Calendar state={s.state} busy={s.busy} locale={locale} lastClaim={s.lastClaim} onClaim={() => void s.claim()} onWater={() => void s.water()} /> : tab === "roulette" ? <Roulette balance={s.state.flakes} busy={s.busy !== null || (s.state.phase !== "active" && !s.retryId)} retry={!!s.retryId} receipt={s.receipt} error={s.error?.op === "spin" ? errorText : ""} onOpen={() => void s.spin()} /> : <TreeEditor state={s.state} draft={s.draft} busy={s.busy !== null} conflict={s.conflict} error={s.error?.op === "layout" ? errorText : ""} locale={locale} onDraft={s.setDraft} onSave={() => void s.saveLayout()} onReload={s.reloadLayout} onReapply={s.reapplyDraft} />
-          : self ? <Skeleton /> : s.peer.tree ? <TreeViewer tree={s.peer.tree} locale={locale} /> : <p className="ny-peer" role="status">{s.peer.status === "loading" ? t("peer.loading") : s.peer.status === "empty" ? t("peer.empty") : errorText}</p>}
-    </div>
-  </>;
+
+    {fatal
+      ? <div className="ny-fatal" data-testid="ny-fatal">
+        <p>{s.error?.code === "event_closed" ? t("state.ended") : errorText}</p>
+        <Button onClick={reload} disabled={s.loading}>{t("retry")}</Button>
+      </div>
+      : self && s.state
+        ? s.state.phase === "upcoming"
+          ? <div className="ny-summary" data-testid="ny-before-start">
+            <Snowflake size={22} aria-hidden="true" />
+            <p>{t("state.beforeStart")}</p>
+          </div>
+          : <TreeEditor state={s.state} draft={s.draft} busy={s.busy !== null} conflict={s.conflict}
+            error={s.error?.op === "layout" ? errorText : ""} locale={locale}
+            onDraft={s.setDraft} onSave={() => void s.saveLayout()} onReload={s.reloadLayout} onReapply={s.reapplyDraft}>
+          {card === "reel"
+            ? <aside className="ny-card ny-card-reel" aria-labelledby="ny-reel-title">
+              <header className="ny-card-h">
+                <h3 id="ny-reel-title">{t("reel.title")}</h3>
+                <span className="ny-balance-inline">{t("reel.balance")} <strong>{s.state.flakes}</strong></span>
+              </header>
+              <Roulette balance={s.state.flakes} busy={s.busy !== null || (s.state.phase !== "active" && !s.retryId)} retry={!!s.retryId}
+                receipt={s.receipt} error={s.error?.op === "spin" ? errorText : ""} onOpen={() => void s.spin()} />
+              <p className="ny-reel-note">{t("reel.hint", { cost: 6 })}</p>
+            </aside>
+            : <Calendar state={s.state} busy={s.busy} locale={locale} lastClaim={s.lastClaim}
+              onClaim={() => void s.claim()} onWater={() => void s.water()} />}
+        </TreeEditor>
+        : self ? <Skeleton />
+          : <div className="ny-board ny-board-peer">
+            {s.peer.tree
+              ? <TreeViewer tree={s.peer.tree} locale={locale} />
+              : <p className="ny-peer-note" role="status">{s.peer.status === "loading" ? t("peer.loading") : s.peer.status === "empty" ? t("peer.empty") : errorText}</p>}
+          </div>}
+  </div>;
 }
 
 export default function GameRoot({ proxy, serverId, selfId, target, onClose }: GameRootProps) {
@@ -103,7 +128,7 @@ export default function GameRoot({ proxy, serverId, selfId, target, onClose }: G
   }, [store, peerId]);
 
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="new-year-game ny-dialog max-h-none w-[min(900px,94vw)] p-0" closeLabel={t("close")} data-testid="new-year-game">
+    <DialogContent className="new-year-game ny-dialog max-h-none p-0" closeLabel={t("close")} data-testid="new-year-game">
       <Game store={store} target={target} locale={locale} />
     </DialogContent>
   </Dialog>;

@@ -1,12 +1,151 @@
-.new-year-game .ny-editor { display: grid; grid-template-columns: 2fr 1fr; align-items: start; gap: 16px; }
-.new-year-game .ny-editor .ny-scene, .new-year-game.ny-scene { border-radius: 0; }
-.new-year-game .ny-editor-controls { display: grid; align-content: start; gap: 12px; padding: 16px 16px 16px 0; }
-.new-year-game .ny-editor-controls h2 { font: 400 22px Georgia, 'Times New Roman', serif; }.new-year-game .ny-editor-controls p { color: #b9c4bc; font-size: 12px; line-height: 1.45; }
-.new-year-game .ny-inventory { display: grid; gap: 0; border-top: 1px solid #2a3a33; }
-.new-year-game .ny-inventory .ny-inventory-item { display: flex; height: auto; min-height: 44px; justify-content: start; padding: 4px 8px; border: 0; border-bottom: 1px solid #2a3a33; border-left: 2px solid transparent; border-radius: 0; background: transparent; color: #f2ebdd; font-size: 12px; text-align: left; white-space: normal; }
-.new-year-game .ny-inventory .ny-inventory-item[aria-pressed="true"] { border-left-color: #c9a227; background: #16231f; }.new-year-game .ny-inventory-name { flex: 1; }.new-year-game .ny-inventory small { display: block; color: #b9c4bc; font-size: 10px; }
-.new-year-game .ny-inventory img, .new-year-game .ny-inventory .ny-ornament-fallback { width: 36px; height: 36px; flex: none; }
-.new-year-game .ny-background-control { display: grid; gap: 6px; font-size: 12px; }.new-year-game .ny-background-control [role="group"] { width: fit-content; }
-.new-year-game .ny-adjust { display: grid; grid-template-columns: 1fr 64px; align-items: center; gap: 6px 10px; font-size: 12px; }.new-year-game .ny-adjust label { grid-column: 1 / -1; }.new-year-game .ny-adjust input[type="number"] { height: 28px; background: #16231f; color: #f2ebdd; border-color: #526157; }.new-year-game .ny-adjust input[type="range"] { appearance: none; height: 16px; background: transparent; }.new-year-game .ny-adjust input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: #78857b; }.new-year-game .ny-adjust input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -5px; border: 0; border-radius: 50%; background: #c9a227; }.new-year-game .ny-adjust input[type="range"]::-moz-range-track { height: 2px; background: #78857b; }.new-year-game .ny-adjust input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #c9a227; }
-.new-year-game .ny-remove { justify-self: start; color: #e5a4a8; }.new-year-game .ny-editor-actions { display: flex; justify-content: space-between; gap: 8px; }.new-year-game .ny-crown { touch-action: none; }
-@media (max-width: 760px) { .new-year-game .ny-editor { grid-template-columns: 1fr; }.new-year-game .ny-editor-controls { padding: 0 12px 16px; }.new-year-game .ny-body-scene { padding: 0; } }
+/* Scene interaction: the ornament shelf, the selected-ornament panel and the save dock. */
+.new-year-game .ny-crown { touch-action: none; }
+
+.new-year-game .ny-shelf {
+  position: absolute;
+  z-index: 8;
+  inset: auto 0 0 0;
+  display: flex;
+  height: 76px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-top: 1px solid rgb(201 162 39 / .22);
+  background: linear-gradient(180deg, rgb(5 16 15 / .9), rgb(4 12 12 / .98));
+}
+.new-year-game .ny-shelf-label {
+  display: grid;
+  flex: none;
+  height: 44px;
+  place-items: center;
+  color: rgb(233 224 203 / .42);
+  font-size: 9px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.new-year-game .ny-shelf-items {
+  display: flex;
+  flex: 1;
+  gap: 7px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.new-year-game .ny-slot {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid rgb(201 162 39 / .18);
+  border-radius: 8px;
+  background: rgb(255 255 255 / .02);
+}
+.new-year-game .ny-slot:hover { border-color: rgb(201 162 39 / .45); }
+.new-year-game .ny-slot[aria-pressed="true"] { border-color: rgb(201 162 39 / .75); background: rgb(201 162 39 / .12); box-shadow: inset 0 0 0 1px rgb(201 162 39 / .25); }
+.new-year-game .ny-slot img, .new-year-game .ny-slot .ny-ornament-fallback { width: 34px; height: 34px; }
+.new-year-game .ny-slot-count {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  min-width: 13px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #c9a227;
+  color: #1d1708;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+.new-year-game .ny-shelf-empty { margin: 0; color: rgb(233 224 203 / .5); font-size: 11.5px; }
+.new-year-game .ny-bg { display: flex; flex: none; gap: 6px; align-items: center; padding-left: 12px; border-left: 1px solid rgb(201 162 39 / .18); }
+.new-year-game .ny-bg-sw svg { color: rgb(255 255 255 / .5); }
+.new-year-game .ny-bg-sw {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / .18);
+  border-radius: 6px;
+}
+.new-year-game .ny-bg-sw[data-bg="dusk"] { background: linear-gradient(180deg, #2b4650, #0d1a1f); }
+.new-year-game .ny-bg-sw[data-bg="aurora"] { background: linear-gradient(180deg, #7ed9bb 0 45%, #0d1a1f 78%); }
+.new-year-game .ny-bg-sw[aria-pressed="true"] { outline: 2px solid #c9a227; outline-offset: 1px; }
+
+.new-year-game .ny-inspect {
+  position: absolute;
+  z-index: 9;
+  left: 18px;
+  bottom: 92px;
+  display: grid;
+  width: 288px;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid rgb(201 162 39 / .3);
+  border-radius: 10px;
+  background: rgb(6 20 20 / .94);
+  box-shadow: 0 18px 32px -22px rgb(0 0 0 / .9);
+}
+.new-year-game .ny-inspect-row { display: grid; grid-template-columns: 1fr 54px; align-items: center; gap: 8px; }
+.new-year-game .ny-inspect-row label { color: rgb(233 224 203 / .62); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.new-year-game .ny-inspect input[type="number"] {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #3b4d43;
+  border-radius: 4px;
+  background: #0d1a17;
+  color: #f2ebdd;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.new-year-game .ny-inspect input[type="range"] { width: 100%; height: 14px; appearance: none; background: transparent; }
+.new-year-game .ny-inspect input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: #5d6d61; }
+.new-year-game .ny-inspect input[type="range"]::-webkit-slider-thumb { width: 11px; height: 11px; margin-top: -4.5px; appearance: none; border: 0; border-radius: 50%; background: #c9a227; }
+.new-year-game .ny-inspect input[type="range"]::-moz-range-track { height: 2px; background: #5d6d61; }
+.new-year-game .ny-inspect input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 0; border-radius: 50%; background: #c9a227; }
+.new-year-game .ny-inspect-actions { display: flex; justify-content: space-between; gap: 8px; }
+.new-year-game .ny-remove { color: #e5a4a8; }
+
+.new-year-game .ny-save {
+  position: absolute;
+  z-index: 9;
+  right: 18px;
+  bottom: 92px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgb(201 162 39 / .35);
+  border-radius: 10px;
+  background: rgb(6 20 20 / .94);
+  box-shadow: 0 18px 32px -22px rgb(0 0 0 / .9);
+}
+.new-year-game .ny-save p { margin: 0 4px 0 0; color: #dbe2d8; font-size: 11px; }
+
+.new-year-game .ny-board-error {
+  position: absolute;
+  z-index: 10;
+  left: 18px;
+  bottom: 92px;
+  display: grid;
+  width: 330px;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid #8e3b46;
+  border-radius: 10px;
+  background: rgb(22 35 31 / .97);
+  font-size: 11.5px;
+}
+.new-year-game .ny-board-error p { margin: 0; }
+.new-year-game .ny-board-error div { display: flex; gap: 8px; }
+
+/* the claim/water row inside the calendar card */
+.new-year-game .ny-card-actions button[class*="bg-accent"] { background: #e0c07f; color: #1d1608; }
+.new-year-game .ny-card-actions button[data-variant="secondary"] { border-color: rgb(201 162 39 / .45); color: #f0e7d4; }

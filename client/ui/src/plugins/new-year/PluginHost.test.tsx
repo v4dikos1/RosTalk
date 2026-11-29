@@ -134,6 +134,67 @@ it("shows the promo once per server and probes only support while absent", async
   again.unmount();
 });
 
+it("does not offer the game before December 1", async () => {
+  const proxy = { baseUrl: "http://localhost:42", token: "test" };
+  const state = structuredClone(fixtureState);
+  state.server!.id = "phase-upcoming";
+  useCoreStore.setState({ state });
+  useChatStore.getState().setProxy(proxy);
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent" });
+  useAppStore.setState({ newYearTarget: null, newYearPhase: null });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+  const fetch = vi.spyOn(window, "fetch").mockImplementation(async () => new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "upcoming" })));
+  const absent = render(<PluginHost />);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(useAppStore.getState().newYearPhase).toBe("upcoming"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  absent.unmount();
+
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled" });
+  const enabled = render(<PluginHost />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.queryByTestId("new-year-game")).toBeNull();
+  expect(useAppStore.getState().newYearTarget).toBeNull();
+  enabled.unmount();
+});
+
+it("reads support once at each boundary and cancels the next read when disabled", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const proxy = { baseUrl: "http://localhost:54", token: "fixture" };
+    const state = structuredClone(fixtureState);
+    state.server!.id = "phase-timer";
+    useCoreStore.setState({ state });
+    useChatStore.setState({ proxy });
+    useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled" });
+    useAppStore.setState({ settingsOpen: true, newYearTarget: null, newYearPhase: null });
+    vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+    const reply = (phase: string) => new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase, phaseEndsInMs: 60_000 }));
+    const fetch = vi.spyOn(window, "fetch")
+      .mockResolvedValueOnce(reply("upcoming"))
+      .mockResolvedValueOnce(reply("active"))
+      .mockResolvedValueOnce(reply("gallery"));
+    render(<PluginHost />);
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(0);
+    expect(useAppStore.getState().newYearPhase).toBe("upcoming");
+    await advance(59_999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(useAppStore.getState().newYearPhase).toBe("active");
+    await advance(60_000);
+    expect(useAppStore.getState().newYearPhase).toBe("gallery");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    act(() => useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "disabled" } }, persistedNewYear: "disabled" }));
+    await advance(60_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => useAppStore.setState({ settingsOpen: false }));
+    vi.useRealTimers();
+  }
+});
+
 it("suppresses the promo for a 404 and leaves the chat UI usable", async () => {
   const proxy = { baseUrl: "http://localhost:42", token: "test" };
   const state = structuredClone(fixtureState);
