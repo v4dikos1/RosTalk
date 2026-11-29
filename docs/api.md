@@ -294,8 +294,9 @@ Set `ROSTALK_NEW_YEAR_TZ` to an IANA timezone before the season is first
 initialized. The server uses a valid `TZ` from its process environment when
 the event setting is empty, then UTC. In Docker these are the environment
 variables inside the server container. Startup logs the effective zone and
-the database preserves it for the season. An invalid explicit event zone
-makes the event unavailable while chat continues. Set
+the database preserves it for the season across restarts. If the server needs
+to initialize a season and the explicit event zone is invalid, chat continues
+with the event unavailable. Set
 `ROSTALK_NEW_YEAR_DISABLED=true` to leave the event routes and activity hooks
 out. Season records expire at local midnight February 1. An enabled server
 purges them at startup or at the expiry boundary.

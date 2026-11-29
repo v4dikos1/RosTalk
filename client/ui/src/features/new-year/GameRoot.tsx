@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { ChatProxyView } from "@/core/api";
 import { createGameApi, errorKey, type GameTarget } from "./api";
@@ -57,9 +56,9 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
 
   return <>
     <div className="ny-head">
-      <span className="ny-event-mark" aria-hidden="true"><Snowflake size={20} /></span>
+      <span className="ny-event-mark" aria-hidden="true"><Snowflake size={16} /></span>
       <div className="ny-titles">
-        <DialogTitle>{title} {!self && <Badge variant="outline" className="ny-readonly">{locale === "ru" ? "Просмотр" : "View only"}</Badge>}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </div>
       <Button variant="ghost" size="icon" className="ny-refresh" aria-label={t("refresh")} title={t("refresh")} disabled={s.loading || s.busy !== null} onClick={reload}>
@@ -67,9 +66,9 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
       </Button>
     </div>
     {self && <div className="ny-tabs" role="tablist" aria-label={t("tabsLabel")}>
-      {TABS.map((id) => { const Icon = id === "calendar" ? CalendarDays : id === "roulette" ? CircleDot : TreePine; return <Button variant="ghost" key={id} id={`ny-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`ny-panel-${id}`} onClick={() => choose(id)}><Icon size={15} aria-hidden="true" />{id === "roulette" ? (locale === "ru" ? "Рулетка" : "Reel") : id === "tree" ? (locale === "ru" ? "Ёлка" : "Tree") : t(`tabs.${id}`)}</Button>; })}
+      {TABS.map((id) => { const Icon = id === "calendar" ? CalendarDays : id === "roulette" ? CircleDot : TreePine; return <Button variant="ghost" key={id} id={`ny-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`ny-panel-${id}`} onClick={() => choose(id)}><Icon size={15} aria-hidden="true" />{t(`tabs.${id}`)}</Button>; })}
     </div>}
-    <div className="ny-body" id={`ny-panel-${tab}`} role={self ? "tabpanel" : undefined} aria-labelledby={self ? `ny-tab-${tab}` : undefined} aria-busy={s.loading || undefined}>
+    <div className={`ny-body${!self || tab === "tree" ? " ny-body-scene" : ""}`} id={`ny-panel-${tab}`} role={self ? "tabpanel" : undefined} aria-labelledby={self ? `ny-tab-${tab}` : undefined} aria-busy={s.loading || undefined}>
       {banner && <div className="ny-banner" role="alert" data-testid="ny-error">
         <span>{banner}</span>
         {!fatal && <Button variant="ghost" size="xs" onClick={reload}>{t("retry")}</Button>}
@@ -82,7 +81,7 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
         </div>
         : self && s.state
           ? tab === "calendar" ? <Calendar state={s.state} busy={s.busy} locale={locale} lastClaim={s.lastClaim} onClaim={() => void s.claim()} onWater={() => void s.water()} /> : tab === "roulette" ? <Roulette balance={s.state.flakes} busy={s.busy !== null || (s.state.phase !== "active" && !s.retryId)} retry={!!s.retryId} receipt={s.receipt} error={s.error?.op === "spin" ? errorText : ""} onOpen={() => void s.spin()} /> : <TreeEditor state={s.state} draft={s.draft} busy={s.busy !== null} conflict={s.conflict} error={s.error?.op === "layout" ? errorText : ""} locale={locale} onDraft={s.setDraft} onSave={() => void s.saveLayout()} onReload={s.reloadLayout} onReapply={s.reapplyDraft} />
-          : self ? <Skeleton /> : s.peer.tree ? <TreeViewer tree={s.peer.tree} locale={locale} /> : <p className="ny-peer" role="status">{s.peer.status === "loading" ? t("peer.loading") : s.peer.status === "empty" ? (locale === "ru" ? "Участник ещё не украсил ёлку." : "This member has no tree yet.") : errorText}</p>}
+          : self ? <Skeleton /> : s.peer.tree ? <TreeViewer tree={s.peer.tree} locale={locale} /> : <p className="ny-peer" role="status">{s.peer.status === "loading" ? t("peer.loading") : s.peer.status === "empty" ? t("peer.empty") : errorText}</p>}
     </div>
   </>;
 }

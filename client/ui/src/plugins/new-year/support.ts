@@ -5,8 +5,8 @@ const memory = new Map<string, string>();
 export function read(key: string): string | null { try { return localStorage.getItem(key) ?? memory.get(key) ?? null; } catch { return memory.get(key) ?? null; } }
 export function write(key: string, value: string) { memory.set(key, value); try { localStorage.setItem(key, value); } catch { /* memory fallback */ } }
 export function clearPreferences() {
-  for (const key of memory.keys()) if (key.startsWith("rostalk.newYear.")) memory.delete(key);
-  try { for (let i = localStorage.length - 1; i >= 0; i--) { const key = localStorage.key(i); if (key?.startsWith("rostalk.newYear.")) localStorage.removeItem(key); } } catch { /* memory fallback */ }
+  for (const key of memory.keys()) if (key.startsWith("rostalk.newYear.") || key === "rostalk.pendingNewYearSpins") memory.delete(key);
+  try { for (let i = localStorage.length - 1; i >= 0; i--) { const key = localStorage.key(i); if (key?.startsWith("rostalk.newYear.") || key === "rostalk.pendingNewYearSpins") localStorage.removeItem(key); } } catch { /* memory fallback */ }
 }
 const pending = new Map<string, Promise<Support | null>>();
 export function support(proxy: ChatProxyView, scope: string): Promise<Support | null> {
@@ -14,8 +14,8 @@ export function support(proxy: ChatProxyView, scope: string): Promise<Support | 
   const existing = pending.get(scope);
   if (existing) return existing;
   const cached = read(key);
-  if (cached) { try { const record = JSON.parse(cached) as { scope: string; result: Support | null }; if (record.scope === scope) return Promise.resolve(record.result); } catch { /* retry */ } }
-  write(key, JSON.stringify({ scope, result: null }));
+  if (cached) { try { const record = JSON.parse(cached) as { scope: string; pending?: boolean; result?: Support | null }; if (record.scope === scope && (record.pending === false || (record.pending === undefined && record.result != null))) return Promise.resolve(record.result ?? null); } catch { /* retry */ } }
+  write(key, JSON.stringify({ scope, pending: true }));
   const request = fetch(`${proxy.baseUrl}/events/new-year/support`, { headers: { "X-RosTalk-Proxy-Token": proxy.token }, cache: "no-store" }).then(async (response) => {
     if (!response.ok || Number(response.headers.get("content-length")) > 256) return null;
     const reader = response.body?.getReader();
@@ -30,7 +30,7 @@ export function support(proxy: ChatProxyView, scope: string): Promise<Support | 
     const v = value as Record<string, unknown>;
     if (typeof v.apiVersion !== "number" || typeof v.season !== "string" || !["upcoming", "active", "gallery", "closed"].includes(String(v.phase))) return null;
     return v as Support;
-  }).catch(() => null).then((result) => { const current = read(key); if (current && JSON.parse(current).scope === scope) write(key, JSON.stringify({ scope, result })); return result; }).finally(() => pending.delete(scope));
+  }).catch(() => null).then((result) => { const current = read(key); if (current && JSON.parse(current).scope === scope) write(key, JSON.stringify({ scope, pending: false, result })); return result; }).finally(() => pending.delete(scope));
   pending.set(scope, request);
   return request;
 }

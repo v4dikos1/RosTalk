@@ -2,13 +2,15 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { coreApi } from "@/core";
+import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useAppStore } from "@/store/appStore";
 import { PluginHost } from "./PluginHost";
-import { support } from "./support";
+import { PluginSettings } from "./PluginSettings";
+import { support, write } from "./support";
 import { newYearManifest } from "./manifest";
 
 it("does no network work while disabled", () => {
@@ -19,6 +21,68 @@ it("does no network work while disabled", () => {
   render(<PluginHost />);
   expect(fetch).not.toHaveBeenCalled();
   expect(newYearManifest).toEqual({ id: "new-year", version: "1.0.0", apiVersion: 1, delivery: "builtin" });
+});
+
+it("does not discover during or after a deferred uninstall of a disabled plugin", async () => {
+  await i18n.changeLanguage("en");
+  const state = structuredClone(fixtureState);
+  state.server!.id = "uninstall-deferred";
+  const proxy = { baseUrl: "http://localhost:61", token: "fixture" };
+  useCoreStore.setState({ state }); useChatStore.setState({ proxy });
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "disabled" } }, persistedNewYear: "disabled", newYearUpdatePending: false, error: null });
+  useAppStore.setState({ newYearTarget: null, avatarViewerOpen: false, settingsOpen: true, newYearUninstalling: false });
+  let finish!: (settings: typeof fixtureSettings) => void;
+  const save = vi.spyOn(coreApi, "updateSettings").mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const fetch = vi.spyOn(window, "fetch");
+  const verify = vi.spyOn(coreApi, "chatProxy");
+  render(<><PluginHost /><PluginSettings /></>);
+  await userEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(useAppStore.getState().newYearUninstalling).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(verify).not.toHaveBeenCalled();
+  await act(async () => { finish({ ...fixtureSettings, plugins: { newYear: "absent" } }); });
+  await waitFor(() => expect(useAppStore.getState().newYearUninstalling).toBe(false));
+  act(() => useAppStore.setState({ settingsOpen: false }));
+  await Promise.resolve();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it.each(["seen", "uninstalled"] as const)("does not probe after %s in this connection", async (reason) => {
+  const state = structuredClone(fixtureState);
+  state.server!.id = `host-no-probe-${reason}`;
+  const proxy = { baseUrl: "http://localhost:51", token: "fixture" };
+  const self = state.users.find((user) => user.id === state.selfUserId)!;
+  const scope = `${state.server!.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}`;
+  write(reason === "seen" ? `rostalk.newYear.seen:${state.server!.id}:2026-12` : `rostalk.newYear.uninstalled:${scope}`, "1");
+  useCoreStore.setState({ state }); useChatStore.setState({ proxy });
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent" });
+  const fetch = vi.spyOn(window, "fetch");
+  const verify = vi.spyOn(coreApi, "chatProxy");
+  render(<PluginHost />);
+  await Promise.resolve();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it("retries an interrupted discovery in a new module while the proxy coalesces upstream", async () => {
+  const proxy = { baseUrl: "http://localhost:52", token: "fixture" };
+  let release!: (response: Response) => void;
+  const upstream = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+  let flight: Promise<Response> | null = null;
+  const fetch = vi.spyOn(window, "fetch").mockImplementation(() => { flight ??= upstream(); return flight.then((response) => response.clone()); });
+  const first = support(proxy, "recreated-scope");
+  expect(JSON.parse(localStorage.getItem("rostalk.newYear.probe")!).pending).toBe(true);
+  vi.resetModules();
+  const recreated = await import("./support");
+  const second = recreated.support(proxy, "recreated-scope");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  release(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+  expect(await first).toMatchObject({ apiVersion: 1 });
+  expect(await second).toMatchObject({ apiVersion: 1 });
+  expect(JSON.parse(localStorage.getItem("rostalk.newYear.probe")!).pending).toBe(false);
 });
 
 it("coalesces a connected unseen probe through strict mode", async () => {
@@ -86,4 +150,41 @@ it("suppresses the promo for a 404 and leaves the chat UI usable", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Chat" }));
   expect(chat).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("localizes the promo close button", async () => {
+  await i18n.changeLanguage("ru");
+  const state = structuredClone(fixtureState);
+  state.server!.id = "promo-close-russian";
+  const proxy = { baseUrl: "http://localhost:53", token: "fixture" };
+  useCoreStore.setState({ state }); useChatStore.setState({ proxy });
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent" });
+  useAppStore.setState({ newYearTarget: null, avatarViewerOpen: false });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+  vi.spyOn(window, "fetch").mockResolvedValue(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+  render(<PluginHost />);
+  expect(await screen.findByRole("button", { name: "Закрыть" })).toBeVisible();
+});
+
+it("keeps the promo and reports a failed install without opening the game", async () => {
+  await i18n.changeLanguage("en");
+  const proxy = { baseUrl: "http://localhost:43", token: "test" };
+  const state = structuredClone(fixtureState);
+  state.server!.id = "promo-failed-install";
+  useCoreStore.setState({ state });
+  useChatStore.getState().setProxy(proxy);
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent", newYearUpdatePending: false, error: null });
+  useAppStore.setState({ newYearTarget: null });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+  vi.spyOn(coreApi, "updateSettings").mockRejectedValue(new Error("write failed"));
+  vi.spyOn(coreApi, "getSettings").mockResolvedValue({ ...fixtureSettings, plugins: { newYear: "absent" } });
+  const fetch = vi.spyOn(window, "fetch").mockResolvedValue(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+  render(<PluginHost />);
+  await screen.findByRole("dialog");
+  await userEvent.click(screen.getByRole("button", { name: "Install" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save settings.");
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(useSettingsStore.getState().persistedNewYear).toBe("absent");
+  expect(screen.queryByTestId("new-year-game")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

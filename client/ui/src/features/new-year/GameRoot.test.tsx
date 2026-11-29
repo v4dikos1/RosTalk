@@ -110,15 +110,15 @@ describe("GameRoot calendar", () => {
     server = new FakeServer(makeState({ phase: "upcoming", day: "", enrolled: false }));
     vi.stubGlobal("fetch", server.fetch);
     mount();
-    expect(await screen.findByText(/The calendar opens on December 1/)).toBeInTheDocument();
+    expect(await screen.findByText("Until December 1 · calendar preview")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Claim reward" })).toBeNull();
     expect(server.count("PUT", "/me/enrollment")).toBe(0);
   });
 
-  it("shows an empty calendar with a welcome illustration and no history", async () => {
+  it("shows the current day and no history for an empty calendar", async () => {
     mount();
     await screen.findByTestId("ny-day-detail");
-    expect(screen.getByText("Welcome to the tree")).toBeInTheDocument();
+    expect(screen.getByText("December 3 · today, reward waiting")).toBeInTheDocument();
     expect(screen.getByText("No changes yet.")).toBeInTheDocument();
   });
 

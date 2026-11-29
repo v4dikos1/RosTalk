@@ -129,6 +129,21 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	}
 }
 
+func TestRestartUsesPersistedZoneWithInvalidConfiguration(t *testing.T) {
+	ctx := context.Background()
+	now := func() time.Time { return time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC) }
+	_, st, user := fixture(t, Config{Zone: "Asia/Singapore", Now: now})
+
+	restarted, err := New(ctx, st, Config{Zone: "Invalid/TestZone", Now: now})
+	check(t, err)
+	state, err := restarted.Me(ctx, user)
+	check(t, err)
+	if state.Zone != "Asia/Singapore" || state.Phase != Active || state.Day != "2026-12-01" ||
+		state.NextDayAt != "2026-12-01T16:00:00Z" {
+		t.Fatalf("unexpected state after restart: %+v", state)
+	}
+}
+
 func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

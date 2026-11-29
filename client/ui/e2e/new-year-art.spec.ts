@@ -20,9 +20,10 @@ test("scene stages, backgrounds, overlap, narrow layout and unknown item", async
       await expect(page.getByRole("img", { name: "Unknown ornament" })).toBeVisible();
       await page.locator(".ny-scene img").evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
       if (days === 31) {
-        const glyph = await page.locator(".ny-placement").nth(1).evaluate((el) => (el as HTMLElement).offsetWidth * 0.896 / (el.closest(".ny-scene") as HTMLElement).offsetWidth);
-        expect(glyph).toBeGreaterThan(0.08);
-        expect(glyph).toBeLessThan(0.09);
+        const glyph = await page.locator(".ny-placement").nth(1).evaluate((el) => ({ box: (el as HTMLElement).offsetWidth / (el.closest(".ny-crown") as HTMLElement).offsetWidth, rotated: el.getBoundingClientRect().width / el.closest(".ny-crown")!.getBoundingClientRect().width }));
+        expect(glyph.box).toBeGreaterThan(0.03);
+        expect(glyph.box).toBeLessThan(0.034);
+        expect(glyph.rotated).toBeLessThanOrEqual(0.046);
       }
       await page.locator(".ny-scene").screenshot({ path: testInfo.outputPath(`${background}-${days}.png`), animations: "disabled" });
     }
@@ -31,4 +32,3 @@ test("scene stages, backgrounds, overlap, narrow layout and unknown item", async
   await page.locator(".ny-scene").screenshot({ path: testInfo.outputPath("narrow.png"), animations: "disabled" });
   expect(await page.locator(".ny-scene").evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(320);
 });
-

@@ -34,6 +34,10 @@ export interface MenuAnchor {
 }
 
 interface AppState {
+  newYearUninstalling: boolean;
+  setNewYearUninstalling: (value: boolean) => void;
+  avatarViewerOpen: boolean;
+  setAvatarViewerOpen: (open: boolean) => void;
   newYearTarget: { kind: "self" } | { kind: "peer"; userId: number; nickname: string } | null;
   openNewYear: (target: { kind: "self" } | { kind: "peer"; userId: number; nickname: string }) => void;
   closeNewYear: () => void;
@@ -92,6 +96,10 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>()((set) => ({
+  newYearUninstalling: false,
+  setNewYearUninstalling: (newYearUninstalling) => set({ newYearUninstalling }),
+  avatarViewerOpen: false,
+  setAvatarViewerOpen: (avatarViewerOpen) => set({ avatarViewerOpen }),
   newYearTarget: null,
   openNewYear: (newYearTarget) => set({ newYearTarget }),
   closeNewYear: () => set({ newYearTarget: null }),

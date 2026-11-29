@@ -163,6 +163,7 @@ export function MembersPane({
     }
     avatarAttempt.current += 1;
     avatarRestore.current = row;
+    useAppStore.getState().setAvatarViewerOpen(true);
     setAvatarView({
       userId: user.id,
       serverId,
@@ -190,6 +191,10 @@ export function MembersPane({
   const avatarUser =
     avatarTargetGone || avatarCandidate === null ? null : avatarCandidate;
   const avatarOpen = avatarView?.open === true && avatarUser !== null;
+  useEffect(() => {
+    if (!avatarOpen) useAppStore.getState().setAvatarViewerOpen(false);
+  }, [avatarOpen]);
+  useEffect(() => () => { useAppStore.getState().setAvatarViewerOpen(false); }, []);
 
   // Focus belongs to the close, not to a row that may already be gone.
   useEffect(() => {
@@ -327,11 +332,12 @@ export function MembersPane({
         attempt={avatarView?.attempt ?? 0}
         onOpenChange={(next) => {
           if (!next) {
+            useAppStore.getState().setAvatarViewerOpen(false);
             setAvatarView(null);
           }
         }}
         serverId={serverId}
-        onOpenTree={avatarUser && connected && gameEnabled ? () => { treeRestore.current = avatarRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: avatarUser.id, nickname: avatarUser.nickname }); setAvatarView(null); } : undefined}
+        onOpenTree={avatarUser && connected && gameEnabled ? () => { treeRestore.current = avatarRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: avatarUser.id, nickname: avatarUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setAvatarView(null); } : undefined}
       />
     </aside>
   );

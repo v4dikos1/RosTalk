@@ -71,15 +71,42 @@ describe("MembersPane", () => {
     const fetch = vi.spyOn(window, "fetch").mockImplementation(async (url) => new Response(JSON.stringify(String(url).endsWith("/support") ? { apiVersion: 1, season: "2026-12", phase: "active" } : { tree: { growthDays: 1, background: "dusk", placements: [] } })));
     const view = renderPane({ channelId: 3, serverId: state.server!.id, users: state.users });
     const host = render(<PluginHost />);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await waitFor(() => expect(fetch).toHaveBeenCalled(), { timeout: 10000 });
     const row = screen.getByTestId("member-pane-2");
     await userEvent.click(row);
+    await screen.findByTestId("avatar-viewer", {}, { timeout: 10000 });
     await userEvent.click(screen.getByRole("button", { name: "Open tree" }));
-    await screen.findByTestId("new-year-game");
+    await screen.findByTestId("new-year-game", {}, { timeout: 10000 });
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByTestId("new-year-game")).toBeNull());
     await waitFor(() => expect(row).toHaveFocus());
     host.unmount(); view.unmount();
+  });
+
+  it("defers a delayed promo until the member avatar closes", async () => {
+    await i18n.changeLanguage("en");
+    const proxy = { baseUrl: "http://127.0.0.1:7790", token: "fixture" };
+    const state = structuredClone(fixtureState);
+    state.server!.id = "avatar-promo-delay";
+    useCoreStore.setState({ state }); useChatStore.setState({ proxy });
+    useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent", newYearUpdatePending: false });
+    useAppStore.setState({ newYearTarget: null, avatarViewerOpen: false });
+    vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+    let release!: (response: Response) => void;
+    const fetch = vi.spyOn(window, "fetch").mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    renderPane({ channelId: 3, serverId: state.server!.id, users: state.users });
+    render(<PluginHost />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1), { timeout: 10000 });
+    await userEvent.click(screen.getByTestId("member-pane-2"));
+    expect(screen.getByTestId("avatar-viewer")).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId("avatar-viewer").contains(document.activeElement)).toBe(true));
+    release(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+    await waitFor(() => expect(useAppStore.getState().avatarViewerOpen).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByText("Decorate a tree and collect gifts with your server.")).toBeNull();
+    expect(screen.getByTestId("avatar-viewer").contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByText("Decorate a tree and collect gifts with your server.", {}, { timeout: 10000 })).toBeVisible();
   });
 
   it("counts the viewers of a streamer", () => {

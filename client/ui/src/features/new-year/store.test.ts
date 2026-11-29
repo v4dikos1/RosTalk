@@ -16,6 +16,77 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("game store", () => {
+  it("retries enrollment after the first attempt fails", async () => {
+    server.state.enrolled = false;
+    server.fail(/PUT \/me\/enrollment/, 500, "internal");
+    const store = open();
+    await store.getState().load();
+    expect(store.getState().state?.enrolled).toBe(false);
+    expect(store.getState().error?.op).toBe("enroll");
+    await store.getState().load();
+    expect(store.getState().state?.enrolled).toBe(true);
+    expect(server.count("PUT", "/me/enrollment")).toBe(2);
+  });
+
+  it("retries enrollment after an interrupted mount", async () => {
+    server.state.enrolled = false;
+    const store = open();
+    const release = server.hold(/PUT \/me\/enrollment/);
+    const loading = store.getState().load();
+    await vi.waitFor(() => expect(server.count("PUT", "/me/enrollment")).toBe(1));
+    store.getState().dispose();
+    release();
+    await loading;
+    server.gates = [];
+    store.getState().activate();
+    await store.getState().load();
+    expect(store.getState().state?.enrolled).toBe(true);
+    expect(server.count("PUT", "/me/enrollment")).toBe(2);
+  });
+
+  it("restores a committed spin after module recreation and does not charge twice", async () => {
+    const key = `srv:restart:${++scope}`;
+    const original = server.fetch;
+    let lost = true;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof globalThis.fetch>) => {
+      const response = await original(...args);
+      if (lost && String(args[0]).endsWith("/me/spins")) { lost = false; throw new TypeError("lost response"); }
+      return response;
+    });
+    const first = createGameStore(createGameApi(PROXY), key, { kind: "self" });
+    await first.getState().load();
+    expect(await first.getState().spin()).toBeNull();
+    const requestId = first.getState().retryId!;
+    expect(localStorage.getItem("rostalk.pendingNewYearSpins")).toContain(requestId);
+    expect(localStorage.getItem("rostalk.pendingNewYearSpins")).not.toContain(PROXY.token);
+    expect(server.state.flakes).toBe(6);
+    vi.resetModules();
+    const fresh = await import("./store");
+    const reopened = fresh.createGameStore(createGameApi(PROXY), key, { kind: "self" });
+    expect(reopened.getState().retryId).toBe(requestId);
+    await reopened.getState().load();
+    expect((await reopened.getState().spin())?.requestId).toBe(requestId);
+    expect(server.state.flakes).toBe(6);
+    expect(server.calls.filter((call) => call.path === "/me/spins").map((call) => (call.body as { requestId: string }).requestId)).toEqual([requestId, requestId]);
+    expect(localStorage.getItem("rostalk.pendingNewYearSpins") ?? "").not.toContain(requestId);
+  });
+  it("reuses a pending spin in memory when localStorage is unavailable", async () => {
+    vi.resetModules();
+    const isolated = await import("./store");
+    const storage = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("unavailable"); });
+    try {
+      const key = `srv:memory:${++scope}`;
+      const first = isolated.createGameStore(createGameApi(PROXY), key, { kind: "self" });
+      await first.getState().load();
+      server.fail(/POST \/me\/spins/, 500, "internal");
+      await first.getState().spin();
+      const id = first.getState().retryId;
+      const reopened = isolated.createGameStore(createGameApi(PROXY), key, { kind: "self" });
+      expect(reopened.getState().retryId).toBe(id);
+      await reopened.getState().load();
+      expect((await reopened.getState().spin())?.requestId).toBe(id);
+    } finally { storage.mockRestore(); }
+  });
   it("drops a stale read that finishes after a newer save", async () => {
     const store = open();
     await store.getState().load();
@@ -88,6 +159,62 @@ describe("game store", () => {
     expect(retried?.requestId).not.toBe(first?.requestId);
     expect(server.state.flakes).toBe(balanceAfterCommit);
     expect(server.calls.filter((c) => c.path === "/me/spins").map((c) => (c.body as { requestId: string }).requestId)).toEqual([first?.requestId, retryId, retryId]);
+  });
+
+  it("keeps the same pending spin after an expired session and recovers its receipt", async () => {
+    const store = open();
+    await store.getState().load();
+    const original = server.fetch;
+    let lost = true;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof globalThis.fetch>) => {
+      const response = await original(...args);
+      if (lost && String(args[0]).endsWith("/me/spins")) { lost = false; throw new TypeError("lost response"); }
+      return response;
+    });
+    expect(await store.getState().spin()).toBeNull();
+    const id = store.getState().retryId!;
+    expect(server.state.flakes).toBe(6);
+    server.fail(/POST \/me\/spins/, 401, "unauthenticated");
+    expect(await store.getState().spin()).toBeNull();
+    expect(store.getState().retryId).toBe(id);
+    expect(localStorage.getItem("rostalk.pendingNewYearSpins")).toContain(id);
+    expect((await store.getState().spin())?.requestId).toBe(id);
+    expect(server.state.flakes).toBe(6);
+    expect(server.calls.filter((call) => call.path === "/me/spins").map((call) => (call.body as { requestId: string }).requestId)).toEqual([id, id, id]);
+    expect(store.getState().retryId).toBeNull();
+  });
+
+  it("reuses a committed spin ID after a lost reply and a rate-limited retry", async () => {
+    const store = open();
+    await store.getState().load();
+    const original = server.fetch;
+    let lost = true;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof globalThis.fetch>) => {
+      const response = await original(...args);
+      if (lost && String(args[0]).endsWith("/me/spins")) { lost = false; throw new TypeError("lost response"); }
+      return response;
+    });
+    expect(await store.getState().spin()).toBeNull();
+    const id = store.getState().retryId!;
+    server.fail(/POST \/me\/spins/, 429, "rate_limited");
+    expect(await store.getState().spin()).toBeNull();
+    expect(store.getState().retryId).toBe(id);
+    expect(localStorage.getItem("rostalk.pendingNewYearSpins")).toContain(id);
+    expect((await store.getState().spin())?.requestId).toBe(id);
+    expect(server.state.flakes).toBe(6);
+    expect(server.receipts.size).toBe(1);
+    expect(server.calls.filter((call) => call.path === "/me/spins").map((call) => (call.body as { requestId: string }).requestId)).toEqual([id, id, id]);
+  });
+
+  it("rounds and clamps scale values before saving", async () => {
+    const store = open();
+    await store.getState().load();
+    for (const [input, expected] of [[100.7, 101], [40.2, 60], [150.5, 140]]) {
+      store.getState().setDraft({ baseVersion: store.getState().state!.layout.version, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: input!, rotation: 0 }] });
+      expect(await store.getState().saveLayout()).toBe(true);
+      const body = server.calls.filter((call) => call.path === "/me/layout").at(-1)!.body as { placements: { scale: number }[] };
+      expect(body.placements[0]?.scale).toBe(expected);
+    }
   });
 
   it("rejects out-of-range rotation before a layout request and accepts both bounds", async () => {

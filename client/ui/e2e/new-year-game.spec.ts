@@ -40,7 +40,7 @@ test("one-page calendar in both themes and languages, 640px stack", async ({ pag
       expect(box.bottom).toBeLessThanOrEqual(body!.y + body!.height);
     }
     await expect(page.locator(".ny-day")).toHaveCount(31);
-    await expect(page.locator(".ny-welcome img")).toHaveJSProperty("complete", true);
+    await expect(page.locator(".ny-day[data-status='future'] img")).toHaveCount(0);
     await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath(`calendar-${locale}-${theme}.png`), animations: "disabled" });
   }
   await page.setViewportSize({ width: 640, height: 700 });
@@ -48,6 +48,24 @@ test("one-page calendar in both themes and languages, 640px stack", async ({ pag
   expect(layout).toBe(1);
   await expect(page.getByRole("button", { name: /^(Claim reward|Забрать награду)$/ })).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("calendar-640.png"), animations: "disabled" });
+});
+
+test("claim stays visible in the calendar at 640px and larger UI scale", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 640, height: 700 });
+  await open(page);
+  for (const scale of ["1", "1.25"]) {
+    await page.evaluate((value) => { document.documentElement.style.setProperty("--fixed-scale", value); }, scale);
+    await expect.poll(() => page.evaluate(() => Number(getComputedStyle(document.body).zoom))).toBe(Number(scale));
+    const body = await page.locator(".ny-body").boundingBox();
+    const claim = await page.getByRole("button", { name: "Claim reward" }).boundingBox();
+    expect(claim).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(claim!.y).toBeGreaterThanOrEqual(body!.y);
+    expect(claim!.y + claim!.height).toBeLessThanOrEqual(body!.y + body!.height + 1);
+    expect(claim!.x).toBeGreaterThanOrEqual(body!.x);
+    expect(claim!.x + claim!.width).toBeLessThanOrEqual(body!.x + body!.width + 1);
+    await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath(`claim-640-scale-${scale}.png`), animations: "disabled" });
+  }
 });
 
 test("keyboard selects a day, claim posts once and Escape closes", async ({ page }, testInfo) => {

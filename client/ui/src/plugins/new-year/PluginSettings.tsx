@@ -7,11 +7,13 @@ import { coreApi } from "@/core";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useChatStore } from "@/store/chatStore";
+import { useAppStore } from "@/store/appStore";
 import { clearPreferences, support, write, type Support } from "./support";
 
 export function PluginSettings() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const status = useSettingsStore((s) => s.settings?.plugins.newYear ?? "absent");
+  const persisted = useSettingsStore((s) => s.persistedNewYear);
   const pending = useSettingsStore((s) => s.newYearUpdatePending);
   const error = useSettingsStore((s) => s.error);
   const update = useSettingsStore((s) => s.update);
@@ -21,33 +23,27 @@ export function PluginSettings() {
   const self = state?.users.find((user) => user.id === state.selfUserId);
   const scope = connected && state?.server?.id && self && proxy ? `${state.server.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}` : "";
   const [result, setResult] = useState<{ scope: string; value: Support | null } | null>(null);
-  const persisted = useSettingsStore((s) => s.persistedNewYear);
-  const [art, setArt] = useState<string | null>(null);
   useEffect(() => {
-    if (persisted !== "enabled" || status !== "enabled") return;
-    let live = true;
-    void import("@/assets/newyear/promo-tree.webp").then((image) => { if (live) setArt(image.default); });
-    return () => { live = false; };
-  }, [persisted, status]);
-  useEffect(() => {
-    if (!scope || !proxy) return;
+    if (!scope || !proxy || status !== "enabled" || persisted !== "enabled") return;
     let live = true;
     void coreApi.chatProxy().then((actual) => live && actual && actual.baseUrl === proxy.baseUrl && actual.token === proxy.token ? support(proxy, scope) : null)
       .then((value) => { if (live) setResult({ scope, value }); }).catch(() => { if (live) setResult({ scope, value: null }); });
     return () => { live = false; };
-  }, [scope, proxy]);
+  }, [scope, proxy, status, persisted]);
   const checked = result?.scope === scope && scope !== "";
   const compatible = checked && result.value?.apiVersion === 1;
-  const phaseLabels = i18n.language.startsWith("ru") ? { upcoming: "скоро", active: "идёт", gallery: "галерея", closed: "завершено" } : { upcoming: "upcoming", active: "active", gallery: "gallery", closed: "closed" };
-  const connectionText = !connected ? t("newYearShell.offline") : !checked ? t("newYearShell.checking") : compatible ? t("newYearShell.supported", { season: result.value!.season, phase: phaseLabels[result.value!.phase] }) : t("newYearShell.unavailable");
+  const connectionText = !connected ? t("newYearShell.offline") : status !== "enabled" || persisted !== "enabled" ? t("newYearShell.notChecked") : !checked ? t("newYearShell.checking") : compatible ? t("newYearShell.supported", { season: result.value!.season, phase: t(`newYearShell.phase.${result.value!.phase}`) }) : t("newYearShell.unavailable");
   const remove = async () => {
-    await update({ plugins: { newYear: "absent" } });
-    if (useSettingsStore.getState().persistedNewYear !== "absent") return;
-    clearPreferences();
-    const state = useCoreStore.getState().state;
-    const self = state?.users.find((user) => user.id === state.selfUserId);
-    const proxy = useChatStore.getState().proxy;
-    if (state?.connection === "connected" && state.server?.id && self && proxy) write(`rostalk.newYear.uninstalled:${state.server.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}`, "1");
+    useAppStore.getState().setNewYearUninstalling(true);
+    try {
+      await update({ plugins: { newYear: "absent" } });
+      if (useSettingsStore.getState().persistedNewYear !== "absent") return;
+      clearPreferences();
+      const state = useCoreStore.getState().state;
+      const self = state?.users.find((user) => user.id === state.selfUserId);
+      const proxy = useChatStore.getState().proxy;
+      if (state?.connection === "connected" && state.server?.id && self && proxy) write(`rostalk.newYear.uninstalled:${state.server.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}`, "1");
+    } finally { useAppStore.getState().setNewYearUninstalling(false); }
   };
-  return <section className="rounded-xl border border-border bg-background p-4 shadow-sm"><div className="flex items-start gap-4"><span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#d7a454]/40 bg-[#102235] text-[#d7a454]">{art && persisted === "enabled" && status === "enabled" ? <img src={art} alt="" className="size-full object-cover" /> : <TreePine size={30} aria-hidden="true" />}</span><div className="min-w-0 space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="text-base font-semibold">{t("newYearShell.title")}</h2>{(!connected || !checked || compatible) && <Badge variant="outline">{t(`newYearShell.${status}`)}</Badge>}</div><p className="text-sm text-muted">{t("newYearShell.description")}</p></div></div><p className="mt-4 flex items-center gap-2 text-xs text-muted" role="status"><Snowflake size={14} aria-hidden="true" />{connectionText}</p><p className="mt-2 text-xs text-muted">{t("newYearShell.activity")}</p>{error && <p role="alert" className="mt-2 text-danger">{t("newYearShell.saveError")}</p>}<div className="mt-4 flex gap-2">{status === "absent" ? <Button disabled={pending} onClick={() => void update({ plugins: { newYear: "enabled" } })}>{t("newYearShell.install")}</Button> : <><Button disabled={pending} onClick={() => void update({ plugins: { newYear: status === "enabled" ? "disabled" : "enabled" } })}>{t(status === "enabled" ? "newYearShell.disable" : "newYearShell.enable")}</Button><Button variant="ghost" disabled={pending} onClick={() => void remove()}>{t("newYearShell.remove")}</Button></>}</div></section>;
+  return <section className="rounded-xl border border-[#c5bba5] bg-[#efe6d2] p-4 text-[#26352d]"><div className="flex items-start gap-4"><span className="flex size-16 shrink-0 items-center justify-center border border-dashed border-[#8e3b46] text-[#8e3b46]"><TreePine size={30} aria-hidden="true" /></span><div className="min-w-0 space-y-2"><div className="flex flex-wrap items-center gap-2"><h2 className="font-[Georgia,serif] text-xl font-normal">{t("newYearShell.title")}</h2>{(!connected || !checked || compatible) && <Badge variant="outline" className="border-[#a9997b] text-[#455248]">{t(`newYearShell.${status}`)}</Badge>}</div><p className="text-sm text-[#455248]">{t("newYearShell.description")}</p></div></div><p className="mt-4 flex items-center gap-2 text-xs text-[#455248]" role="status"><Snowflake size={14} aria-hidden="true" />{connectionText}</p><p className="mt-2 text-xs text-[#455248]">{t("newYearShell.activity")}</p>{error && <p role="alert" className="mt-2 text-[#8e3b46]">{t("newYearShell.saveError")}</p>}<div className="mt-4 flex gap-2">{status === "absent" ? <Button className="bg-[#26352d] text-[#f2ebdd] hover:bg-[#354b3d]" disabled={pending} onClick={() => void update({ plugins: { newYear: "enabled" } })}>{t("newYearShell.install")}</Button> : <><Button className="bg-[#26352d] text-[#f2ebdd] hover:bg-[#354b3d]" disabled={pending} onClick={() => void update({ plugins: { newYear: status === "enabled" ? "disabled" : "enabled" } })}>{t(status === "enabled" ? "newYearShell.disable" : "newYearShell.enable")}</Button><Button variant="ghost" className="text-[#26352d]" disabled={pending} onClick={() => void remove()}>{t("newYearShell.remove")}</Button></>}</div></section>;
 }

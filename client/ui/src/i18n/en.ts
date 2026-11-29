@@ -1,7 +1,7 @@
 import type { ru } from "./ru";
 
 export const en: typeof ru = {
-  newYearShell: { title: "New Year tree", description: "Decorate a tree and collect gifts with your server.", install: "Install", later: "Later", plugins: "Plugins", enable: "Enable", disable: "Disable", remove: "Uninstall", offline: "Not connected to a server", unavailable: "Game unavailable on this server. Reconnect or check the server version.", checking: "Checking server support…", supported: "Server supports the event · {{season}} · {{phase}}", enabled: "Installed", disabled: "Disabled", absent: "Not installed", activity: "After joining, the server continues awarding activity while the game is closed.", tree: "Open tree", saveError: "Could not save settings." },
+  newYearShell: { title: "New Year tree", description: "Decorate a tree and collect gifts with your server.", install: "Install", later: "Later", close: "Close", plugins: "Plugins", enable: "Enable", disable: "Disable", remove: "Uninstall", offline: "Not connected to a server", unavailable: "Game unavailable on this server. Reconnect or check the server version.", checking: "Checking server support…", notChecked: "Server support is checked when the game is enabled", supported: "Server supports the event · {{season}} · {{phase}}", phase: { upcoming: "upcoming", active: "active", gallery: "gallery", closed: "closed" }, enabled: "Installed", disabled: "Disabled", absent: "Not installed", activity: "After joining, the server continues awarding activity while the game is closed.", tree: "Open tree", saveError: "Could not save settings." },
   app: {
     name: "RosTalk",
     tagline: "Voice chat for your people",

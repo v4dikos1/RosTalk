@@ -7,6 +7,9 @@ export function clampCrown(x: number, y: number) {
   return { x, y };
 }
 export { isWithinCrown };
+export function clampScale(scale: number) {
+  return Number.isFinite(scale) ? Math.max(60, Math.min(140, Math.round(scale))) : 100;
+}
 export function validRotation(rotation: number) {
   return Number.isInteger(rotation) && rotation >= -45 && rotation <= 45;
 }

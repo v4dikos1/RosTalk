@@ -54,4 +54,11 @@ describe("Calendar", () => {
     await userEvent.click(screen.getByRole("button", { name: /^December 1,/ }));
     expect(screen.getAllByRole("img", { name: "Unknown ornament" }).length).toBeGreaterThan(0);
   });
+
+  it("shows ornament art only for claimed days and keeps day labels accessible", () => {
+    const { container } = render(<Calendar {...props} state={makeState({ claims: [{ day: "2026-12-01", itemId: "ball-red" }] })} />);
+    expect(container.querySelectorAll(".ny-day img")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /December 1, reward claimed/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /December 4, not yet open/ })).toBeInTheDocument();
+  });
 });

@@ -15,6 +15,13 @@ it("places an owned copy at the center using the keyboard and preserves conflict
   await userEvent.keyboard("{Enter}");
   expect(onDraft).toHaveBeenCalledWith(expect.objectContaining({ placements: [expect.objectContaining({ itemId: "ball-red", x: 500, y: 600 })] }));
   view.rerender(<TreeEditor {...props} draft={onDraft.mock.calls[0]![0]} conflict />);
+  const scale = screen.getByRole("spinbutton", { name: "Scale" });
+  fireEvent.change(scale, { target: { value: "100.7" } });
+  expect(onDraft.mock.lastCall?.[0].placements[0].scale).toBe(101);
+  fireEvent.change(scale, { target: { value: "200" } });
+  expect(onDraft.mock.lastCall?.[0].placements[0].scale).toBe(140);
+  fireEvent.change(scale, { target: { value: "10" } });
+  expect(onDraft.mock.lastCall?.[0].placements[0].scale).toBe(60);
   const rotation = screen.getByRole("spinbutton", { name: "Rotation" });
   fireEvent.change(rotation, { target: { value: "-46" } });
   expect(onDraft.mock.lastCall?.[0].placements[0].rotation).toBe(-45);

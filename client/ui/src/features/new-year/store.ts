@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
-import { validRotation } from "./placement";
+import { clampScale, validRotation } from "./placement";
 import {
   GameApiError,
   isIndeterminate,
@@ -66,7 +66,40 @@ const REREAD = new Set(["already_claimed", "already_watered", "day_changed", "no
  * game mid-request and reopening it retries the same ID instead of charging
  * twice. Keyed by server and identity; cleared on any definite answer.
  */
-const pendingSpins = new Map<string, string>();
+const PENDING_KEY = "rostalk.pendingNewYearSpins";
+const MAX_PENDING = 32;
+type PendingSpin = { scope: string; requestId: string };
+let pendingFallback: PendingSpin[] = [];
+let pendingStorageUsable = true;
+
+function readPending(): PendingSpin[] {
+  if (!pendingStorageUsable) return pendingFallback;
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (raw === null) { pendingFallback = []; return []; }
+    if (raw.length > MAX_PENDING * 320) return pendingFallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length > MAX_PENDING) return pendingFallback;
+    const entries = parsed.filter((entry): entry is PendingSpin => typeof entry?.scope === "string" && entry.scope.length <= 256 && typeof entry?.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(entry.requestId));
+    pendingFallback = entries;
+    return entries;
+  } catch { pendingStorageUsable = false; return pendingFallback; }
+}
+function writePending(entries: PendingSpin[]) {
+  pendingFallback = entries;
+  if (!pendingStorageUsable) return;
+  try { if (entries.length) localStorage.setItem(PENDING_KEY, JSON.stringify(entries)); else localStorage.removeItem(PENDING_KEY); } catch { pendingStorageUsable = false; }
+}
+function pendingFor(scope: string) { return readPending().find((entry) => entry.scope === scope)?.requestId ?? null; }
+function savePending(scope: string, requestId: string): boolean {
+  const entries = readPending().filter((entry) => entry.scope !== scope);
+  if (scope.length > 256 || entries.length >= MAX_PENDING) return false;
+  writePending([...entries, { scope, requestId }]);
+  return true;
+}
+function clearPending(scope: string, requestId: string) {
+  writePending(readPending().filter((entry) => entry.scope !== scope || entry.requestId !== requestId));
+}
 
 export function newRequestId(): string {
   if (typeof crypto.randomUUID === "function") {
@@ -105,7 +138,6 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
   let epoch = 0;
   let ticket = 0;
   let applied = 0;
-  let enrollTried = false;
 
   return createStore<GameStoreState>()((set, get) => {
     const alive = (e: number) => live && e === epoch;
@@ -157,7 +189,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
       error: null,
       lastClaim: null,
       receipt: null,
-      retryId: pendingSpins.get(scope) ?? null,
+      retryId: pendingFor(scope),
       draft: null,
       conflict: false,
       peer: { status: "loading", tree: null },
@@ -170,8 +202,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         apply(e, { loading: false });
         if (state) {
           if (get().error?.op === "load") apply(e, { error: null });
-          if (target.kind === "self" && !enrollTried && state.phase === "active" && !state.enrolled) {
-            enrollTried = true;
+          if (target.kind === "self" && state.phase === "active" && !state.enrolled) {
             await mutate("enroll", (signal) => api.enroll(signal), (next) => ({ state: next }));
           }
         }
@@ -196,20 +227,23 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
 
       spin: async () => {
         const state = get().state;
-        const retry = get().retryId ?? pendingSpins.get(scope) ?? null;
+        const retry = get().retryId ?? pendingFor(scope);
         if (!live || !state || get().busy) return null;
         if (!retry && state.phase !== "active") return null;
         const requestId = retry ?? newRequestId();
-        pendingSpins.set(scope, requestId);
+        if (!savePending(scope, requestId)) {
+          set({ error: { op: "spin", status: 0, code: "internal" } });
+          return null;
+        }
         set({ retryId: requestId, receipt: null });
         const out = { receipt: null as SpinReceipt | null };
         await mutate("spin", (signal) => api.spin(requestId, signal), (result) => {
           out.receipt = result.receipt;
-          pendingSpins.delete(scope);
+          clearPending(scope, requestId);
           return { state: result.state, receipt: result.receipt, retryId: null };
         }, (info) => {
           if (!isIndeterminate(info)) {
-            pendingSpins.delete(scope);
+            clearPending(scope, requestId);
             set({ retryId: null });
           }
         });
@@ -226,7 +260,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         const layout: Layout = {
           version: draft.baseVersion,
           background: draft.background,
-          placements: draft.placements.map(({ itemId, x, y, scale, rotation }) => ({ itemId, x, y, scale, rotation })),
+          placements: draft.placements.map(({ itemId, x, y, scale, rotation }) => ({ itemId, x, y, scale: clampScale(scale), rotation })),
         };
         return mutate("layout", (signal) => api.saveLayout(layout, signal), (next) => ({ state: next, draft: null, conflict: false }), (info) => {
           if (info.code === "layout_conflict") {

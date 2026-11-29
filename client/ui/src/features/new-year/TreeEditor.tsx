@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -7,17 +8,13 @@ import { itemName, MAX_PLACEMENTS, rarityOf, type GameState, type Placement } fr
 import { Scene } from "./art/Scene";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
+import { GAME_NS } from "./locales/game";
 import type { LayoutDraft } from "./store";
-import { clampCrown } from "./placement";
+import { clampCrown, clampScale } from "./placement";
 import "./editor.css";
 
-const labels = {
-  en: { inventory: "Inventory", unused: "unused", place: "Select an ornament, then tap the tree or press Enter to place it.", scale: "Scale", rotation: "Rotation", remove: "Remove", reset: "Reset", save: "Save", conflict: "The tree changed elsewhere. Reload or reapply your draft.", reload: "Reload", reapply: "Reapply", background: "Background", dusk: "Dusk", aurora: "Aurora", empty: "No ornaments yet" },
-  ru: { inventory: "Игрушки", unused: "осталось", place: "Выберите игрушку и нажмите на ёлку или Enter, чтобы разместить её.", scale: "Размер", rotation: "Поворот", remove: "Убрать", reset: "Сбросить", save: "Сохранить", conflict: "Ёлка изменилась на другом устройстве. Загрузите её или примените черновик повторно.", reload: "Загрузить", reapply: "Применить снова", background: "Фон", dusk: "Сумерки", aurora: "Сияние", empty: "Игрушек пока нет" },
-} as const;
-
 export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraft, onSave, onReload, onReapply }: { state: GameState; draft: LayoutDraft | null; busy: boolean; conflict: boolean; error: string; locale: ArtLocale; onDraft: (draft: LayoutDraft) => void; onSave: () => void; onReload: () => void; onReapply: () => void }) {
-  const t = labels[locale];
+  const { t } = useTranslation(GAME_NS, { lng: locale });
   const current = draft ?? { baseVersion: state.layout.version, background: state.layout.background, placements: state.layout.placements };
   const [item, setItem] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -58,13 +55,13 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
       <Scene growthDays={state.growthDays} background={current.background} placements={current.placements} locale={locale} crownRef={crown} onSelect={setSelected} />
     </div>
     <div className="ny-editor-controls">
-      <h2>{t.inventory}</h2><p>{t.place}</p>
-      {state.inventory.length === 0 && <p>{t.empty}</p>}
-      <div className="ny-inventory">{state.inventory.map(({ itemId, qty }) => { const unused = qty - current.placements.filter((p) => p.itemId === itemId).length; return <Button variant="ghost" className={`ny-inventory-item ny-border-${rarityOf(itemId) ?? "common"}`} key={itemId} disabled={unused <= 0 || busy || state.phase !== "active"} aria-pressed={item === itemId} onClick={() => setItem(itemId)} onKeyDown={(event) => { if (event.key === "Enter" && item === itemId) { event.preventDefault(); add(); } }}><Ornament itemId={itemId} locale={locale} /><span>{itemName(itemId, locale)}<small>{unused} / {qty} {t.unused}</small></span></Button>; })}</div>
-      <div className="ny-background-control"><span>{t.background}</span><Segmented value={current.background} label={t.background} options={state.unlockedBackgrounds.map((background) => ({ value: background, label: t[background] }))} onChange={(background) => { if (!busy && state.phase === "active") onDraft({ ...current, background }); }} /></div>
-      {active && <><div className="ny-adjust"><label htmlFor="ny-scale">{t.scale}</label><Slider aria-label={t.scale} min="60" max="140" value={active.scale} onChange={(e) => edit({ scale: Number(e.target.value) })} /><Input id="ny-scale" type="number" min="60" max="140" value={active.scale} onChange={(e) => edit({ scale: Math.max(60, Math.min(140, Number(e.target.value))) })} /></div><div className="ny-adjust"><label htmlFor="ny-rotation">{t.rotation}</label><Slider aria-label={t.rotation} min="-45" max="45" value={active.rotation} onChange={(e) => edit({ rotation: Number(e.target.value) })} /><Input id="ny-rotation" type="number" min="-45" max="45" step="1" value={active.rotation} onChange={(e) => edit({ rotation: Math.max(-45, Math.min(45, Math.round(Number(e.target.value)))) })} /></div><Button variant="ghost" className="ny-remove" onClick={() => { update(current.placements.filter((_, i) => i !== selected)); setSelected(null); }}>{t.remove}</Button></>}
-      {error && <p role="alert">{error}</p>}{conflict && <><p role="alert">{t.conflict}</p><Button onClick={onReload}>{t.reload}</Button><Button onClick={onReapply}>{t.reapply}</Button></>}
-      <div className="ny-editor-actions"><Button variant="ghost" disabled={busy || state.phase !== "active"} onClick={() => { onDraft({ ...current, background: "dusk", placements: [] }); setSelected(null); }}>{t.reset}</Button> <Button disabled={busy || !draft || conflict || state.phase !== "active"} onClick={onSave}>{t.save}</Button></div>
+      <h2>{t("editor.inventory")}</h2><p>{t("editor.place")}</p>
+      {state.inventory.length === 0 && <p>{t("editor.empty")}</p>}
+      <div className="ny-inventory">{state.inventory.map(({ itemId, qty }) => { const unused = qty - current.placements.filter((p) => p.itemId === itemId).length; const rarity = rarityOf(itemId); return <Button variant="ghost" className="ny-inventory-item" key={itemId} disabled={unused <= 0 || busy || state.phase !== "active"} aria-pressed={item === itemId} onClick={() => setItem(itemId)} onKeyDown={(event) => { if (event.key === "Enter" && item === itemId) { event.preventDefault(); add(); } }}><Ornament itemId={itemId} locale={locale} /><span className="ny-inventory-name">{itemName(itemId, locale)}<small>{unused} / {qty} {t("editor.unused")}</small></span>{rarity && <span className={`ny-inventory-dot ny-rarity-${rarity}`}><span className="sr-only">{t(`rarity.${rarity}`)}</span></span>}</Button>; })}</div>
+      <div className="ny-background-control"><span>{t("editor.background")}</span><Segmented value={current.background} label={t("editor.background")} options={state.unlockedBackgrounds.map((background) => ({ value: background, label: t(`editor.${background}`) }))} onChange={(background) => { if (!busy && state.phase === "active") onDraft({ ...current, background }); }} /></div>
+      {active && <><div className="ny-adjust"><label htmlFor="ny-scale">{t("editor.scale")}</label><Slider aria-label={t("editor.scale")} min="60" max="140" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} /><Input id="ny-scale" type="number" min="60" max="140" step="1" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} /></div><div className="ny-adjust"><label htmlFor="ny-rotation">{t("editor.rotation")}</label><Slider aria-label={t("editor.rotation")} min="-45" max="45" value={active.rotation} onChange={(e) => edit({ rotation: Number(e.target.value) })} /><Input id="ny-rotation" type="number" min="-45" max="45" step="1" value={active.rotation} onChange={(e) => edit({ rotation: Math.max(-45, Math.min(45, Math.round(Number(e.target.value)))) })} /></div><Button variant="ghost" className="ny-remove" onClick={() => { update(current.placements.filter((_, i) => i !== selected)); setSelected(null); }}>{t("editor.remove")}</Button></>}
+      {error && <p role="alert">{error}</p>}{conflict && <><p role="alert">{t("editor.conflict")}</p><Button onClick={onReload}>{t("editor.reload")}</Button><Button onClick={onReapply}>{t("editor.reapply")}</Button></>}
+      <div className="ny-editor-actions"><Button variant="ghost" disabled={busy || state.phase !== "active"} onClick={() => { onDraft({ ...current, background: "dusk", placements: [] }); setSelected(null); }}>{t("editor.reset")}</Button> <Button disabled={busy || !draft || conflict || state.phase !== "active"} onClick={onSave}>{t("editor.save")}</Button></div>
     </div>
   </div>;
 }

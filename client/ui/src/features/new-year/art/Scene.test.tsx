@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Ornament, ornamentUrls } from "./Ornament";
-import { growthScale, isWithinCrown, Scene } from "./Scene";
+import { growthImage, growthScale, isWithinCrown, Scene } from "./Scene";
 
 describe("New Year art", () => {
   it("maps every sprite locally and falls back for unknown and inherited ids", () => {
@@ -21,6 +21,7 @@ describe("New Year art", () => {
   });
   it("uses the six growth stages and exact crown boundary", () => {
     expect([0, 1, 7, 8, 15, 16, 23, 24, 30, 31].map(growthScale)).toEqual([.5, .6, .6, .7, .7, .8, .8, .92, .92, 1]);
+    expect([0, 1, 7, 8, 15, 16, 23, 24, 30, 31].map(growthImage).map((src) => src.split("/").pop())).toEqual(["stage-0.webp", "stage-1.webp", "stage-1.webp", "stage-2.webp", "stage-2.webp", "stage-3.webp", "stage-3.webp", "stage-4.webp", "stage-4.webp", "tree-base.webp"]);
     expect(isWithinCrown(523, 140)).toBe(true);
     expect(isWithinCrown(524, 140)).toBe(false);
     expect(isWithinCrown(500, 139)).toBe(false);
@@ -41,4 +42,3 @@ describe("New Year art", () => {
     expect(select).toHaveBeenCalledWith(1);
   });
 });
-

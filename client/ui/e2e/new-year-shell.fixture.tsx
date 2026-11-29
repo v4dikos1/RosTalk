@@ -15,10 +15,11 @@ async function mount() {
   await i18n.changeLanguage("en");
   const proxy = { baseUrl: "http://127.0.0.1:17888", token: "test" };
   const promo = new URLSearchParams(window.location.search).has("promo");
+  const auto = new URLSearchParams(window.location.search).has("auto");
   const state = structuredClone(fixtureState);
   state.server!.id = "shell-focus";
   const self = state.users.find((user) => user.id === state.selfUserId)!;
-  write(`rostalk.newYear.open:${state.server!.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}`, "1");
+  if (!auto) write(`rostalk.newYear.open:${state.server!.id}:${self.id}:${self.connectedAtUnixMs}:${proxy.baseUrl}`, "1");
   useCoreStore.setState({ state });
   useChatStore.setState({ proxy });
   useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: promo ? "absent" : "enabled" } }, persistedNewYear: promo ? "absent" : "enabled" });

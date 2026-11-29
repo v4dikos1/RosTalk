@@ -118,7 +118,7 @@ export function errorKey(error: { status: number; code: string }): string {
 
 /** The outcome of a call is unknown: a spin with this ID may have committed. */
 export function isIndeterminate(error: { status: number; code: string }): boolean {
-  return error.status === 0 || error.status >= 500 || error.code === "invalid_response";
+  return error.status === 0 || error.status === 401 || error.status === 403 || error.status === 429 || error.status >= 500 || error.code === "invalid_response" || error.code === "unauthenticated" || error.code === "permission_denied";
 }
 
 function invalid(): never {

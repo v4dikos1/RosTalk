@@ -32,10 +32,6 @@ type Service struct {
 }
 
 func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
-	zone, err := resolveZone(cfg.Zone, cfg.ServerTZ)
-	if err != nil {
-		return nil, err
-	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -43,19 +39,25 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
 		cfg.Draw = secureDraw
 	}
 	s := &Service{store: st, now: cfg.Now, draw: cfg.Draw}
-	err = st.InTx(ctx, func(q *db.Queries) error {
+	err := st.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockNYSeason(ctx, Season); err != nil {
 			return err
 		}
 		persisted, err := q.GetNYSeason(ctx, Season)
 		exists := err == nil
+		var zone *time.Location
 		switch {
-		case err == nil:
+		case exists:
 			zone, err = time.LoadLocation(persisted)
 			if err != nil {
 				return fmt.Errorf("load persisted season zone %q: %w", persisted, err)
 			}
-		case !errors.Is(err, sql.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
+			zone, err = resolveZone(cfg.Zone, cfg.ServerTZ)
+			if err != nil {
+				return err
+			}
+		default:
 			return err
 		}
 		s.zone = zone
