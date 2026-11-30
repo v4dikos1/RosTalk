@@ -1,4 +1,4 @@
-import { Ban, HeadphoneOff, LogIn, LogOut, MessageCircle, SlidersHorizontal, Volume1, VolumeX } from "lucide-react";
+import { Ban, HeadphoneOff, Keyboard, LogIn, LogOut, MessageCircle, SlidersHorizontal, Volume1, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,9 +10,10 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { coreApi } from "@/core";
+import { useAcceleratorCapture } from "@/hooks/useAcceleratorCapture";
 import {
   memberBan,
   memberKick,
@@ -22,9 +23,15 @@ import {
 } from "@/lib/admin";
 import { currentVoiceChannelId, joinVoiceChannel } from "@/lib/channels";
 import { asCoreError, coreErrorText } from "@/lib/coreError";
-import { hasExplicit, hasPermission, highestPosition } from "@/lib/permissions";
-import { participantKey, participantPreference } from "@/lib/settings";
-import { formatClock } from "@/lib/time";
+import { toggleUserMute } from "@/lib/localMute";
+import { hasExplicit, highestPosition } from "@/lib/permissions";
+import {
+  assignUserHotkey,
+  formatAccelerator,
+  participantKey,
+  participantPreference,
+} from "@/lib/settings";
+import { canJoinUserChannel, userStatusLine } from "@/lib/userStatus";
 import { cn } from "@/lib/utils";
 import { useAppStore, type UserMenuTarget } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
@@ -57,11 +64,14 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
   const state = useCoreStore((store) => store.state);
   const settings = useSettingsStore((store) => store.settings);
   const setParticipant = useSettingsStore((store) => store.setParticipant);
+  const updateVoice = useSettingsStore((store) => store.updateVoice);
   const user = state?.users.find((item) => item.id === target.userId);
   const key = user ? participantKey(state?.server?.id ?? null, user.id) : "";
   const preference = participantPreference(settings, key);
+  const userHotkey = settings?.voice.userHotkeys.find((entry) => entry.key === key);
   const [volume, setVolume] = useState(preference.volume);
   const [muted, setMuted] = useState(preference.muted);
+  const [capturingKey, setCapturingKey] = useState(false);
   const [moderation, setModeration] = useState<"kick" | "ban" | null>(null);
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(0);
@@ -74,6 +84,22 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
   useEffect(() => {
     sliderRef.current?.focus();
   }, []);
+
+  // A global participant key changes the saved preference without touching
+  // this menu; follow the settings mirror so the menu shows the new state
+  // instead of writing the old one back (P36). A store subscription is used
+  // because the mirror is an external system, not a value to copy on render.
+  useEffect(
+    () =>
+      useSettingsStore.subscribe((state) => {
+        const saved = participantPreference(state.settings, key);
+        setVolume((current) =>
+          current === saved.volume ? current : saved.volume,
+        );
+        setMuted((current) => (current === saved.muted ? current : saved.muted));
+      }),
+    [key],
+  );
 
   // Radix closes on Escape at the document level; the window listener keeps
   // the same behaviour when the key event is dispatched to the window.
@@ -91,6 +117,12 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
     if (!key || target.userId === state?.selfUserId) {
       return;
     }
+    // Opening the menu must not write the saved state back: the core is the
+    // source of truth, and a mute made by a global key would otherwise be
+    // reverted 180 ms later (P36).
+    if (volume === preference.volume && muted === preference.muted) {
+      return;
+    }
     const identity = `${target.userId}:voice`;
     const timer = window.setTimeout(() => {
       void setParticipant(key, volume, muted);
@@ -100,7 +132,41 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
       void coreApi.setVoiceParticipantMuted(identity, muted).catch(() => {});
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [volume, muted, key, setParticipant, target.userId, state?.selfUserId]);
+  }, [
+    volume,
+    muted,
+    key,
+    setParticipant,
+    target.userId,
+    state?.selfUserId,
+    preference.volume,
+    preference.muted,
+  ]);
+
+  function saveUserHotkey(accelerator: string | null) {
+    if (!settings || !user || !key) {
+      return;
+    }
+    const next = assignUserHotkey(
+      settings.voice,
+      key,
+      user.nickname,
+      accelerator,
+    );
+    void updateVoice({
+      hotkeys: next.hotkeys,
+      userHotkeys: next.userHotkeys,
+    });
+    setCapturingKey(false);
+  }
+
+  // Capturing here swallows the keys in the capture phase, so an assigned
+  // participant key cannot toggle somebody behind the menu.
+  useAcceleratorCapture(capturingKey ? "menu" : null, {
+    onAssign: saveUserHotkey,
+    onClear: () => saveUserHotkey(null),
+    onCancel: () => setCapturingKey(false),
+  });
 
   if (!user) {
     return null;
@@ -108,24 +174,13 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
 
   const isSelf = user.id === state?.selfUserId;
   const serverPerms = state?.permissions?.server ?? [];
-  const selfChannelId =
-    state?.users.find((item) => item.id === state?.selfUserId)?.channelId ?? 0;
   const friendChannel =
     !isSelf && user.channelId > 0
       ? state?.channels.find((channel) => channel.id === user.channelId)
       : undefined;
-  const friendPerms = friendChannel
-    ? state?.permissions?.channels.find(
-        (entry) => entry.channelId === friendChannel.id,
-      )?.permissions
-    : undefined;
   // The server still authorises the join; this only keeps a menu item that is
   // guaranteed to be rejected out of the way (stage 2.4, same rule as the tree).
-  const canJoinFriend =
-    friendChannel !== undefined &&
-    friendChannel.kind === "voice" &&
-    friendChannel.id !== selfChannelId &&
-    (friendPerms === undefined || hasPermission(friendPerms, "joinChannel"));
+  const canJoinFriend = canJoinUserChannel(user, state);
   const manageServer = hasExplicit(serverPerms, "manageServer");
   const actor = state?.users.find((item) => item.id === state?.selfUserId);
   const actorHighest = actor ? highestPosition(actor.roleIds, state?.roles ?? []) : -1;
@@ -197,22 +252,7 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
     }
   }
 
-  const status = user.voice.away
-    ? t("users.away")
-    : user.voice.serverDeafened || user.voice.selfDeafened
-      ? t("users.soundMuted")
-      : user.voice.serverMuted || user.voice.selfMuted
-        ? t("users.micMuted")
-        : user.streaming
-          ? t("users.streaming")
-          : user.connectedAtUnixMs > 0
-            ? t("userMenu.connectedAt", {
-                time: formatClock(
-                  user.connectedAtUnixMs,
-                  settings?.locale ?? "ru",
-                ),
-              })
-            : "";
+  const status = userStatusLine(user, settings?.locale ?? "ru", t);
 
   return (
     <Popover
@@ -362,14 +402,14 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
                       <span>{t("userMenu.duration")}</span>
                       <Select
                         value={duration}
-                        onChange={(event) => setDuration(Number(event.target.value))}
+                        onValueChange={(value) => setDuration(Number(value))}
                         className="h-7 w-32 text-[11px]"
                         aria-label={t("userMenu.duration")}
                       >
-                        <option value={0}>{t("userMenu.permanent")}</option>
-                        <option value={3600}>{t("userMenu.hour")}</option>
-                        <option value={86400}>{t("userMenu.day")}</option>
-                        <option value={604800}>{t("userMenu.week")}</option>
+                        <SelectItem value={0}>{t("userMenu.permanent")}</SelectItem>
+                        <SelectItem value={3600}>{t("userMenu.hour")}</SelectItem>
+                        <SelectItem value={86400}>{t("userMenu.day")}</SelectItem>
+                        <SelectItem value={604800}>{t("userMenu.week")}</SelectItem>
                       </Select>
                     </div>
                   </div>
@@ -403,7 +443,6 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
             type="button"
             role="menuitem"
             aria-label={t("tree.joinUser", { channel: friendChannel.name })}
-            title={t("tree.joinUserHint", { name: user.nickname })}
             onClick={() => void joinFriend()}
             data-testid="user-menu-join"
             className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-[12px] text-muted hover:bg-hover hover:text-foreground"
@@ -466,7 +505,14 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
               type="button"
               role="menuitemcheckbox"
               aria-checked={muted}
-              onClick={() => setMuted((current) => !current)}
+              onClick={() => {
+                const next = !muted;
+                setMuted(next);
+                // The same path as an assigned key; it carries the slider so a
+                // pending volume is not discarded, and the debounce above
+                // mirrors both to the running track.
+                void toggleUserMute(user.id, volume);
+              }}
               data-testid="user-menu-mute"
               className={cn(
                 "flex h-8 items-center gap-2 rounded-sm px-2 text-left text-[12px]",
@@ -478,6 +524,48 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
               <VolumeX className="size-3.5" aria-hidden />
               {muted ? t("userMenu.unmute") : t("userMenu.mute")}
             </button>
+
+            <div className="space-y-1">
+              <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                <Keyboard className="size-3.5" aria-hidden />
+                {t("userMenu.assignKey", { name: user.nickname })}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setCapturingKey(true)}
+                  data-testid="user-menu-hotkey"
+                  className={cn(
+                    "h-8 min-w-0 flex-1 rounded-sm border px-2 text-left text-[11px]",
+                    capturingKey
+                      ? "border-accent/60 bg-accent/15 text-accent"
+                      : userHotkey
+                        ? "border-border bg-raised text-foreground hover:bg-hover"
+                        : "border-dashed border-border text-faint hover:bg-hover",
+                  )}
+                >
+                  {capturingKey
+                    ? t("voice.hotkeys.capturing")
+                    : userHotkey
+                      ? formatAccelerator(
+                          userHotkey.accelerator,
+                          t("controls.mouseSideButton"),
+                        )
+                      : t("voice.hotkeys.unbound")}
+                </button>
+                {userHotkey && !capturingKey ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => saveUserHotkey(null)}
+                    data-testid="user-menu-hotkey-clear"
+                  >
+                    {t("voice.hotkeys.userKeyRemove")}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
 
             <button
               type="button"

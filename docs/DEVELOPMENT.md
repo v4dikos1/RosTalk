@@ -147,6 +147,14 @@ docker compose -f deploy/dev/compose.yaml --profile test run --rm --build test
 | `--log-file` | `ROSTALK_LOG_FILE` | `<data>/logs/rostalk-server.log` в установщике | файл логов с ротацией по размеру (пусто — только journal) |
 | `--log-max-size` | `ROSTALK_LOG_MAX_SIZE` | `10485760` | порог ротации в байтах |
 | `--log-keep` | `ROSTALK_LOG_KEEP` | `5` | сколько ротированных файлов хранить |
+| — (только переменная) | `ROSTALK_GIF_API_KEY` | — | ключ KLIPY для серверного каталога GIF; секрет, флага нет намеренно |
+
+`ROSTALK_GIF_API_KEY` — секрет: он не логируется и не попадает в `settings`,
+но виден в `docker inspect` и `/proc/<pid>/environ`; `os.Unsetenv` его оттуда
+не убирает. Предпочитайте файл `<data>/gif-api-key` с режимом 0600, а
+переменную оставляйте для Docker/IaC. Флага у ключа нет, потому что аргументы
+процесса видны в `ps`. Обычно ключ задаётся в клиенте: «Настройки сервера →
+GIF».
 
 Метрики слушают только loopback: `curl http://127.0.0.1:9090/metrics` на самом
 сервере. Там коллекторы LiveKit (`livekit_*`), стандартные `process_*`/`go_*` и

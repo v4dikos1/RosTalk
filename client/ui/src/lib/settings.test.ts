@@ -2,16 +2,33 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_SETTINGS,
+  MAX_USER_HOTKEYS,
   YCUKEN_TO_QWERTY,
   acceleratorFromEvent,
+  acceleratorOccupants,
   assignHotkey,
+  assignUserHotkey,
   clampSettings,
+  isKeyboardAccelerator,
   matchesAccelerator,
   matchesMouseAccelerator,
   mergeSettings,
   migrateAccelerator,
   normalizeHotkeys,
+  normalizeUserHotkeys,
+  participantKey,
+  withoutConflictingUserHotkeys,
 } from "./settings";
+
+describe("participantKey", () => {
+  it("matches the shared Rust vectors", () => {
+    // The same vectors as `participant_key` in `crates/core/src/settings.rs`.
+    expect(participantKey(null, 5)).toBe("local:5");
+    expect(participantKey(undefined, 5)).toBe("local:5");
+    expect(participantKey("srv", 7)).toBe("srv:7");
+    expect(participantKey("a1b2", 42)).toBe("a1b2:42");
+  });
+});
 
 describe("New Year settings", () => {
   it("defaults an older settings snapshot to absent", () => {
@@ -59,6 +76,7 @@ describe("normalizeHotkeys", () => {
       "pushToTalk",
       "toggleMute",
       "toggleDeafen",
+      "muteChannel",
       "commandPalette",
       "openSettings",
       "leaveChannel",
@@ -93,6 +111,29 @@ describe("normalizeHotkeys", () => {
       { action: "toggleMute", accelerator: "Mouse4" },
     ]);
     expect(keyboard[1]?.accelerator).toBe("Mouse4");
+  });
+
+  it("keeps mute-all unbound and unbinds it on a duplicate", () => {
+    const defaulted = normalizeHotkeys([
+      { action: "pushToTalk", accelerator: "X1/X2" },
+      { action: "commandPalette", accelerator: "Ctrl+K" },
+    ]);
+    expect(
+      defaulted.find((item) => item.action === "muteChannel")?.accelerator,
+    ).toBeNull();
+
+    // The first action in UI order keeps a clash; mute-all comes before the
+    // command palette, so it keeps the key and the palette loses it.
+    const clashed = normalizeHotkeys([
+      { action: "muteChannel", accelerator: "Ctrl+K" },
+      { action: "commandPalette", accelerator: "Ctrl+K" },
+    ]);
+    expect(
+      clashed.find((item) => item.action === "muteChannel")?.accelerator,
+    ).toBe("Ctrl+K");
+    expect(
+      clashed.find((item) => item.action === "commandPalette")?.accelerator,
+    ).toBeNull();
   });
 });
 
@@ -258,6 +299,186 @@ describe("mouse hotkeys", () => {
   });
 });
 
+describe("isKeyboardAccelerator", () => {
+  it("treats a bare side button as mouse-only", () => {
+    for (const accelerator of [
+      "X1/X2",
+      "x1/x2",
+      "Mouse4",
+      "mouse5",
+      "X1",
+      "X2",
+      " Mouse4 ",
+    ]) {
+      expect(isKeyboardAccelerator(accelerator)).toBe(false);
+    }
+    expect(isKeyboardAccelerator(null)).toBe(false);
+    expect(isKeyboardAccelerator("")).toBe(false);
+  });
+
+  it("treats keys and any combination as keyboard-captured", () => {
+    for (const accelerator of [
+      "V",
+      "F8",
+      "Ctrl+K",
+      "Ctrl+Shift+M",
+      // The core needs the keyboard for a mouse chord's modifier state too.
+      "Ctrl+Mouse4",
+      "Shift+X1",
+      "Alt+Mouse5",
+    ]) {
+      expect(isKeyboardAccelerator(accelerator)).toBe(true);
+    }
+  });
+});
+
+describe("participant keys", () => {
+  const defaults = DEFAULT_SETTINGS.voice.hotkeys;
+
+  it("uses the same occupied-input dictionary as Rust", () => {
+    // The same vectors as `accelerator_occupants` in `crates/core/src/settings.rs`.
+    expect(acceleratorOccupants("F9")).toEqual(["f9"]);
+    expect(acceleratorOccupants("Ctrl+Shift+M")).toEqual(["ctrl+shift+m"]);
+    expect(acceleratorOccupants("Mouse4")).toEqual(["mouse4"]);
+    expect(acceleratorOccupants("X1")).toEqual(["mouse4"]);
+    expect(acceleratorOccupants("Mouse5")).toEqual(["mouse5"]);
+    expect(acceleratorOccupants("X2")).toEqual(["mouse5"]);
+    expect(acceleratorOccupants("X1/X2")).toEqual(["mouse4", "mouse5"]);
+  });
+
+  it("drops a participant key taken by a fixed action", () => {
+    // `toggleMute` ships on Ctrl+Shift+M.
+    expect(
+      normalizeUserHotkeys(
+        [{ key: "srv:2", accelerator: "Ctrl+Shift+M", name: "Anya" }],
+        defaults,
+      ),
+    ).toEqual([]);
+    // Push-to-talk owns the side-button pair until it is bound to a key.
+    expect(
+      normalizeUserHotkeys(
+        [{ key: "srv:2", accelerator: "Mouse4", name: "Anya" }],
+        defaults,
+      ),
+    ).toEqual([]);
+    expect(
+      normalizeUserHotkeys(
+        [{ key: "srv:2", accelerator: "X2", name: "Anya" }],
+        defaults,
+      ),
+    ).toEqual([]);
+    const keyboardPtt = normalizeHotkeys([
+      { action: "pushToTalk", accelerator: "V" },
+    ]);
+    expect(
+      normalizeUserHotkeys(
+        [{ key: "srv:2", accelerator: "Mouse4", name: "Anya" }],
+        keyboardPtt,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the first participant when two share an input", () => {
+    const entries = normalizeUserHotkeys(
+      [
+        { key: "srv:2", accelerator: "Ctrl+Shift+1", name: "Anya" },
+        { key: "srv:3", accelerator: "ctrl+shift+1", name: "Maxim" },
+      ],
+      defaults,
+    );
+    expect(entries.map((entry) => entry.key)).toEqual(["srv:2"]);
+  });
+
+  it("limits to 32, drops duplicates and trims the name", () => {
+    const many = Array.from({ length: 40 }, (_, index) => ({
+      key: `srv:${index}`,
+      accelerator: `Ctrl+Alt+${index}`,
+      name: `User ${index}`,
+    }));
+    const limited = normalizeUserHotkeys(many, defaults);
+    expect(limited).toHaveLength(MAX_USER_HOTKEYS);
+    expect(MAX_USER_HOTKEYS).toBe(32);
+    expect(limited[31]?.key).toBe("srv:31");
+
+    const entries = normalizeUserHotkeys(
+      [
+        { key: "srv:2", accelerator: "Ctrl+Shift+1", name: "  Anya  " },
+        { key: "srv:2", accelerator: "Ctrl+Shift+2", name: "Again" },
+        { key: "  ", accelerator: "Ctrl+Shift+3", name: "Nobody" },
+        { key: "srv:4", accelerator: "   ", name: "No key" },
+        { key: "srv:5", accelerator: "Ctrl+Shift+5", name: "x".repeat(70) },
+      ],
+      defaults,
+    );
+    expect(entries.map((entry) => entry.key)).toEqual(["srv:2", "srv:5"]);
+    expect(entries[0]?.name).toBe("Anya");
+    expect(entries[1]?.name).toHaveLength(64);
+  });
+
+  it("assigns by last edit and takes the input from another participant", () => {
+    const voice = {
+      hotkeys: defaults,
+      userHotkeys: [
+        { key: "srv:3", accelerator: "Ctrl+Shift+3", name: "Maxim" },
+      ],
+    };
+    const next = assignUserHotkey(voice, "srv:2", "Anya", "Ctrl+Shift+3");
+    expect(next.userHotkeys).toEqual([
+      { key: "srv:2", accelerator: "Ctrl+Shift+3", name: "Anya" },
+    ]);
+  });
+
+  it("takes the input from a fixed action when assigning", () => {
+    const next = assignUserHotkey(
+      { hotkeys: defaults, userHotkeys: [] },
+      "srv:2",
+      "Anya",
+      "Ctrl+Shift+M",
+    );
+    expect(
+      next.hotkeys.find((binding) => binding.action === "toggleMute")
+        ?.accelerator,
+    ).toBeNull();
+    expect(next.userHotkeys).toEqual([
+      { key: "srv:2", accelerator: "Ctrl+Shift+M", name: "Anya" },
+    ]);
+  });
+
+  it("replaces the key of one participant and clears it", () => {
+    const first = assignUserHotkey(
+      { hotkeys: defaults, userHotkeys: [] },
+      "srv:2",
+      "Anya",
+      "Ctrl+Shift+1",
+    );
+    const again = assignUserHotkey(first, "srv:2", "Anya 2", "Ctrl+Shift+2");
+    expect(again.userHotkeys).toEqual([
+      { key: "srv:2", accelerator: "Ctrl+Shift+2", name: "Anya 2" },
+    ]);
+    const cleared = assignUserHotkey(again, "srv:2", "Anya", null);
+    expect(cleared.userHotkeys).toEqual([]);
+    // The action bindings are untouched by a participant edit.
+    expect(cleared.hotkeys).toEqual(again.hotkeys);
+  });
+
+  it("clears a participant key when an action is edited last", () => {
+    const entries = [
+      { key: "srv:2", accelerator: "Ctrl+Shift+1", name: "Anya" },
+      { key: "srv:3", accelerator: "Ctrl+Shift+3", name: "Maxim" },
+    ];
+    expect(withoutConflictingUserHotkeys(entries, "Ctrl+Shift+1")).toEqual([
+      entries[1],
+    ]);
+    expect(withoutConflictingUserHotkeys(entries, null)).toEqual(entries);
+  });
+
+  it("normalizes the stored keys through the settings clamp", () => {
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    Reflect.deleteProperty(legacy.voice, "userHotkeys");
+    expect(clampSettings(legacy).voice.userHotkeys).toEqual([]);
+  });
+});
+
 describe("default settings", () => {
   it("match the Rust defaults and bind push-to-talk to X1/X2", () => {
     expect(DEFAULT_SETTINGS.theme).toBe("dark");
@@ -273,5 +494,22 @@ describe("default settings", () => {
         (item) => item.action === "pushToTalk",
       )?.accelerator,
     ).toBe("X1/X2");
+  });
+
+  it("drops an old GIF section and keeps the rest of the file", () => {
+    const legacy = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      nickname: "Alex",
+      gif: { enabled: true, installId: "old-install-id" },
+    };
+    const clamped = clampSettings(legacy);
+    expect("gif" in clamped).toBe(false);
+    expect(clamped.nickname).toBe("Alex");
+    expect(clamped.version).toBe(DEFAULT_SETTINGS.version);
+
+    // A later edit writes the file without the section as well.
+    const merged = mergeSettings(clamped, { nickname: "Anya" });
+    expect("gif" in merged).toBe(false);
+    expect(merged.nickname).toBe("Anya");
   });
 });

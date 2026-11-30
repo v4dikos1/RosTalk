@@ -442,7 +442,6 @@ mod tests {
             volume: 100,
             muted: false,
         }];
-        settings.default_channel_id = Some(42);
         settings.voice = VoiceSettings {
             input_device: Some("mic-1".to_owned()),
             output_device: Some("out-1".to_owned()),

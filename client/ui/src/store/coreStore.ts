@@ -5,9 +5,11 @@ import type {
   CoreError,
   CoreEvent,
   CoreState,
+  MemberView,
   StateDelta,
   UserView,
 } from "@/core/api";
+import { useSettingsStore } from "@/store/settingsStore";
 
 export { useVoiceStore, voiceLevelForUser } from "./voiceStore";
 
@@ -37,6 +39,7 @@ export function applyDelta(state: CoreState, delta: StateDelta): CoreState {
         roles: [],
         channels: [],
         users: [],
+        members: [],
         selfUserId: 0,
         nickname: "",
         profile: delta.payload.profile,
@@ -52,6 +55,12 @@ export function applyDelta(state: CoreState, delta: StateDelta): CoreState {
       return {
         ...state,
         users: upsertUser(state.users, delta.payload),
+        // Member fields are a subset of User's: an online user is always in
+        // the directory, so a join fills a missing row.
+        members: upsertMember(
+          state.members,
+          memberFromUser(state.members, delta.payload),
+        ),
       };
     case "userLeft":
       return {
@@ -77,10 +86,26 @@ export function applyDelta(state: CoreState, delta: StateDelta): CoreState {
       return {
         ...state,
         users: upsertUser(state.users, delta.payload),
+        members: upsertMember(
+          state.members,
+          memberFromUser(state.members, delta.payload),
+        ),
         nickname:
           delta.payload.id === state.selfUserId
             ? delta.payload.nickname
             : state.nickname,
+      };
+    case "memberUpdated":
+      return {
+        ...state,
+        members: upsertMember(state.members, delta.payload),
+      };
+    case "memberRemoved":
+      return {
+        ...state,
+        members: state.members.filter(
+          (member) => member.id !== delta.payload.userId,
+        ),
       };
     case "channelCreated":
     case "channelUpdated":
@@ -127,6 +152,18 @@ export function applyDelta(state: CoreState, delta: StateDelta): CoreState {
   }
 }
 
+/**
+ * Users online, counting the own user, from the live mirror.
+ *
+ * `ServerView.onlineUsers` is a snapshot field that only changes with a
+ * `serverUpdated` delta, so it stays stale across joins and leaves. The user
+ * list is the control-plane truth the deltas keep current, and the server
+ * counts the same list (`online_users = len(users)` in the same snapshot).
+ */
+export function onlineCount(state: CoreState | null): number {
+  return state?.users.length ?? 0;
+}
+
 function upsertUser(users: UserView[], user: UserView): UserView[] {
   const index = users.findIndex((item) => item.id === user.id);
   if (index === -1) {
@@ -134,6 +171,34 @@ function upsertUser(users: UserView[], user: UserView): UserView[] {
   }
   const next = users.slice();
   next[index] = user;
+  return next;
+}
+
+/** Directory row for an online user, keeping the last-seen of an old row. */
+function memberFromUser(members: MemberView[], user: UserView): MemberView {
+  const existing = members.find((member) => member.id === user.id);
+  return {
+    id: user.id,
+    nickname: user.nickname,
+    roleIds: user.roleIds,
+    color: user.color,
+    avatarHash: user.avatarHash,
+    lastSeenAtUnixMs: existing?.lastSeenAtUnixMs ?? user.connectedAtUnixMs,
+  };
+}
+
+/** Inserts or replaces one member, newest seen first like the core. */
+function upsertMember(members: MemberView[], member: MemberView): MemberView[] {
+  const index = members.findIndex((item) => item.id === member.id);
+  const next = members.slice();
+  if (index === -1) {
+    next.push(member);
+  } else {
+    next[index] = member;
+  }
+  next.sort(
+    (a, b) => b.lastSeenAtUnixMs - a.lastSeenAtUnixMs || a.id - b.id,
+  );
   return next;
 }
 
@@ -219,6 +284,13 @@ export const useCoreStore = create<CoreMirror>()((set) => ({
  */
 export function startCoreMirror(): () => void {
   const unsubscribe = coreApi.subscribe((event: CoreEvent) => {
+    // Participant preferences live in the settings mirror, not in the server
+    // snapshot: a global key changes them in the core without the window
+    // (P36), so the stored list goes straight to the settings store.
+    if (event.type === "participants") {
+      useSettingsStore.getState().applyParticipants(event.payload);
+      return;
+    }
     const store = useCoreStore.getState();
     if (event.type === "snapshot") {
       store.snapshot(event.payload);

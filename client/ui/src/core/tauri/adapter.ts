@@ -6,6 +6,7 @@ import type {
   CoreApi,
   CoreEvent,
   CoreState,
+  CustomSound,
   DeviceList,
   GateMode,
   IdentityInfo,
@@ -22,6 +23,7 @@ import type {
   NativeStreamMessage,
   NativeStreamSupport,
   UpdateCheck,
+  UpdateInfo,
   UpdateProgress,
   VoiceEvent,
   VoiceState,
@@ -259,6 +261,10 @@ export const tauriCoreApi: CoreApi = {
     return commands.checkForUpdate();
   },
 
+  async maybeCheckForUpdate(): Promise<UpdateInfo | null> {
+    return commands.maybeCheckForUpdate();
+  },
+
   async installUpdate(): Promise<void> {
     await commands.installUpdate();
   },
@@ -328,6 +334,10 @@ export const tauriCoreApi: CoreApi = {
     await commands.setVoiceParticipantMuted(identity, muted);
   },
 
+  async toggleChannelMute(): Promise<boolean> {
+    return commands.toggleChannelMute();
+  },
+
   async setVoiceMicTest(enabled: boolean): Promise<void> {
     await commands.setVoiceMicTest(enabled);
   },
@@ -342,6 +352,18 @@ export const tauriCoreApi: CoreApi = {
 
   async previewVoiceSound(sound: SoundEvent): Promise<void> {
     await commands.previewVoiceSound(sound);
+  },
+
+  async pickCustomSound(sound: SoundEvent): Promise<CustomSound | null> {
+    return commands.pickCustomSound(sound);
+  },
+
+  async clearCustomSound(sound: SoundEvent): Promise<CustomSound[]> {
+    return commands.clearCustomSound(sound);
+  },
+
+  async clearAllCustomSounds(): Promise<CustomSound[]> {
+    return commands.clearAllCustomSounds();
   },
 
   async setVoicePttBinding(accelerator: string | null): Promise<void> {

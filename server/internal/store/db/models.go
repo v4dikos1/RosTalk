@@ -202,6 +202,7 @@ type User struct {
 	CreatedAt  int64
 	LastSeenAt int64
 	AvatarHash string
+	LastIp     string
 }
 
 type UserRole struct {

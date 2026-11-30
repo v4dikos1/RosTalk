@@ -255,16 +255,20 @@ describe("StreamsPanel states", () => {
     const setQuality = vi.spyOn(streamEngine, "setQuality");
     renderPanel();
 
-    const select = screen.getByRole("combobox", {
-      name: "Качество картинки",
+    const select = screen.getByRole("button", {
+      name: /^Качество картинки/,
     });
-    expect(select).toHaveValue("high");
+    expect(select).toHaveTextContent("Высокое");
     expect(setQuality).toHaveBeenCalledWith(6, "high");
 
-    await userEvent.selectOptions(select, "low");
+    await userEvent.click(select);
+    await userEvent.click(
+      screen.getByRole("menuitemradio", { name: "Экономия трафика" }),
+    );
     expect(setQuality).toHaveBeenLastCalledWith(6, "low");
 
-    await userEvent.selectOptions(select, "auto");
+    await userEvent.click(select);
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Авто" }));
     expect(setQuality).toHaveBeenCalledWith(6, "auto");
     setQuality.mockRestore();
   });

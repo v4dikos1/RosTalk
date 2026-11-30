@@ -14,14 +14,9 @@ const mocks = vi.hoisted(() => ({
   chatProxy: vi.fn(),
   markRead: vi.fn(),
   playVoiceSound: vi.fn(),
-  playMentionSound: vi.fn(),
 }));
 
 vi.mock("@/core", () => ({ coreApi: mocks }));
-vi.mock("@/core/mentionSound", () => ({
-  playMentionSound: mocks.playMentionSound,
-  resetMentionSoundForTests: vi.fn(),
-}));
 
 function message(id: number): MessageView {
   return {
@@ -102,7 +97,6 @@ describe("chat mirror", () => {
     mocks.chatProxy.mockReset();
     mocks.markRead.mockReset();
     mocks.playVoiceSound.mockReset();
-    mocks.playMentionSound.mockReset();
     mocks.chatProxy.mockResolvedValue({
       baseUrl: "http://127.0.0.1:9",
       token: "proxy",
@@ -241,70 +235,59 @@ describe("chat mirror", () => {
     };
   }
 
-  it("notifies a mentioned user once per message even with a repeated tag", () => {
+  it("asks the core for the mention cue once per message even with a repeated tag", () => {
     const stop = startChatMirror();
     listener(snapshot("server-a"));
     listener(created({ mentionUserIds: [1, 1] }));
 
-    expect(mocks.playMentionSound).toHaveBeenCalledTimes(1);
-    expect(mocks.playVoiceSound).not.toHaveBeenCalled();
+    expect(mocks.playVoiceSound).toHaveBeenCalledTimes(1);
+    expect(mocks.playVoiceSound).toHaveBeenCalledWith("mention");
     expect(useChatStore.getState().notices).toHaveLength(1);
     expect(useChatStore.getState().notices[0]?.mention).toBe(true);
     stop();
   });
 
-  it("chimes with the saved cue volume when sounds are enabled", () => {
-    cueSettings({ enabled: true, messages: true, volume: 40 });
+  it("still asks for the cue when the saved switches are off, because the core decides", () => {
+    // The UI has no say here: the master switch, the group switches and the
+    // volume live in the core (`allows()`, `mix_into`). A second rule in the
+    // UI would drift from the settings window.
+    cueSettings({ enabled: false, messages: false, mentions: false });
     const stop = startChatMirror();
     listener(snapshot("server-a"));
     listener(created({ mentionUserIds: [1] }));
 
-    expect(mocks.playMentionSound).toHaveBeenCalledWith(
-      expect.any(Number),
-      40,
-    );
-    expect(mocks.playVoiceSound).not.toHaveBeenCalled();
-    stop();
-  });
-
-  it("stays silent when the message cue group is off", () => {
-    cueSettings({ enabled: true, messages: false });
-    const stop = startChatMirror();
-    listener(snapshot("server-a"));
-    listener(created({ mentionUserIds: [1] }));
-
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
-    // Only the sound is off; the mention still reaches the in-app notice.
+    expect(mocks.playVoiceSound).toHaveBeenCalledWith("mention");
+    // Only the sound is the core's business; the mention still reaches the
+    // in-app notice.
     expect(useChatStore.getState().notices).toHaveLength(1);
     expect(useChatStore.getState().notices[0]?.mention).toBe(true);
     stop();
   });
 
-  it("stays silent when the user disabled cue sounds", () => {
-    cueSettings({ enabled: false, messages: true });
-    const stop = startChatMirror();
-    listener(snapshot("server-a"));
-    listener(created({ mentionUserIds: [1] }));
-
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
-    // The mention still reaches the in-app notice; only the sound is off.
-    expect(useChatStore.getState().notices).toHaveLength(1);
-    expect(useChatStore.getState().notices[0]?.mention).toBe(true);
-    stop();
-  });
-
-  it("uses the core cue for a plain DM and the UI chime for a mention", () => {
+  it("uses the core cue for a plain DM and the mention cue for a tag", () => {
     const stop = startChatMirror();
     listener(snapshot("server-a"));
 
     listener(created({ id: 8, channelId: 0, recipientId: 1, mentionUserIds: [] }));
     expect(mocks.playVoiceSound).toHaveBeenCalledWith("directMessage");
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
+    expect(mocks.playVoiceSound).toHaveBeenCalledTimes(1);
 
     mocks.playVoiceSound.mockClear();
     listener(created({ id: 9, mentionUserIds: [1] }));
-    expect(mocks.playMentionSound).toHaveBeenCalledTimes(1);
-    expect(mocks.playVoiceSound).not.toHaveBeenCalled();
+    expect(mocks.playVoiceSound).toHaveBeenCalledTimes(1);
+    expect(mocks.playVoiceSound).toHaveBeenCalledWith("mention");
+    stop();
+  });
+
+  it("chimes once for a burst of three mentions within a second", () => {
+    const stop = startChatMirror();
+    listener(snapshot("server-a"));
+    listener(created({ id: 10, mentionUserIds: [1] }));
+    listener(created({ id: 11, mentionUserIds: [1] }));
+    listener(created({ id: 12, mentionUserIds: [1] }));
+
+    expect(mocks.playVoiceSound).toHaveBeenCalledTimes(1);
+    expect(mocks.playVoiceSound).toHaveBeenCalledWith("mention");
     stop();
   });
 
@@ -314,7 +297,7 @@ describe("chat mirror", () => {
     useChatStore.getState().setActive("channel:1");
     listener(created({ mentionUserIds: [1] }));
 
-    expect(mocks.playMentionSound).toHaveBeenCalledTimes(1);
+    expect(mocks.playVoiceSound).toHaveBeenCalledWith("mention");
     expect(mocks.markRead).toHaveBeenCalledWith(
       { kind: "channel", channelId: 1 },
       9,
@@ -328,19 +311,17 @@ describe("chat mirror", () => {
     listener(snapshot("server-a"));
     listener(created({ mentionUserIds: [4] }));
 
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
     expect(mocks.playVoiceSound).not.toHaveBeenCalled();
     expect(useChatStore.getState().notices).toHaveLength(0);
     stop();
   });
 
-  it("does not chime for the author's own mention even with sounds enabled", () => {
+  it("does not chime for the author's own mention", () => {
     cueSettings({ enabled: true, volume: 100 });
     const stop = startChatMirror();
     listener(snapshot("server-a"));
     listener(created({ senderId: 1, mentionUserIds: [1] }));
 
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
     expect(mocks.playVoiceSound).not.toHaveBeenCalled();
     expect(useChatStore.getState().notices).toHaveLength(0);
     stop();
@@ -357,7 +338,7 @@ describe("chat mirror", () => {
       },
     });
 
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
+    expect(mocks.playVoiceSound).not.toHaveBeenCalled();
     stop();
   });
 
@@ -366,7 +347,6 @@ describe("chat mirror", () => {
     listener(snapshot("server-a"));
     listener(snapshot("server-a"));
 
-    expect(mocks.playMentionSound).not.toHaveBeenCalled();
     expect(mocks.playVoiceSound).not.toHaveBeenCalled();
     stop();
   });

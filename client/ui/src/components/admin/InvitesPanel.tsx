@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import {
   inviteCreate,
   inviteList,
@@ -122,26 +122,26 @@ export function InvitesPanel({
 
   return (
     <div className="space-y-3" data-testid="invites-panel">
-      <AdminCard title={t("admin.invites.createTitle")} hint={t("admin.invites.createHint")}>
+      <AdminCard title={t("admin.invites.createTitle")}>
         <div className="grid grid-cols-3 gap-2">
           <label className="space-y-1">
             <span className="text-[11px] text-muted">{t("admin.invites.role")}</span>
-            <Select value={roleId} onChange={(event) => setRoleId(Number(event.target.value))}>
-              <option value={0}>{t("admin.invites.defaultRole")}</option>
+            <Select value={roleId} onValueChange={(value) => setRoleId(Number(value))}>
+              <SelectItem value={0}>{t("admin.invites.defaultRole")}</SelectItem>
               {grantable.map((role) => (
-                <option key={role.id} value={role.id}>
+                <SelectItem key={role.id} value={role.id}>
                   {roleName(role, t)}
-                </option>
+                </SelectItem>
               ))}
             </Select>
           </label>
           <label className="space-y-1">
             <span className="text-[11px] text-muted">{t("admin.invites.expiry")}</span>
-            <Select value={expiry} onChange={(event) => setExpiry(Number(event.target.value))}>
+            <Select value={expiry} onValueChange={(value) => setExpiry(Number(value))}>
               {EXPIRY.map((item) => (
-                <option key={item.value} value={item.value}>
+                <SelectItem key={item.value} value={item.value}>
                   {t(`admin.invites.expiryOption.${item.key}`)}
-                </option>
+                </SelectItem>
               ))}
             </Select>
           </label>

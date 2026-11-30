@@ -1,14 +1,18 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data screens synchronise with the core through async requests */
+import { ImagePlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ServerIcon } from "@/components/servers/ServerIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import type { LoginModeView, ServerView } from "@/core/api";
 import { serverSettingsSet } from "@/lib/admin";
+import { onlineCount, useCoreStore } from "@/store/coreStore";
 
 import { AdminCard, AdminErrorNotice, AdminPending, useAdminAction } from "./AdminCommon";
+import { ServerIconDialog } from "./ServerIconDialog";
 
 export function ServerGeneral({
   server,
@@ -19,6 +23,9 @@ export function ServerGeneral({
 }) {
   const { t } = useTranslation();
   const action = useAdminAction();
+  // `server.onlineUsers` only changes with a `serverUpdated` delta and freezes
+  // between joins and leaves; the live mirror is the count (P34).
+  const online = useCoreStore((store) => onlineCount(store.state));
   const [name, setName] = useState(server?.name ?? "");
   const [loginMode, setLoginMode] = useState<LoginModeView>(server?.loginMode ?? "invite");
   const [maxUsers, setMaxUsers] = useState(server?.maxUsers ?? 0);
@@ -27,6 +34,7 @@ export function ServerGeneral({
   );
   const [password, setPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
+  const [iconOpen, setIconOpen] = useState(false);
   const attachmentLimitValid =
     Number.isFinite(maxAttachmentMiB) && maxAttachmentMiB >= 1 && maxAttachmentMiB <= 2048;
 
@@ -71,7 +79,30 @@ export function ServerGeneral({
 
   return (
     <div className="space-y-3" data-testid="server-general">
-      <AdminCard title={t("admin.general.title")} hint={t("admin.general.hint")}>
+      <AdminCard title={t("serverIcon.title")}>
+        <div className="flex items-center gap-3">
+          <ServerIcon
+            name={server?.name ?? ""}
+            iconHash={server?.iconHash ?? ""}
+            size="lg"
+          />
+          <p className="min-w-0 flex-1 text-[11px] text-faint">
+            {t("serverIcon.hint")}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setIconOpen(true)}
+            data-testid="server-icon-upload"
+          >
+            <ImagePlus className="size-3.5" aria-hidden />
+            {server?.iconHash ? t("serverIcon.change") : t("serverIcon.upload")}
+          </Button>
+        </div>
+      </AdminCard>
+      <ServerIconDialog open={iconOpen} onOpenChange={setIconOpen} />
+
+      <AdminCard title={t("admin.general.title")}>
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1">
             <span className="text-[11px] text-muted">{t("admin.general.name")}</span>
@@ -86,12 +117,12 @@ export function ServerGeneral({
             <span className="text-[11px] text-muted">{t("admin.general.loginMode")}</span>
             <Select
               value={loginMode}
-              onChange={(event) => setLoginMode(event.target.value as LoginModeView)}
+              onValueChange={(value) => setLoginMode(value as LoginModeView)}
               data-testid="server-login-mode"
             >
-              <option value="invite">{t("admin.general.modeInvite")}</option>
-              <option value="password">{t("admin.general.modePassword")}</option>
-              <option value="open">{t("admin.general.modeOpen")}</option>
+              <SelectItem value="invite">{t("admin.general.modeInvite")}</SelectItem>
+              <SelectItem value="password">{t("admin.general.modePassword")}</SelectItem>
+              <SelectItem value="open">{t("admin.general.modeOpen")}</SelectItem>
             </Select>
           </label>
           <label className="space-y-1">
@@ -176,7 +207,7 @@ export function ServerGeneral({
         <AdminErrorNotice error={action.error} />
       </AdminCard>
 
-      <AdminCard title={t("admin.general.factsTitle")} hint={t("admin.general.factsHint")}>
+      <AdminCard title={t("admin.general.factsTitle")}>
         <dl className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-1 text-[12px]">
           <dt className="text-muted">{t("admin.general.version")}</dt>
           <dd className="text-foreground">{server?.version ?? "—"}</dd>
@@ -184,7 +215,7 @@ export function ServerGeneral({
           <dd className="text-foreground">v{server?.protocolVersion ?? "—"}</dd>
           <dt className="text-muted">{t("admin.general.online")}</dt>
           <dd className="text-foreground">
-            {server ? `${server.onlineUsers} / ${server.maxUsers === 0 ? "∞" : server.maxUsers}` : "—"}
+            {server ? `${online} / ${server.maxUsers === 0 ? "∞" : server.maxUsers}` : "—"}
           </dd>
           <dt className="text-muted">{t("admin.general.passwordState")}</dt>
           <dd className="text-foreground">

@@ -1,0 +1,245 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MemberProfileDialog } from "@/components/profile/MemberProfileDialog";
+import type { MemberView } from "@/core/api";
+import { i18n } from "@/i18n";
+import { fixtureSettings, fixtureState } from "@/mock/fixtures";
+import { useChatStore } from "@/store/chatStore";
+import { useCoreStore } from "@/store/coreStore";
+import { useSettingsStore } from "@/store/settingsStore";
+
+import { MembersPane } from "@/features/main/MembersPane";
+
+const HOUR = 3_600_000;
+
+function renderProfile(overrides: Partial<Parameters<typeof MemberProfileDialog>[0]> = {}) {
+  const props = {
+    open: true,
+    onOpenChange: vi.fn(),
+    user: fixtureState.users.find((user) => user.id === 2) ?? null,
+    member: fixtureState.members.find((member) => member.id === 2) ?? null,
+    attempt: 1,
+    serverId: "fixture-server",
+    roles: fixtureState.roles,
+    channels: fixtureState.channels,
+    locale: "ru" as const,
+    ...overrides,
+  };
+  return render(<MemberProfileDialog {...props} />);
+}
+
+function renderPane(options: {
+  users?: typeof fixtureState.users;
+  members?: MemberView[];
+  serverId?: string | null;
+  onOpenProfile?: () => void;
+} = {}) {
+  const channel = fixtureState.channels.find((item) => item.id === 3);
+  if (!channel) {
+    throw new Error("fixture channel is missing");
+  }
+  const props = {
+    channel,
+    users: options.users ?? fixtureState.users,
+    members: options.members ?? fixtureState.members,
+    channels: fixtureState.channels,
+    roles: fixtureState.roles,
+    selfUserId: fixtureState.selfUserId,
+    speakingUserIds: new Set<number>(),
+    serverId: options.serverId === undefined ? "fixture-server" : options.serverId,
+    connected: true,
+    onClose: vi.fn(),
+    onUserMenu: vi.fn(),
+    onOpenProfile: options.onOpenProfile ?? vi.fn(),
+  };
+  return { ...render(<MembersPane {...props} />), props };
+}
+
+describe("MemberProfileDialog", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    useSettingsStore.setState({ settings: fixtureSettings, persistedNewYear: "absent" });
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
+    });
+    useCoreStore.setState({ state: structuredClone(fixtureState), hydrated: true, pending: [] });
+  });
+
+  it("lists the roles by position with their colour", () => {
+    const anya = structuredClone(fixtureState.users.find((user) => user.id === 2)!);
+    anya.roleIds = [3, 1];
+    renderProfile({ user: anya });
+
+    const chips = within(screen.getByTestId("member-profile-roles")).getAllByTestId(
+      /member-profile-role-/,
+    );
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Администратор",
+      "Участник",
+    ]);
+    expect(chips[0]?.getAttribute("style")).toContain("#f0a04b");
+    expect(chips[1]?.getAttribute("style")).toContain("#8ab4f8");
+  });
+
+  it("says so when the member has no roles", () => {
+    const maxim = structuredClone(fixtureState.users.find((user) => user.id === 3)!);
+    maxim.roleIds = [];
+    renderProfile({ user: maxim });
+
+    expect(screen.getByTestId("member-profile-no-roles")).toHaveTextContent(
+      "Без ролей",
+    );
+  });
+
+  it("shows presence, channel and voice limits of an online member", () => {
+    renderProfile();
+
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent("В сети");
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
+      "В сети с",
+    );
+    expect(screen.getByTestId("member-profile-channel")).toHaveTextContent(
+      "Общий",
+    );
+    expect(screen.getByTestId("member-profile-dm")).toHaveTextContent("Написать");
+    // Anya sits in your own channel: there is nowhere to move.
+    expect(screen.queryByTestId("member-profile-join")).toBeNull();
+  });
+
+  it("offers a move only into another voice channel", () => {
+    const dima = fixtureState.users.find((user) => user.id === 5)!;
+    renderProfile({ user: dima });
+
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
+      "Отошёл",
+    );
+    expect(screen.getByTestId("member-profile-join")).toHaveTextContent(
+      "Войти в «Игры»",
+    );
+  });
+
+  it("shows the last-seen time of an offline member and no actions", () => {
+    const now = Date.now();
+    const member: MemberView = {
+      id: 11,
+      nickname: "Марина",
+      roleIds: [3],
+      color: "#8ab4f8",
+      avatarHash: "",
+      lastSeenAtUnixMs: now - 2 * HOUR,
+    };
+    renderProfile({ user: null, member });
+
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
+      "Не в сети",
+    );
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
+      "Был в сети 2 часа назад",
+    );
+    expect(screen.queryByTestId("member-profile-dm")).toBeNull();
+    expect(screen.queryByTestId("member-profile-join")).toBeNull();
+    expect(screen.queryByTestId("member-profile-tree")).toBeNull();
+  });
+
+  it("has no last-seen line on a server without a member directory", () => {
+    // An older server sends no `members` at all: online is all we know.
+    renderProfile({ member: null });
+
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent("В сети");
+    expect(screen.queryByText(/Был в сети/)).toBeNull();
+    expect(screen.queryByText(/неизвестно/)).toBeNull();
+  });
+});
+
+describe("MembersPane member profile", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    useSettingsStore.setState({ settings: fixtureSettings, persistedNewYear: "absent" });
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
+    });
+    useCoreStore.setState({ state: structuredClone(fixtureState), hydrated: true, pending: [] });
+  });
+
+  it("opens the profile on a member row and returns focus on Escape", async () => {
+    renderPane();
+    const row = screen.getByTestId("member-pane-2");
+    await userEvent.click(row);
+
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toHaveTextContent("Anya");
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+    expect(row).toHaveFocus();
+  });
+
+  it("opens the profile of an offline directory row", async () => {
+    renderPane();
+    const row = screen.getByTestId("member-pane-offline-11");
+    await userEvent.click(row);
+
+    expect(screen.getByTestId("member-profile")).toHaveTextContent("Марина");
+    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
+      "Был в сети",
+    );
+    expect(screen.queryByTestId("member-profile-dm")).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    expect(row).toHaveFocus();
+  });
+
+  it("closes when the server changes and does not reopen by itself", async () => {
+    const { rerender, props } = renderPane();
+    const row = screen.getByTestId("member-pane-2");
+    await userEvent.click(row);
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
+
+    rerender(<MembersPane {...props} serverId="another-server" />);
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+    expect(row).toHaveFocus();
+
+    rerender(<MembersPane {...props} serverId="fixture-server" />);
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+
+  it("closes when an online member leaves", async () => {
+    const { rerender, props } = renderPane();
+    await userEvent.click(screen.getByTestId("member-pane-2"));
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
+
+    rerender(
+      <MembersPane
+        {...props}
+        users={props.users.filter((user) => user.id !== 2)}
+      />,
+    );
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+
+  it("closes when an offline member leaves the directory", async () => {
+    const { rerender, props } = renderPane();
+    await userEvent.click(screen.getByTestId("member-pane-offline-11"));
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
+
+    rerender(
+      <MembersPane
+        {...props}
+        members={props.members.filter((member) => member.id !== 11)}
+      />,
+    );
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+
+  it("keeps your own row on the settings profile", async () => {
+    const onOpenProfile = vi.fn();
+    renderPane({ onOpenProfile });
+
+    await userEvent.click(screen.getByTestId("member-pane-1"));
+
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+});

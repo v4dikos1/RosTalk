@@ -83,6 +83,7 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
 	InsertNYSeason(ctx context.Context, arg InsertNYSeasonParams) (int64, error)
 	InsertRole(ctx context.Context, arg InsertRoleParams) (Role, error)
+	ListActiveBanKeysAndIPs(ctx context.Context, expiresAt sql.NullInt64) ([]ListActiveBanKeysAndIPsRow, error)
 	ListApiTokens(ctx context.Context) ([]ApiToken, error)
 	ListAuditEntries(ctx context.Context, arg ListAuditEntriesParams) ([]AuditLog, error)
 	ListAuditEntriesFiltered(ctx context.Context, arg ListAuditEntriesFilteredParams) ([]AuditLog, error)
@@ -116,6 +117,7 @@ type Querier interface {
 	ListNYLedger(ctx context.Context, arg ListNYLedgerParams) ([]ListNYLedgerRow, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListSettings(ctx context.Context) ([]ListSettingsRow, error)
+	ListUserIDsByLastIP(ctx context.Context, lastIp string) ([]int64, error)
 	ListUserRoles(ctx context.Context) ([]ListUserRolesRow, error)
 	ListUserRolesOfUser(ctx context.Context, userID int64) ([]int64, error)
 	ListUsers(ctx context.Context) ([]User, error)
@@ -131,6 +133,7 @@ type Querier interface {
 	SetRolePosition(ctx context.Context, arg SetRolePositionParams) error
 	SetUserAdmin(ctx context.Context, publicKey []byte) (User, error)
 	SetUserAvatar(ctx context.Context, arg SetUserAvatarParams) error
+	SetUserLastSeen(ctx context.Context, arg SetUserLastSeenParams) error
 	SpendNYFlakes(ctx context.Context, arg SpendNYFlakesParams) (int64, error)
 	SpendNYWater(ctx context.Context, arg SpendNYWaterParams) (int64, error)
 	SumAttachmentBytes(ctx context.Context) (int64, error)

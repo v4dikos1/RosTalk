@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { MemberView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
@@ -12,6 +13,7 @@ import { write } from "@/plugins/new-year/support";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useVoiceStore } from "@/store/voiceStore";
 
 import { MembersPane } from "./MembersPane";
 
@@ -20,6 +22,7 @@ const HASH = "a".repeat(64);
 function renderPane(options: {
   channelId?: number;
   users?: typeof fixtureState.users;
+  members?: MemberView[];
   serverId?: string | null;
   onOpenProfile?: () => void;
   onUserMenu?: (user: unknown, position: { x: number; y: number }) => void;
@@ -33,6 +36,7 @@ function renderPane(options: {
   const props = {
     channel,
     users: options.users ?? fixtureState.users,
+    members: options.members ?? fixtureState.members,
     channels: fixtureState.channels,
     roles: fixtureState.roles,
     selfUserId: fixtureState.selfUserId,
@@ -86,7 +90,7 @@ describe("MembersPane", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalled(), { timeout: 10000 });
     const row = screen.getByTestId("member-pane-2");
     await userEvent.click(row);
-    await screen.findByTestId("avatar-viewer", {}, { timeout: 10000 });
+    await screen.findByTestId("member-profile", {}, { timeout: 10000 });
     await userEvent.click(screen.getByRole("button", { name: "Open tree" }));
     await screen.findByTestId("new-year-game", {}, { timeout: 10000 });
     await userEvent.keyboard("{Escape}");
@@ -110,13 +114,13 @@ describe("MembersPane", () => {
     render(<PluginHost />);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1), { timeout: 10000 });
     await userEvent.click(screen.getByTestId("member-pane-2"));
-    expect(screen.getByTestId("avatar-viewer")).toBeVisible();
-    await waitFor(() => expect(screen.getByTestId("avatar-viewer").contains(document.activeElement)).toBe(true));
+    expect(screen.getByTestId("member-profile")).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId("member-profile").contains(document.activeElement)).toBe(true));
     release(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
     await waitFor(() => expect(useAppStore.getState().avatarViewerOpen).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(screen.queryByText("Decorate a tree and collect gifts with your server.")).toBeNull();
-    expect(screen.getByTestId("avatar-viewer").contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId("member-profile").contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{Escape}");
     expect(await screen.findByText("Decorate a tree and collect gifts with your server.", {}, { timeout: 10000 })).toBeVisible();
   });
@@ -132,17 +136,14 @@ describe("MembersPane", () => {
     expect(screen.queryByTestId("member-viewers-5")).toBeNull();
   });
 
-  it("opens the avatar viewer on a primary click and keeps the menu on right click", async () => {
+  it("opens the member profile on a primary click and keeps the menu on right click", async () => {
     const onUserMenu = vi.fn();
     renderPane({ channelId: 3, onUserMenu });
 
     await userEvent.click(screen.getByTestId("member-pane-2"));
 
-    expect(screen.getByTestId("avatar-viewer")).toBeInTheDocument();
-    expect(screen.getByTestId("avatar-viewer-state")).toHaveTextContent(
-      "У участника нет аватара — показаны инициалы",
-    );
-    expect(screen.getByTestId("avatar-viewer-fallback")).toHaveTextContent(
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile-avatar-fallback")).toHaveTextContent(
       "AN",
     );
     expect(onUserMenu).not.toHaveBeenCalled();
@@ -165,7 +166,7 @@ describe("MembersPane", () => {
 
     expect(onUserMenu).toHaveBeenCalledTimes(1);
     expect(onUserMenu.mock.calls[0]?.[0]).toMatchObject({ id: 2 });
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
   });
 
   it("shows the stored picture, follows a new hash and restores focus on Escape", async () => {
@@ -178,21 +179,15 @@ describe("MembersPane", () => {
     const row = screen.getByTestId("member-pane-2");
     await userEvent.click(row);
 
-    const image = screen.getByTestId("avatar-viewer-image");
+    const image = screen.getByTestId("member-profile-avatar");
     expect(image).toHaveAttribute("src", expect.stringContaining(HASH));
     expect(image).toHaveAttribute("width", "256");
-    expect(screen.getByTestId("avatar-viewer-state")).toHaveTextContent(
-      "Сохранённый размер: 256 × 256",
-    );
 
-    // A failed read falls back to the initials with a clear state.
+    // A failed read falls back to the initials.
     fireEvent.error(image);
-    expect(screen.queryByTestId("avatar-viewer-image")).toBeNull();
-    expect(screen.getByTestId("avatar-viewer-fallback")).toHaveTextContent(
+    expect(screen.queryByTestId("member-profile-avatar")).toBeNull();
+    expect(screen.getByTestId("member-profile-avatar-fallback")).toHaveTextContent(
       "AN",
-    );
-    expect(screen.getByTestId("avatar-viewer-state")).toHaveTextContent(
-      "Аватар недоступен — показаны инициалы",
     );
 
     // A fresh hash while the dialog is open swaps the picture in place.
@@ -202,52 +197,52 @@ describe("MembersPane", () => {
       changedAnya.avatarHash = "b".repeat(64);
     }
     rerender(<MembersPane {...props} users={changed} />);
-    expect(screen.getByTestId("avatar-viewer-image")).toHaveAttribute(
+    expect(screen.getByTestId("member-profile-avatar")).toHaveAttribute(
       "src",
       expect.stringContaining("b".repeat(64)),
     );
 
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
     expect(row).toHaveFocus();
   });
 
-  it("closes the viewer when the active server changes and never reopens it by itself", async () => {
+  it("closes the profile when the active server changes and never reopens it by itself", async () => {
     const { rerender, props } = renderPane({ channelId: 3 });
     const row = screen.getByTestId("member-pane-2");
     await userEvent.click(row);
-    expect(screen.getByTestId("avatar-viewer")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
 
     rerender(<MembersPane {...props} serverId="another-server" />);
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
     // The same row still exists: focus goes back to it after the forced close.
     expect(row).toHaveFocus();
 
     // Returning to the previous server must not resurrect the old open state.
     rerender(<MembersPane {...props} serverId="fixture-server" />);
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
 
     await userEvent.click(screen.getByTestId("member-pane-2"));
-    expect(screen.getByTestId("avatar-viewer")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
   });
 
   it("does not reopen when the same participant returns after leaving", async () => {
     const withAnya = structuredClone(fixtureState.users);
     const { rerender, props } = renderPane({ channelId: 3, users: withAnya });
     await userEvent.click(screen.getByTestId("member-pane-2"));
-    expect(screen.getByTestId("avatar-viewer")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
 
     const withoutAnya = withAnya.filter((user) => user.id !== 2);
     rerender(<MembersPane {...props} users={withoutAnya} />);
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
 
-    // Anya joins again; the viewer must wait for another click.
+    // Anya joins again; the profile must wait for another click.
     rerender(<MembersPane {...props} users={withAnya} />);
     expect(screen.getByTestId("member-pane-2")).toBeInTheDocument();
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
 
     await userEvent.click(screen.getByTestId("member-pane-2"));
-    expect(screen.getByTestId("avatar-viewer")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toBeInTheDocument();
   });
 
   it("retries the same avatar URL after a temporary failure on a new open", async () => {
@@ -259,21 +254,18 @@ describe("MembersPane", () => {
     renderPane({ channelId: 3, users });
 
     await userEvent.click(screen.getByTestId("member-pane-2"));
-    fireEvent.error(screen.getByTestId("avatar-viewer-image"));
-    expect(screen.queryByTestId("avatar-viewer-image")).toBeNull();
-    expect(screen.getByTestId("avatar-viewer-state")).toHaveTextContent(
-      "Аватар недоступен — показаны инициалы",
+    fireEvent.error(screen.getByTestId("member-profile-avatar"));
+    expect(screen.queryByTestId("member-profile-avatar")).toBeNull();
+    expect(screen.getByTestId("member-profile-avatar-fallback")).toHaveTextContent(
+      "AN",
     );
 
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByTestId("member-pane-2"));
 
-    expect(screen.getByTestId("avatar-viewer-image")).toHaveAttribute(
+    expect(screen.getByTestId("member-profile-avatar")).toHaveAttribute(
       "src",
       expect.stringContaining(HASH),
-    );
-    expect(screen.getByTestId("avatar-viewer-state")).toHaveTextContent(
-      "Сохранённый размер: 256 × 256",
     );
   });
 
@@ -284,6 +276,152 @@ describe("MembersPane", () => {
     await userEvent.click(screen.getByTestId("member-pane-1"));
 
     expect(onOpenProfile).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("avatar-viewer")).toBeNull();
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+
+  it("lists the offline directory below the online groups, newest seen first", () => {
+    const now = Date.now();
+    const members: MemberView[] = [
+      { id: 1, nickname: "Alex", roleIds: [1], color: "#f0a04b", avatarHash: "", lastSeenAtUnixMs: now },
+      { id: 2, nickname: "Anya", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now },
+      { id: 11, nickname: "Марина", roleIds: [3], color: "#8ab4f8", avatarHash: "", lastSeenAtUnixMs: now - 2 * 3_600_000 },
+      { id: 12, nickname: "Igor", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now - 2 * 86_400_000 },
+      { id: 13, nickname: "Pavel", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now - 10 * 86_400_000 },
+    ];
+    renderPane({ channelId: 3, members });
+
+    const offline = screen.getByTestId("members-offline");
+    expect(within(offline).getByText("Не в сети")).toBeInTheDocument();
+    const rows = within(offline).getAllByTestId(/member-pane-offline-/);
+    expect(rows.map((row) => row.dataset.testid)).toEqual([
+      "member-pane-offline-11",
+      "member-pane-offline-12",
+      "member-pane-offline-13",
+    ]);
+    // Online members stay in their own groups and are not repeated offline.
+    expect(within(offline).queryByText("Alex")).toBeNull();
+    // The existing online grouping is untouched.
+    expect(screen.getByText("В сети на сервере")).toBeInTheDocument();
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+  });
+
+  it("writes the last-seen time of an offline member in the selected language", () => {
+    const now = Date.now();
+    renderPane({
+      channelId: 3,
+      members: [
+        { id: 1, nickname: "Alex", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now },
+        { id: 11, nickname: "Марина", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now - 2 * 3_600_000 },
+        { id: 12, nickname: "Igor", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now - 2 * 86_400_000 },
+      ],
+    });
+
+    expect(screen.getByTestId("member-pane-offline-11")).toHaveTextContent(
+      "Последний раз в сети 2 часа назад",
+    );
+    // `numeric: "auto"` turns two days into "позавчера" in Russian.
+    expect(screen.getByTestId("member-pane-offline-12")).toHaveTextContent(
+      "Последний раз в сети позавчера",
+    );
+  });
+
+  it("hides the offline group when every member is online", () => {
+    const now = Date.now();
+    renderPane({
+      channelId: 3,
+      members: [
+        { id: 1, nickname: "Alex", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now },
+        { id: 2, nickname: "Anya", roleIds: [], color: null, avatarHash: "", lastSeenAtUnixMs: now },
+      ],
+    });
+
+    expect(screen.queryByTestId("members-offline")).toBeNull();
+  });
+
+  it("mutes everyone in the channel from the header and marks muted members", async () => {
+    const toggle = vi
+      .spyOn(coreApi, "toggleChannelMute")
+      .mockResolvedValue(true);
+    useVoiceStore.setState({ state: voiceState([]) });
+    renderPane({ channelId: 3 });
+
+    const button = screen.getByTestId("members-mute-all");
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(button);
+    expect(toggle).toHaveBeenCalledTimes(1);
+
+    // The engine reports the overlay: the header shows the pressed state and
+    // every covered member gets the same indicator as the channel tree.
+    act(() => useVoiceStore.setState({ state: voiceState([2]) }));
+    expect(screen.getByTestId("members-mute-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("member-local-muted-2")).toHaveAttribute(
+      "aria-label",
+      "Не слышать",
+    );
+    // The self row is never muted by the overlay.
+    expect(screen.queryByTestId("member-local-muted-1")).toBeNull();
+  });
+
+  it("shows the manual mute indicator from the saved preferences", () => {
+    useSettingsStore.setState({
+      settings: {
+        ...fixtureSettings,
+        participants: [{ key: "fixture-server:2", volume: 100, muted: true }],
+      },
+    });
+    renderPane({ channelId: 3 });
+
+    expect(screen.getByTestId("member-local-muted-2")).toBeInTheDocument();
+  });
+
+  it("hides mute-all outside a voice channel or when you are alone", () => {
+    renderPane({ channelId: 1 });
+    expect(screen.queryByTestId("members-mute-all")).toBeNull();
+
+    const self = fixtureState.users.filter(
+      (user) => user.id === fixtureState.selfUserId,
+    );
+    renderPane({ channelId: 3, users: self });
+    expect(screen.queryByTestId("members-mute-all")).toBeNull();
+  });
+
+  it("tells the user when there is nobody to mute", async () => {
+    vi.spyOn(coreApi, "toggleChannelMute").mockResolvedValue(false);
+    renderPane({ channelId: 3 });
+
+    await userEvent.click(screen.getByTestId("members-mute-all"));
+
+    expect(useChatStore.getState().notices.at(-1)?.title).toBe(
+      "Некого заглушать",
+    );
   });
 });
+
+function voiceState(channelMute: number[]) {
+  return {
+    media: "connected" as const,
+    publishing: true,
+    publishAllowed: true,
+    channelId: 3,
+    selfMuted: false,
+    deafened: false,
+    micTest: false,
+    gate: { mode: "voiceActivation" as const, threshold_db: -45, hold_ms: 300 },
+    pushToTalk: { hook: "active" as const, binding: "X1/X2", error: null },
+    globalInput: {
+      registered: true,
+      keyboardCaptured: false,
+      pushToTalk: true,
+      toggleMute: false,
+      toggleDeafen: false,
+      muteChannel: false,
+    },
+    channelMute,
+    inputDevice: null,
+    outputDevice: null,
+    error: null,
+  };
+}

@@ -302,7 +302,6 @@ export function MessageList({
       <EmptyState
         className="flex-1"
         title={t("chat.emptyConversationTitle")}
-        description={t("chat.emptyConversationHint")}
       />
     );
   }

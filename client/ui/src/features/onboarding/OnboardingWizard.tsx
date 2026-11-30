@@ -5,7 +5,6 @@ import {
   Check,
   ClipboardPaste,
   Fingerprint,
-  Headphones,
   Link2,
   Mic,
   Moon,
@@ -25,13 +24,12 @@ import { LevelMeter } from "@/components/voice/LevelMeter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { coreApi } from "@/core";
 import type {
   ConnectTarget,
   CoreError,
-  CoreState,
   LocalePreference,
   ServerProbeView,
 } from "@/core/api";
@@ -50,28 +48,6 @@ import { useVoiceStore } from "@/store/voiceStore";
 
 type Step = "link" | "nickname" | "microphone" | "diagnostics";
 type LoginMode = "link" | "direct";
-
-function firstVoiceChannel(state: CoreState, preferred: number | null) {
-  const voice = state.channels
-    .filter((channel) => channel.kind === "voice")
-    .slice()
-    .sort(
-      (a, b) =>
-        a.position - b.position ||
-        a.name.localeCompare(b.name) ||
-        a.id - b.id,
-    );
-  if (preferred !== null) {
-    const found = voice.find((channel) => channel.id === preferred);
-    if (found) {
-      return found;
-    }
-  }
-  return voice.find(
-    (channel) =>
-      channel.userLimit === 0 || channel.userCount < channel.userLimit,
-  );
-}
 
 function linkErrorMessage(error: InviteLinkError): string {
   switch (error) {
@@ -299,25 +275,7 @@ export function OnboardingWizard() {
           : {}),
       });
       useCoreStore.getState().snapshot(state);
-      const target2 = firstVoiceChannel(
-        state,
-        settings?.defaultChannelId ?? null,
-      );
-      if (target2) {
-        try {
-          await coreApi.joinChannel(target2.id, null);
-          await updateSettings({
-            nickname,
-            defaultChannelId: target2.id,
-          });
-        } catch (joinError) {
-          useCoreStore
-            .getState()
-            .setActionError(asCoreError(joinError), target2.name);
-        }
-      } else {
-        await updateSettings({ nickname });
-      }
+      await updateSettings({ nickname });
       await completeOnboarding(nickname);
       closeWizard();
     } catch (reason) {
@@ -719,12 +677,6 @@ export function OnboardingWizard() {
                 >
                   {t("onboarding.nickname.title")}
                 </h2>
-                <p className="mt-0.5 text-[12px] text-muted">
-                  {t("onboarding.nickname.hint", {
-                    host:
-                      mode === "link" ? linkView?.host ?? "" : address.trim(),
-                  })}
-                </p>
               </div>
               <label className="block space-y-1">
                 <span className="text-[12px] font-medium text-muted">
@@ -773,21 +725,18 @@ export function OnboardingWizard() {
                   </span>
                   <Select
                     value={settings.voice.inputDevice ?? "default"}
-                    onChange={(event) =>
+                    onValueChange={(value) =>
                       void updateVoice({
-                        inputDevice:
-                          event.target.value === "default"
-                            ? null
-                            : event.target.value,
+                        inputDevice: value === "default" ? null : value,
                       })
                     }
                     data-testid="onboarding-input"
                   >
-                    <option value="default">{t("voice.systemDefault")}</option>
+                    <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
                     {devices?.inputs.map((device) => (
-                      <option key={device.id} value={device.id}>
+                      <SelectItem key={device.id} value={device.id}>
                         {device.name}
-                      </option>
+                      </SelectItem>
                     ))}
                   </Select>
                 </label>
@@ -797,20 +746,17 @@ export function OnboardingWizard() {
                   </span>
                   <Select
                     value={settings.voice.outputDevice ?? "default"}
-                    onChange={(event) =>
+                    onValueChange={(value) =>
                       void updateVoice({
-                        outputDevice:
-                          event.target.value === "default"
-                            ? null
-                            : event.target.value,
+                        outputDevice: value === "default" ? null : value,
                       })
                     }
                   >
-                    <option value="default">{t("voice.systemDefault")}</option>
+                    <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
                     {devices?.outputs.map((device) => (
-                      <option key={device.id} value={device.id}>
+                      <SelectItem key={device.id} value={device.id}>
                         {device.name}
-                      </option>
+                      </SelectItem>
                     ))}
                   </Select>
                 </label>
@@ -929,11 +875,6 @@ export function OnboardingWizard() {
                   </p>
                 ) : null}
               </div>
-
-              <p className="flex items-center gap-1.5 text-[11px] text-faint">
-                <Headphones className="size-3.5" aria-hidden />
-                {t("onboarding.mic.joinHint")}
-              </p>
             </section>
           ) : null}
 
@@ -999,9 +940,6 @@ export function OnboardingWizard() {
                     {t("onboarding.diagnostics.notNow")}
                   </Button>
                 </div>
-                <p className="text-[11px] leading-snug text-faint">
-                  {t("onboarding.diagnostics.changeHint")}
-                </p>
               </div>
             </section>
           ) : null}

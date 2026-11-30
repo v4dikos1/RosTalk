@@ -5,6 +5,7 @@ import type {
   ClientSettings,
   CoreError,
   NewYearPluginState,
+  ParticipantSettings,
   VoiceSettings,
 } from "@/core/api";
 import { asCoreError } from "@/lib/coreError";
@@ -37,6 +38,14 @@ interface SettingsMirror {
   update: (patch: SettingsPatch) => Promise<void>;
   updateVoice: (patch: Partial<VoiceSettings>) => Promise<void>;
   setParticipant: (key: string, volume: number, muted: boolean) => Promise<void>;
+  /**
+   * Applies a participant list that the core changed on its own (P36).
+   *
+   * A global participant key writes the mute in Rust while the window is not
+   * involved; the core emits the stored list so the mirror, the pane indicator
+   * and the context menu see it before anything writes a stale copy back.
+   */
+  applyParticipants: (participants: ParticipantSettings[]) => void;
   completeOnboarding: (nickname: string) => Promise<void>;
   resetOnboarding: () => Promise<void>;
   replaceLocal: (settings: ClientSettings) => void;
@@ -126,6 +135,14 @@ export const useSettingsStore = create<SettingsMirror>()((set, get) => ({
     } catch (error) {
       set({ error: asCoreError(error) });
     }
+  },
+
+  applyParticipants: (participants) => {
+    const current = get().settings;
+    if (!current) {
+      return;
+    }
+    set({ settings: { ...current, participants } });
   },
 
   completeOnboarding: async (nickname) => {

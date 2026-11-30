@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { UserView } from "@/core/api";
 import { fixtureState } from "@/mock/fixtures";
+import { useCoreStore } from "@/store/coreStore";
 
 import { MessageComposer } from "./MessageComposer";
 import type { ChatUploads } from "./useChatUploads";
@@ -46,6 +47,18 @@ function uploads(overrides: Partial<ChatUploads> = {}): ChatUploads {
 }
 
 const target = { kind: "channel" as const, channelId: 10 };
+
+/** The server flag decides whether the composer even draws the picker. */
+function setGifEnabled(enabled: boolean) {
+  const state = structuredClone(fixtureState);
+  state.server = { ...state.server!, gifEnabled: enabled };
+  useCoreStore.setState({
+    state,
+    hydrated: true,
+    pending: [],
+    actionError: null,
+  });
+}
 
 /** Anya, a nickname with a space, and a Cyrillic one, all online fixtures. */
 const people: UserView[] = [
@@ -844,5 +857,52 @@ describe("MessageComposer", () => {
 
     await waitFor(() => expect(input).toHaveClass("overflow-y-auto"));
     expect(input).not.toHaveClass("overflow-y-hidden");
+  });
+
+  it("hides the GIF button while the server catalogue is off", () => {
+    setGifEnabled(false);
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={uploads()}
+      />,
+    );
+
+    expect(screen.queryByTestId("chat-gif")).toBeNull();
+  });
+
+  it("hides the GIF button without the attachment permission", () => {
+    setGifEnabled(true);
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach={false}
+        uploads={uploads()}
+      />,
+    );
+
+    expect(screen.queryByTestId("chat-gif")).toBeNull();
+    setGifEnabled(false);
+  });
+
+  it("shows the GIF button when the catalogue is on and files may be attached", () => {
+    setGifEnabled(true);
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={uploads()}
+      />,
+    );
+
+    expect(screen.getByTestId("chat-gif")).toBeInTheDocument();
+    setGifEnabled(false);
   });
 });

@@ -5,6 +5,7 @@ import type {
   HotkeyBinding,
   ParticipantSettings,
   PluginSettings,
+  UserHotkey,
   VoiceSettings,
 } from "@/core/api";
 import {
@@ -26,13 +27,13 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   membersPaneOpen: true,
   onboardingComplete: false,
   nickname: "",
-  defaultChannelId: null,
   selfMuted: false,
   selfDeafened: false,
   appearance: DEFAULT_APPEARANCE,
   diagnostics: { consent: "undecided" },
   plugins: { newYear: "absent" },
   updateSource: null,
+  lastUpdateCheck: null,
   autostart: false,
   voice: {
     inputDevice: null,
@@ -48,16 +49,16 @@ export const DEFAULT_SETTINGS: ClientSettings = {
     outputVolume: 100,
     activationThresholdDb: -45,
     levelVoices: true,
-    backgroundHotkeys: false,
+    backgroundKeyboard: true,
     sounds: {
       enabled: true,
       volume: 70,
-      set: "soft",
       channel: true,
       microphone: true,
       sound: true,
       streams: true,
       messages: true,
+      mentions: true,
       connection: true,
       pushToTalk: false,
     },
@@ -65,10 +66,13 @@ export const DEFAULT_SETTINGS: ClientSettings = {
       { action: "pushToTalk", accelerator: "X1/X2" },
       { action: "toggleMute", accelerator: "Ctrl+Shift+M" },
       { action: "toggleDeafen", accelerator: "Ctrl+Shift+D" },
+      { action: "muteChannel", accelerator: null },
       { action: "commandPalette", accelerator: "Ctrl+K" },
       { action: "openSettings", accelerator: "Ctrl+Comma" },
       { action: "leaveChannel", accelerator: "Ctrl+Shift+L" },
     ],
+    userHotkeys: [],
+    customSounds: [],
   },
   participants: [],
 };
@@ -78,6 +82,7 @@ export const HOTKEY_ACTIONS: HotkeyAction[] = [
   "pushToTalk",
   "toggleMute",
   "toggleDeafen",
+  "muteChannel",
   "commandPalette",
   "openSettings",
   "leaveChannel",
@@ -179,6 +184,9 @@ export function mergeVoiceSettings(
   current: VoiceSettings,
   patch: Partial<VoiceSettings>,
 ): VoiceSettings {
+  const hotkeys = patch.hotkeys
+    ? normalizeHotkeys(patch.hotkeys)
+    : current.hotkeys;
   return {
     ...current,
     ...patch,
@@ -188,12 +196,21 @@ export function mergeVoiceSettings(
     sounds: patch.sounds
       ? { ...current.sounds, ...patch.sounds }
       : current.sounds,
-    hotkeys: patch.hotkeys ? normalizeHotkeys(patch.hotkeys) : current.hotkeys,
+    hotkeys,
+    userHotkeys: normalizeUserHotkeys(
+      patch.userHotkeys ?? current.userHotkeys,
+      hotkeys,
+    ),
+    customSounds: patch.customSounds ?? current.customSounds,
   };
 }
 
 /** Keeps the same invariants as the Rust store. */
 export function clampSettings(settings: ClientSettings): ClientSettings {
+  // A P36 settings file may still carry a `gif` section. The catalogue moved to
+  // the server, so the section is read and dropped on the next write.
+  const current = { ...settings } as ClientSettings & { gif?: unknown };
+  delete current.gif;
   const gate =
     settings.voice.gate.mode === "voiceActivation"
       ? {
@@ -216,8 +233,9 @@ export function clampSettings(settings: ClientSettings): ClientSettings {
         );
   const appearance = normalizeAppearance(settings.appearance, settings.theme);
   const newYear = settings.plugins?.newYear;
+  const hotkeys = normalizeHotkeys(settings.voice.hotkeys);
   return {
-    ...settings,
+    ...current,
     // The appearance section is the source of truth; these two stay for the
     // tray, the window title and an older UI bundle.
     appearance,
@@ -237,7 +255,12 @@ export function clampSettings(settings: ClientSettings): ClientSettings {
         ...settings.voice.sounds,
         volume: Math.min(100, Math.max(0, settings.voice.sounds.volume)),
       },
-      hotkeys: normalizeHotkeys(settings.voice.hotkeys),
+      hotkeys,
+      userHotkeys: normalizeUserHotkeys(
+        settings.voice.userHotkeys ?? [],
+        hotkeys,
+      ),
+      customSounds: settings.voice.customSounds ?? [],
     },
     participants: settings.participants.map((entry) => ({
       ...entry,
@@ -289,11 +312,31 @@ export function acceleratorOccupants(accelerator: string): string[] {
 }
 
 /**
- * True when the accelerator is a modifier combination. A combination needs the
- * explicit `backgroundHotkeys` opt-in to work while another window is focused.
+ * True when the accelerator needs the keyboard, not just a mouse side button.
+ *
+ * Any modifier combination needs the background keyboard capture for its
+ * modifier state, including a mouse chord such as `Ctrl+Mouse4` (the core
+ * rejects it when capture is off: `ptt.rs::parse_trigger`). Only a bare
+ * `X1/X2`, `Mouse4` or `Mouse5` works without the keyboard.
  */
-export function needsBackgroundOptIn(accelerator: string | null): boolean {
-  return accelerator?.includes("+") === true;
+export function isKeyboardAccelerator(
+  accelerator: string | null | undefined,
+): boolean {
+  const value = accelerator?.trim().toLowerCase() ?? "";
+  if (!value) {
+    return false;
+  }
+  if (value === "x1/x2") {
+    return false;
+  }
+  const parts = value.split("+").map((part) => part.trim());
+  // A chord is keyboard-captured even when it ends in a mouse button: its
+  // modifiers arrive only with the keyboard usage.
+  if (parts.length > 1 && parts.slice(0, -1).some(Boolean)) {
+    return true;
+  }
+  const key = parts.at(-1) ?? "";
+  return !/^(mouse[45]|x[12])$/.test(key);
 }
 
 /**
@@ -309,8 +352,26 @@ export function assignHotkey(
   accelerator: string | null,
 ): HotkeyBinding[] {
   const occupants = accelerator ? acceleratorOccupants(accelerator) : [];
-  const next = bindings.map((binding) => {
-    if (binding.action === action || !binding.accelerator) {
+  const next = clearOccupied(bindings, occupants);
+  const target = next.find((binding) => binding.action === action);
+  if (target) {
+    target.accelerator = accelerator;
+  } else {
+    next.push({ action, accelerator });
+  }
+  return normalizeHotkeys(next);
+}
+
+/**
+ * Takes one set of physical inputs away from the fixed actions, last edit
+ * wins. The push-to-talk pair gives up only the side button that was taken.
+ */
+function clearOccupied(
+  bindings: HotkeyBinding[],
+  occupants: string[],
+): HotkeyBinding[] {
+  return bindings.map((binding) => {
+    if (!binding.accelerator) {
       return { ...binding };
     }
     const other = acceleratorOccupants(binding.accelerator);
@@ -331,14 +392,127 @@ export function assignHotkey(
     }
     return { ...binding, accelerator: null };
   });
-  const target = next.find((binding) => binding.action === action);
-  if (target) {
-    target.accelerator = accelerator;
-  } else {
-    next.push({ action, accelerator });
-  }
-  return normalizeHotkeys(next);
 }
+
+/** Most participant keys one settings file may carry (P36). */
+export const MAX_USER_HOTKEYS = 32;
+
+/**
+ * Keeps the participant keys usable: at most 32, one entry per participant,
+ * a non-empty accelerator, and no input taken by a fixed action or by another
+ * participant (the first entry in stored order keeps it).
+ *
+ * Both sides of the contract use this rule: the UI before saving and the Rust
+ * store on load, so a hand-edited file cannot make one press toggle twice.
+ */
+export function normalizeUserHotkeys(
+  entries: UserHotkey[],
+  bindings: HotkeyBinding[],
+): UserHotkey[] {
+  const occupied = bindings.flatMap((binding) =>
+    binding.accelerator ? acceleratorOccupants(binding.accelerator) : [],
+  );
+  const keys = new Set<string>();
+  const result: UserHotkey[] = [];
+  for (const entry of entries) {
+    if (result.length >= MAX_USER_HOTKEYS) {
+      break;
+    }
+    const key = entry.key.trim();
+    const accelerator = entry.accelerator?.trim() ?? "";
+    if (!key || key.length > 160 || keys.has(key) || !accelerator) {
+      continue;
+    }
+    const migrated = migrateAccelerator(accelerator);
+    if (!migrated) {
+      continue;
+    }
+    const occupants = acceleratorOccupants(migrated);
+    if (occupants.some((input) => occupied.includes(input))) {
+      continue;
+    }
+    occupied.push(...occupants);
+    keys.add(key);
+    result.push({
+      key,
+      accelerator: migrated,
+      name: (entry.name ?? "").trim().slice(0, 64),
+    });
+  }
+  return result;
+}
+
+/**
+ * Drops participant keys that clash with a newly assigned fixed action: the
+ * action was edited last, so it keeps the input.
+ */
+export function withoutConflictingUserHotkeys(
+  entries: UserHotkey[],
+  accelerator: string | null,
+): UserHotkey[] {
+  if (!accelerator) {
+    return entries;
+  }
+  const occupants = acceleratorOccupants(accelerator);
+  return entries.filter(
+    (entry) =>
+      !acceleratorOccupants(entry.accelerator).some((input) =>
+        occupants.includes(input),
+      ),
+  );
+}
+
+/**
+ * Assigns one participant key, last edit wins.
+ *
+ * The input is taken from the fixed actions and from other participants; a
+ * participant keeps a single key, so assigning again replaces the previous
+ * one. `null` removes the entry. At the limit the oldest assignment makes room
+ * for the new one instead of the new one disappearing on save.
+ */
+export function assignUserHotkey(
+  voice: Pick<VoiceSettings, "hotkeys" | "userHotkeys">,
+  key: string,
+  name: string,
+  accelerator: string | null,
+): { hotkeys: HotkeyBinding[]; userHotkeys: UserHotkey[] } {
+  const trimmed = accelerator?.trim() ?? "";
+  if (!trimmed) {
+    return {
+      hotkeys: voice.hotkeys,
+      userHotkeys: voice.userHotkeys.filter((entry) => entry.key !== key),
+    };
+  }
+  const occupants = acceleratorOccupants(trimmed);
+  const hotkeys = clearOccupied(voice.hotkeys, occupants);
+  const entries = voice.userHotkeys.filter(
+    (entry) =>
+      entry.key === key ||
+      !acceleratorOccupants(entry.accelerator).some((input) =>
+        occupants.includes(input),
+      ),
+  );
+  const updated: UserHotkey = {
+    key,
+    accelerator: migrateAccelerator(trimmed),
+    name: name.trim().slice(0, 64),
+  };
+  const index = entries.findIndex((entry) => entry.key === key);
+  if (index === -1) {
+    if (entries.length >= MAX_USER_HOTKEYS) {
+      entries.shift();
+    }
+    entries.push(updated);
+  } else {
+    entries[index] = updated;
+  }
+  const normalizedHotkeys = normalizeHotkeys(hotkeys);
+  return {
+    hotkeys: normalizedHotkeys,
+    userHotkeys: normalizeUserHotkeys(entries, normalizedHotkeys),
+  };
+}
+
 
 /** Replaces one user's volume and mute without touching the rest. */
 export function withParticipant(

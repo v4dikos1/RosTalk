@@ -19,6 +19,7 @@ import (
 	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
+	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
@@ -283,6 +284,61 @@ func TestRestoreRefusesNonEmptyDirectoryWithoutForce(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(target, "rostalk.db")); err != nil {
 		t.Fatalf("database missing after the second restore: %v", err)
+	}
+}
+
+func TestBackupRestoresGifKeyPrivate(t *testing.T) {
+	source, _ := seedServerData(t)
+	const key = "klipy-secret-0123456789"
+	keyPath := filepath.Join(source, gifs.KeyFileName)
+	if err := os.WriteFile(keyPath, []byte(key), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(keyPath, 0o644); err != nil {
+			t.Fatalf("chmod the key: %v", err)
+		}
+	}
+
+	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+	if _, err := Create(context.Background(), CreateOptions{DataDir: source, OutPath: archive}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	target := filepath.Join(t.TempDir(), "restored")
+	if _, err := Restore(context.Background(), RestoreOptions{Archive: archive, DataDir: target}); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	restored, err := os.ReadFile(filepath.Join(target, gifs.KeyFileName))
+	if err != nil || string(restored) != key {
+		t.Fatalf("restored key = %q, %v", restored, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(target, gifs.KeyFileName))
+		if err != nil {
+			t.Fatalf("stat the restored key: %v", err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("restored key mode = %04o, want 0600", mode)
+		}
+	}
+
+	// The environment key is not a file, so it is never in the archive: a
+	// backup of a server that gets its key from ROSTALK_GIF_API_KEY restores
+	// without one.
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROSTALK_GIF_API_KEY", "env-only-secret-0123456789")
+	envArchive := filepath.Join(t.TempDir(), "env-backup.tar.gz")
+	if _, err := Create(context.Background(), CreateOptions{DataDir: source, OutPath: envArchive}); err != nil {
+		t.Fatalf("Create without a key file: %v", err)
+	}
+	envTarget := filepath.Join(t.TempDir(), "env-restored")
+	if _, err := Restore(context.Background(), RestoreOptions{Archive: envArchive, DataDir: envTarget}); err != nil {
+		t.Fatalf("Restore without a key file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envTarget, gifs.KeyFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the environment key reached the archive: %v", err)
 	}
 }
 

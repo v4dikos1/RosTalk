@@ -3,7 +3,6 @@ import type { ChannelView, CoreState } from "@/core/api";
 import { asCoreError } from "@/lib/coreError";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore, runCoreAction } from "@/store/coreStore";
-import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
 /** Channels sorted by position, name and id — the order the server intends. */
@@ -51,30 +50,13 @@ export function flattenChannels(
   return result;
 }
 
-/** First joinable voice channel, preferring the remembered one. */
-export function defaultVoiceChannel(
-  state: CoreState,
-  preferred: number | null,
-): ChannelView | undefined {
-  const voice = sortedChannels(
-    state.channels.filter((channel) => channel.kind === "voice"),
-  );
-  if (preferred !== null) {
-    const found = voice.find((channel) => channel.id === preferred);
-    if (found) {
-      return found;
-    }
-  }
-  return voice.find(
-    (channel) =>
-      channel.userLimit === 0 || channel.userCount < channel.userLimit,
-  );
-}
-
 /**
- * Joins a voice channel and remembers it as the default. The server decides
- * whether the join is allowed; the UI never pre-checks permissions
- * (stage 2.4 requirement 10).
+ * Joins a voice channel. It is never remembered or replayed: entering a channel
+ * is a manual action, so a reconnect does not put the user back in voice
+ * (P34 decision 8).
+ *
+ * The server decides whether the join is allowed; the UI never pre-checks
+ * permissions (stage 2.4 requirement 10).
  *
  * A click on the channel the user already sits in is a no-op only while the
  * media engine really holds that room: the server removes and re-adds the
@@ -87,18 +69,10 @@ export function defaultVoiceChannel(
  */
 export async function joinVoiceChannel(channelId: number): Promise<boolean> {
   if (currentVoiceChannelId() === channelId && hasLiveVoiceMedia(channelId)) {
-    const settings = useSettingsStore.getState().settings;
-    if (settings && settings.defaultChannelId !== channelId) {
-      await useSettingsStore.getState().update({ defaultChannelId: channelId });
-    }
     return true;
   }
   try {
     await coreApi.joinChannel(channelId, null);
-    const settings = useSettingsStore.getState().settings;
-    if (settings && settings.defaultChannelId !== channelId) {
-      await useSettingsStore.getState().update({ defaultChannelId: channelId });
-    }
     return true;
   } catch (error) {
     const coreError = asCoreError(error);

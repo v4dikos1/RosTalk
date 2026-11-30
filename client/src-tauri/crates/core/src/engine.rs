@@ -34,7 +34,8 @@ use crate::proto;
 use crate::protocol::{self, HelloParams, Incoming, Session};
 use crate::proxy::ChatProxy;
 use crate::settings::{
-    ClientSettings, ParticipantSettings, ProfileView, SettingsStore, VoicePreferences,
+    ClientSettings, CustomSound, ParticipantSettings, ProfileView, SettingsStore, SoundEvent,
+    VoicePreferences,
 };
 use crate::state::{BookmarkStore, StateStore};
 use crate::stream_proxy::StreamProxy;
@@ -287,6 +288,10 @@ struct ClientConfig {
 
 struct Inner {
     state: RwLock<StateStore>,
+    /// Desktop shell version (`client/src-tauri/Cargo.toml`), reported by
+    /// `CoreState`, `ResetDelta` and `Hello`. The core crate version is never
+    /// used (P34).
+    client_version: String,
     bookmarks: Mutex<BookmarkStore>,
     settings: Mutex<SettingsStore>,
     /// Serializes a toggle computed from [`VoicePreferences`]. A manual
@@ -446,13 +451,18 @@ pub struct CoreHandle {
 }
 
 impl CoreHandle {
-    /// Creates the core. Bookmarks are loaded from `data_dir`; no connection is
-    /// opened until [`CoreHandle::connect`].
+    /// Creates the core.
+    ///
+    /// `client_version` is the desktop shell version. It is the single source
+    /// for `CoreState.client_version` and `Hello.client_version`; the
+    /// `crates/*/Cargo.toml` versions do not participate (P34).
     pub fn new(
         identity: Arc<dyn IdentityProvider>,
         data_dir: &Path,
         events: Arc<dyn Fn(CoreEvent) + Send + Sync>,
+        client_version: impl Into<String>,
     ) -> Result<Self, CoreError> {
+        let client_version = client_version.into();
         let bookmarks = BookmarkStore::open(data_dir);
         let servers = bookmarks.servers();
         let active = bookmarks.active();
@@ -460,7 +470,13 @@ impl CoreHandle {
         let profile_view = settings.settings().profile();
         Ok(Self {
             inner: Arc::new(Inner {
-                state: RwLock::new(StateStore::new(servers, active, profile_view)),
+                state: RwLock::new(StateStore::new(
+                    servers,
+                    active,
+                    profile_view,
+                    client_version.clone(),
+                )),
+                client_version,
                 bookmarks: Mutex::new(bookmarks),
                 settings: Mutex::new(settings),
                 voice_toggle: AsyncMutex::new(()),
@@ -904,6 +920,15 @@ impl CoreHandle {
         Ok(servers)
     }
 
+    /// Records the time of an automatic update check attempt (P34).
+    ///
+    /// The shell calls this **before** the request. The stamp has its own path
+    /// because it is not part of what the settings UI may change: a full
+    /// settings write from a stale UI mirror keeps the stored value.
+    pub fn remember_update_check(&self, seconds: u64) -> Result<(), CoreError> {
+        self.inner.settings.lock().set_last_update_check(seconds)
+    }
+
     /// Current persisted settings (stages 2.3.1 and 2.4).
     #[must_use]
     pub fn settings(&self) -> ClientSettings {
@@ -916,6 +941,7 @@ impl CoreHandle {
     /// screen and the next login see the same value without another round trip.
     pub fn update_settings(&self, settings: ClientSettings) -> Result<ClientSettings, CoreError> {
         let mut settings = settings;
+        let incoming_participants = settings.participants.clone();
         // Mute and deafen are live voice state, persisted by `set_voice_state`.
         // The UI sends the whole settings object, and its mirror can lag
         // behind a control-bar or hotkey toggle; a settings write must not
@@ -926,8 +952,28 @@ impl CoreHandle {
             let stored = store.voice_preferences();
             settings.self_muted = stored.self_muted;
             settings.self_deafened = stored.self_deafened;
+            // Local participant volumes and mutes are owned by
+            // `set_participant_preference`, like the mute flags: the context
+            // menu, a window key and a global participant key write there. A
+            // whole save from a stale UI mirror must not drop a mute the Rust
+            // side made while the window was not involved (P36).
+            settings.participants = store.participants();
+            // Local sound replacements are owned by the shell's import and
+            // reset commands, like the mute flags: a full write from a stale UI
+            // mirror must not drop a clip that is still on disk (P36).
+            settings.voice.custom_sounds = store.custom_sounds();
+            // The update-check stamp belongs to the shell, like the mute flags:
+            // a full settings write from an older UI mirror must not clear it
+            // and turn the daily check into one check per launch (P34).
+            settings.last_update_check = store.last_update_check();
             store.replace(settings)?
         };
+        // A write that arrived with a stale participant list must not leave the
+        // mirror showing it: the caller gets the stored list back in `saved`,
+        // and every other UI listener is told directly (P36).
+        if saved.participants != incoming_participants {
+            self.emit_participants(saved.participants.clone());
+        }
         let profile = {
             let mut state = self.inner.state.write();
             state.set_profile(saved.profile())
@@ -937,16 +983,39 @@ impl CoreHandle {
     }
 
     /// Stores local volume and mute for one user (`server_id:user_id`).
+    ///
+    /// The saved list also goes to the UI as a `Participants` event: a global
+    /// participant key changes it without the window, so the mirror would
+    /// otherwise keep the old value and write it back on the next settings save
+    /// (P36).
     pub fn set_participant_preference(
         &self,
         key: &str,
         volume: u8,
         muted: bool,
     ) -> Result<Vec<ParticipantSettings>, CoreError> {
-        self.inner
+        let saved = self
+            .inner
             .settings
             .lock()
-            .set_participant(key, volume, muted)
+            .set_participant(key, volume, muted)?;
+        self.emit_participants(saved.clone());
+        Ok(saved)
+    }
+
+    /// Stores one local sound replacement (P36) and returns the whole list.
+    pub fn set_custom_sound(&self, sound: CustomSound) -> Result<Vec<CustomSound>, CoreError> {
+        self.inner.settings.lock().set_custom_sound(sound)
+    }
+
+    /// Drops the local replacement of one cue and returns the whole list.
+    pub fn remove_custom_sound(&self, event: SoundEvent) -> Result<Vec<CustomSound>, CoreError> {
+        self.inner.settings.lock().remove_custom_sound(event)
+    }
+
+    /// Drops every local replacement and returns the (empty) list.
+    pub fn clear_custom_sounds(&self) -> Result<Vec<CustomSound>, CoreError> {
+        self.inner.settings.lock().clear_custom_sounds()
     }
 
     /// Finishes the first-run wizard and remembers the nickname.
@@ -1187,6 +1256,10 @@ impl CoreHandle {
         (self.inner.events)(CoreEvent::Delta(delta));
     }
 
+    fn emit_participants(&self, participants: Vec<ParticipantSettings>) {
+        (self.inner.events)(CoreEvent::Participants(participants));
+    }
+
     fn clear_session(&self, error: Option<CoreError>) {
         self.inner.reset(error);
     }
@@ -1394,6 +1467,7 @@ impl Worker {
             HelloParams {
                 nickname,
                 password: &config.password,
+                client_version: &self.inner.client_version,
             },
             self.inner.handshake_timeout(),
             &authenticate_sent,
@@ -2384,8 +2458,37 @@ mod tests {
     fn test_core() -> (CoreHandle, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-        let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("core");
+        let core =
+            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test").expect("core");
         (core, dir)
+    }
+
+    #[test]
+    fn the_injected_client_version_reaches_the_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
+        let core =
+            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "1.2.3").expect("core");
+        assert_eq!(core.state().client_version, "1.2.3");
+    }
+
+    #[test]
+    fn the_update_check_stamp_survives_a_stale_settings_write() {
+        let (core, _dir) = test_core();
+        core.remember_update_check(1_800_000_000).expect("stamp");
+
+        // A settings object from a UI mirror that was hydrated before the
+        // startup check carries no stamp; writing it must not clear the one
+        // the shell just recorded, or every launch would check again (P34).
+        let mut settings = core.settings();
+        assert_eq!(settings.last_update_check, Some(1_800_000_000));
+        settings.last_update_check = None;
+        settings.autostart = true;
+        let saved = core.update_settings(settings).expect("save");
+
+        assert!(saved.autostart);
+        assert_eq!(saved.last_update_check, Some(1_800_000_000));
+        assert_eq!(core.settings().last_update_check, Some(1_800_000_000));
     }
 
     #[test]
@@ -2510,6 +2613,73 @@ mod tests {
             .expect("toggle flags");
         assert!(core.settings().self_muted);
         assert!(!core.settings().self_deafened);
+    }
+
+    /// Stage P36: a global participant key writes the mute in Rust while the
+    /// window is not involved, so the UI mirror still carries the old list.
+    /// Saving an unrelated setting from that stale mirror must not drop the
+    /// mute, and the saved file must keep it for the next start.
+    #[test]
+    fn a_settings_save_keeps_a_participant_mute_toggled_outside_the_window() {
+        let (core, _dir) = test_core();
+        let key = crate::settings::participant_key(Some("srv"), 7);
+
+        // The menu, a window key and a global key all end up here.
+        core.set_participant_preference(&key, 100, true)
+            .expect("save mute");
+
+        // The mirror was hydrated before the key fired: a whole save still
+        // carries the old, unmuted (here: empty) list.
+        let mut stale = core.settings();
+        stale.participants.clear();
+        stale.voice.output_volume = 140;
+        let saved = core.update_settings(stale).expect("save settings");
+
+        assert_eq!(saved.voice.output_volume, 140, "the edit was not saved");
+        assert_eq!(
+            saved
+                .participants
+                .iter()
+                .find(|entry| entry.key == key)
+                .map(|entry| entry.muted),
+            Some(true),
+            "a settings save dropped the mute the global key made"
+        );
+        assert!(
+            core.settings()
+                .participants
+                .iter()
+                .any(|entry| entry.key == key && entry.muted),
+            "the mute is not in the file on disk"
+        );
+    }
+
+    #[test]
+    fn a_participant_change_reaches_the_ui_mirror() {
+        let (core, recorder, _dir) = recorded_core();
+        let key = crate::settings::participant_key(Some("srv"), 7);
+
+        let saved = core
+            .set_participant_preference(&key, 80, true)
+            .expect("save mute");
+        assert_eq!(
+            recorder.participants().last(),
+            Some(&saved),
+            "the UI was not told about the mute"
+        );
+
+        // A save that already carries the stored list is not an update: no
+        // second event, so the mirror is not churned on every settings write.
+        let current = core.settings();
+        core.update_settings(current).expect("save settings");
+        assert_eq!(recorder.participants().len(), 1);
+
+        // A save from a stale mirror is healed with one more event.
+        let mut stale = core.settings();
+        stale.participants.clear();
+        core.update_settings(stale).expect("save settings");
+        assert_eq!(recorder.participants().len(), 2);
+        assert_eq!(recorder.participants()[1], saved);
     }
 
     /// Stage P25, rework: a mode change and a mute toggle can be saved almost
@@ -2946,8 +3116,8 @@ mod tests {
     fn the_voice_preferences_survive_a_core_restart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-        let core =
-            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("first core");
+        let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test")
+            .expect("first core");
         assert_eq!(core.voice_preferences(), VoicePreferences::default());
         core.inner
             .settings
@@ -2959,8 +3129,8 @@ mod tests {
             .expect("save");
 
         let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-        let reopened =
-            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("second core");
+        let reopened = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test")
+            .expect("second core");
         assert_eq!(
             reopened.voice_preferences(),
             VoicePreferences {
@@ -3095,7 +3265,8 @@ mod tests {
         .expect("write");
 
         let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-        let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("core");
+        let core =
+            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test").expect("core");
         assert_eq!(
             core.resolve_nickname("", "10.0.0.1:7443")
                 .expect("bookmark nickname"),
@@ -3114,12 +3285,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         {
             let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-            let core =
-                CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("core");
+            let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test")
+                .expect("core");
             core.persist_nickname("alice").expect("store");
         }
         let vault = IdentityVault::new("rostalk-core-test", MemoryStore::new());
-        let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("core");
+        let core =
+            CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test").expect("core");
         assert_eq!(core.state().profile.nickname, "alice");
     }
 
@@ -3128,6 +3300,7 @@ mod tests {
     struct Recorder {
         snapshots: std::sync::atomic::AtomicUsize,
         resets: parking_lot::Mutex<Vec<Option<CoreError>>>,
+        participants: parking_lot::Mutex<Vec<Vec<ParticipantSettings>>>,
     }
 
     impl Recorder {
@@ -3140,6 +3313,9 @@ mod tests {
                     self.resets.lock().push(reset.error.clone());
                 }
                 CoreEvent::Delta(_) => {}
+                CoreEvent::Participants(list) => {
+                    self.participants.lock().push(list.clone());
+                }
             }
         }
 
@@ -3149,6 +3325,10 @@ mod tests {
 
         fn resets(&self) -> Vec<Option<CoreError>> {
             self.resets.lock().clone()
+        }
+
+        fn participants(&self) -> Vec<Vec<ParticipantSettings>> {
+            self.participants.lock().clone()
         }
     }
 
@@ -3161,6 +3341,7 @@ mod tests {
             Arc::new(vault),
             dir.path(),
             Arc::new(move |event| sink.record(&event)),
+            "test",
         )
         .expect("core");
         (core, recorder, dir)

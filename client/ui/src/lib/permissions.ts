@@ -74,7 +74,8 @@ export type AdminTabId =
   | "invites"
   | "members"
   | "audit"
-  | "tokens";
+  | "tokens"
+  | "gif";
 
 /**
  * Which administration tabs a permission set may see. This is the same rule the
@@ -110,6 +111,8 @@ export function adminTabIds(permissions: readonly string[] | null | undefined): 
   }
   if (hasPermission(permissions, "manageServer")) {
     out.push("tokens");
+    // The catalogue key is a server secret: only manageServer may see it.
+    out.push("gif");
   }
   return out;
 }

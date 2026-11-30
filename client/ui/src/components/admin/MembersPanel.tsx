@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { ChannelView } from "@/core/api";
 import {
@@ -247,8 +247,8 @@ export function MembersPanel({
                   {canManageRoles ? (
                     <Select
                       value={roleChoice[user.id] ?? 0}
-                      onChange={(event) => {
-                        const roleId = Number(event.target.value);
+                      onValueChange={(value) => {
+                        const roleId = Number(value);
                         setRoleChoice((current) => ({ ...current, [user.id]: roleId }));
                         if (roleId !== 0) {
                           void toggleRole(user, roleId, user.roleIds.includes(roleId));
@@ -257,7 +257,7 @@ export function MembersPanel({
                       aria-label={t("admin.members.addRole")}
                       className="h-6 text-[10px]"
                     >
-                      <option value={0}>{t("admin.members.addRole")}</option>
+                      <SelectItem value={0}>{t("admin.members.addRole")}</SelectItem>
                       {roles
                         .filter((role) => !user.roleIds.includes(role.id))
                         .filter((role) =>
@@ -267,9 +267,9 @@ export function MembersPanel({
                           ),
                         )
                         .map((role) => (
-                          <option key={role.id} value={role.id}>
+                          <SelectItem key={role.id} value={role.id}>
                             {roleName(role, t)}
-                          </option>
+                          </SelectItem>
                         ))}
                     </Select>
                   ) : null}
@@ -349,13 +349,13 @@ export function MembersPanel({
                         </label>
                         <Select
                           value={duration}
-                          onChange={(event) => setDuration(Number(event.target.value))}
+                          onValueChange={(value) => setDuration(Number(value))}
                           aria-label={t("admin.members.duration")}
                         >
-                          <option value={0}>{t("admin.members.permanent")}</option>
-                          <option value={3600}>{t("admin.members.hour")}</option>
-                          <option value={86400}>{t("admin.members.day")}</option>
-                          <option value={604800}>{t("admin.members.week")}</option>
+                          <SelectItem value={0}>{t("admin.members.permanent")}</SelectItem>
+                          <SelectItem value={3600}>{t("admin.members.hour")}</SelectItem>
+                          <SelectItem value={86400}>{t("admin.members.day")}</SelectItem>
+                          <SelectItem value={604800}>{t("admin.members.week")}</SelectItem>
                         </Select>
                       </div>
                     ) : null}
@@ -385,7 +385,6 @@ export function MembersPanel({
 
       <AdminCard
         title={t("admin.bans.title")}
-        hint={t("admin.bans.hint")}
         actions={<AdminPending pending={banAction.pending} />}
       >
         <div className="space-y-1">

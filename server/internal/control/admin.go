@@ -15,6 +15,7 @@ import (
 
 	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 
+	"github.com/v4dikos1/RosTalk/server/internal/avatars"
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
 	"github.com/v4dikos1/RosTalk/server/internal/media"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
@@ -249,6 +250,12 @@ func (p *Plane) adminRoleAssign(ctx context.Context, a actor, req *rostalkv1.Rol
 	}
 	p.audit(ctx, a, action, userID, 0, roleID, "")
 	p.afterRoleChange(ctx, before)
+	// An online target's roles travel in user_updated. An offline member has no
+	// presence event, so the roster announces the new role set instead
+	// (stage P35).
+	if _, online := p.hub.Presence(userID); !online {
+		p.announceMember(ctx, userID)
+	}
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Ok{Ok: true}}, nil
 }
 
@@ -765,6 +772,36 @@ func (p *Plane) adminSettingsSet(ctx context.Context, a actor, req *rostalkv1.Se
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Server{Server: p.serverInfo()}}, nil
 }
 
+// SetServerIconHash stores the content hash of the server icon and announces
+// the new ServerInfo to every client (stage P35). An empty hash clears it. It
+// does no file work: the caller stores the bytes first and collects the
+// previous file after this returns.
+func (p *Plane) SetServerIconHash(ctx context.Context, hash string) error {
+	if hash != "" && !avatars.ValidHash(hash) {
+		return fmt.Errorf("%w: the icon hash must be a sha256 hex digest", errInvalidRequest)
+	}
+	return p.applySettings(ctx, settingsPatch{IconHash: &hash})
+}
+
+// SetGifEnabled stores the administrator's GIF catalogue switch and announces
+// the new ServerInfo to every client (stage P37). The stored flag is not the
+// effective one: ServerInfo.gif_enabled also requires a usable API key, so the
+// value shows up as false until the key is configured.
+func (p *Plane) SetGifEnabled(ctx context.Context, enabled bool) error {
+	return p.applySettings(ctx, settingsPatch{GifEnabled: &enabled})
+}
+
+// AnnounceServerInfo broadcasts the current ServerInfo to every client without
+// writing anything (stage P37). The HTTP layer calls it after the GIF key
+// changes, because that changes the effective flag without a settings row.
+func (p *Plane) AnnounceServerInfo() {
+	p.hub.Broadcast(&rostalkv1.Event{
+		Payload: &rostalkv1.Event_ServerUpdated{ServerUpdated: &rostalkv1.ServerUpdated{
+			Server: p.serverInfo(),
+		}},
+	})
+}
+
 type settingsPatch struct {
 	Name        *string
 	LoginMode   *rostalkv1.LoginMode
@@ -774,6 +811,12 @@ type settingsPatch struct {
 	// MaxAttachmentBytes is already in bytes; the admin UI edits MiB but the
 	// wire field and the settings table use bytes.
 	MaxAttachmentBytes *int64
+	// IconHash is the server icon content hash (stage P35), empty to clear. It
+	// is validated by SetServerIconHash; no admin action sets it.
+	IconHash *string
+	// GifEnabled is the administrator's GIF catalogue switch (stage P37); no
+	// admin action sets it.
+	GifEnabled *bool
 }
 
 // Attachment limits the administrator may choose (stage P3). The lower bound
@@ -830,6 +873,16 @@ func (p *Plane) applySettings(ctx context.Context, patch settingsPatch) error {
 		}
 		if err := p.store.SetSetting(ctx, "max_attachment_bytes",
 			strconv.FormatInt(*patch.MaxAttachmentBytes, 10)); err != nil {
+			return err
+		}
+	}
+	if patch.IconHash != nil {
+		if err := p.store.SetSetting(ctx, "server_icon_hash", *patch.IconHash); err != nil {
+			return err
+		}
+	}
+	if patch.GifEnabled != nil {
+		if err := p.store.SetSetting(ctx, "gif_enabled", strconv.FormatBool(*patch.GifEnabled)); err != nil {
 			return err
 		}
 	}
@@ -948,10 +1001,43 @@ func (p *Plane) adminBan(ctx context.Context, a actor, req *rostalkv1.MemberBan)
 			return nil, err
 		}
 	}
+	// Recorded before the kick: once the session is gone, nobody can tell
+	// whether its own disconnect will announce the departure.
+	_, targetOnline := p.hub.Presence(userID)
 	p.kick(ctx, userID, req.GetReason(), rostalkv1.ErrorCode_ERROR_CODE_BANNED)
+	p.announceBanTargets(ctx, userID, targetOnline, ip)
 	p.audit(ctx, a, "member.ban", userID, 0, 0,
 		fmt.Sprintf("key=%t ip=%s reason=%q expires=%d", byKey, ip, req.GetReason(), req.GetExpiresInSeconds()))
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Ok{Ok: true}}, nil
+}
+
+// announceBanTargets announces the members a new ban hides, but only those
+// that are offline: a connected account keeps its presence row and its
+// directory row until it disconnects, and that disconnect announces the ban.
+// Otherwise an IP ban would fabricate a departure for every sibling behind the
+// same address while they are still connected (stage P35).
+func (p *Plane) announceBanTargets(ctx context.Context, targetID int64, targetOnline bool, ip string) {
+	if targetID != 0 && !targetOnline {
+		p.announceMember(ctx, targetID)
+	}
+	if ip == "" {
+		return
+	}
+	matches, err := p.store.ListUserIDsByLastIP(ctx, ip)
+	if err != nil {
+		p.logger.Warn("could not list the accounts of a banned address", "ip", ip, "error", err)
+		return
+	}
+	for _, id := range matches {
+		if id == targetID {
+			// A connected target is covered by the disconnect of its kick.
+			continue
+		}
+		if _, online := p.hub.Presence(id); online {
+			continue
+		}
+		p.announceMember(ctx, id)
+	}
 }
 
 func (p *Plane) adminUnban(ctx context.Context, a actor, req *rostalkv1.MemberUnban) (*rostalkv1.AdminResult, error) {
@@ -961,6 +1047,9 @@ func (p *Plane) adminUnban(ctx context.Context, a actor, req *rostalkv1.MemberUn
 	if req.GetUserId() == 0 && req.GetIp() == "" {
 		return nil, fmt.Errorf("%w: unban needs a user or an address", errInvalidRequest)
 	}
+	// Every member the ban hid re-enters the roster: the named user, plus every
+	// account whose last login came from the unbanned address (stage P35).
+	affected := make(map[int64]bool)
 	if req.GetUserId() != 0 {
 		user, err := p.store.UserByID(ctx, int64(req.GetUserId()))
 		if err != nil {
@@ -969,13 +1058,24 @@ func (p *Plane) adminUnban(ctx context.Context, a actor, req *rostalkv1.MemberUn
 		if err := p.store.RemoveBanByPublicKey(ctx, user.PublicKey); err != nil {
 			return nil, err
 		}
+		affected[user.ID] = true
 	}
 	if req.GetIp() != "" {
 		if err := p.store.RemoveBanByIP(ctx, req.GetIp()); err != nil {
 			return nil, err
 		}
+		matches, err := p.store.ListUserIDsByLastIP(ctx, req.GetIp())
+		if err != nil {
+			p.logger.Warn("could not list the accounts of an unbanned address", "ip", req.GetIp(), "error", err)
+		}
+		for _, id := range matches {
+			affected[id] = true
+		}
 	}
 	p.audit(ctx, a, "member.unban", int64(req.GetUserId()), 0, 0, req.GetIp())
+	for id := range affected {
+		p.announceMember(ctx, id)
+	}
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Ok{Ok: true}}, nil
 }
 
@@ -1419,6 +1519,8 @@ func (p *Plane) serverInfo() *rostalkv1.ServerInfo {
 		OnlineUsers:        uint32(p.hub.Count()),
 		PasswordSet:        settings.ServerPassword != "",
 		MaxAttachmentBytes: uint64(settings.MaxAttachmentBytesOrDefault()),
+		IconHash:           settings.ServerIconHash,
+		GifEnabled:         p.gifEnabled(settings),
 	}
 }
 
@@ -1728,9 +1830,11 @@ func (p *Plane) CLIBan(ctx context.Context, params BanParams) error {
 			return err
 		}
 	}
+	_, targetOnline := p.hub.Presence(params.UserID)
 	if params.UserID != 0 {
 		p.kick(ctx, params.UserID, params.Reason, rostalkv1.ErrorCode_ERROR_CODE_BANNED)
 	}
+	p.announceBanTargets(ctx, params.UserID, targetOnline, params.IP)
 	ip := params.IP
 	p.audit(ctx, cliActor, "member.ban", params.UserID, 0, 0,
 		fmt.Sprintf("key=%t ip=%s reason=%q", len(publicKey) > 0, ip, params.Reason))
@@ -1757,17 +1861,34 @@ func (p *Plane) CLIUnban(ctx context.Context, userID int64, publicKeyHex, ip str
 	if len(publicKey) == 0 && ip == "" {
 		return fmt.Errorf("%w: unban needs a user, a key or an address", errInvalidRequest)
 	}
+	affected := make(map[int64]bool)
+	if userID != 0 {
+		affected[userID] = true
+	}
 	if len(publicKey) > 0 {
 		if err := p.store.RemoveBanByPublicKey(ctx, publicKey); err != nil {
 			return err
+		}
+		if user, err := p.store.UserByPublicKey(ctx, publicKey); err == nil {
+			affected[user.ID] = true
 		}
 	}
 	if ip != "" {
 		if err := p.store.RemoveBanByIP(ctx, ip); err != nil {
 			return err
 		}
+		matches, err := p.store.ListUserIDsByLastIP(ctx, ip)
+		if err != nil {
+			p.logger.Warn("could not list the accounts of an unbanned address", "ip", ip, "error", err)
+		}
+		for _, id := range matches {
+			affected[id] = true
+		}
 	}
 	p.audit(ctx, cliActor, "member.unban", userID, 0, 0, ip)
+	for id := range affected {
+		p.announceMember(ctx, id)
+	}
 	return nil
 }
 

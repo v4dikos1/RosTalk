@@ -13,12 +13,18 @@ import type {
  * Presets in the order shown in the settings window. Stage P9 retired
  * `graphite` (it duplicated «Очаг»): the core migrates a stored value to
  * `rostalk`, and `normalizeAppearance` does the same for an older core.
+ *
+ * Stage P36 adds three presets on the same token mechanism: «Полночь» and
+ * «Новый год» are dark, «Иней» is the cold light pair of «Бумага».
  */
 export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
   "rostalk",
   "paper",
   "amoled",
   "contrast",
+  "midnight",
+  "frost",
+  "newyear",
 ] as const;
 
 /** Accents in the order shown in the settings window. */
@@ -62,6 +68,9 @@ export const PRESET_THEME: Record<AppearancePreset, ThemePreference> = {
   paper: "light",
   amoled: "dark",
   contrast: "dark",
+  midnight: "dark",
+  frost: "light",
+  newyear: "dark",
 };
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {

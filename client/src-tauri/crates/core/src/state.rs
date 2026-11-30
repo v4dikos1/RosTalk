@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, CoreErrorCode};
 use crate::link::InviteLink;
 use crate::model::{
-    self, BookmarkLogin, CoreState, ReconnectInfo, ServerBookmark, ServerView, StateDelta,
-    UnreadView, UserView,
+    self, BookmarkLogin, CoreState, MemberView, ReconnectInfo, ServerBookmark, ServerView,
+    StateDelta, UnreadView, UserView,
 };
 use crate::proto;
 use crate::settings::ProfileView;
@@ -34,15 +34,16 @@ pub struct StateStore {
 }
 
 impl StateStore {
-    /// Creates a store with the disconnected state, the saved servers and the
-    /// local profile.
+    /// Creates a store with the disconnected state, the saved servers, the
+    /// local profile and the client version the shell was built with.
     #[must_use]
     pub fn new(
         servers: Vec<ServerBookmark>,
         active_server_id: Option<String>,
         profile: ProfileView,
+        client_version: impl Into<String>,
     ) -> Self {
-        let mut state = CoreState::disconnected();
+        let mut state = CoreState::disconnected(client_version);
         state.servers = servers;
         state.active_server_id = active_server_id;
         state.profile = profile;
@@ -81,10 +82,18 @@ impl StateStore {
             .collect();
         model::sort_users(&mut users);
 
+        let mut members: Vec<_> = snapshot
+            .members
+            .iter()
+            .map(|member| model::member_view(member, &role_map))
+            .collect();
+        model::sort_members(&mut members);
+
         self.state.server = snapshot.server.as_ref().map(model::server_view);
         self.state.roles = roles;
         self.state.channels = channels;
         self.state.users = users;
+        self.state.members = members;
         self.state.self_user_id = self_user_id;
         self.state.nickname = self
             .state
@@ -107,6 +116,9 @@ impl StateStore {
             proto::event::Payload::UserJoined(joined) => {
                 let view = self.convert_user(joined.user.as_ref()?);
                 self.upsert_user(view.clone());
+                // Member fields are a subset of User's: an online user is
+                // always in the directory, so a join fills a missing row.
+                self.upsert_member(self.member_from_user(&view));
                 Some(StateDelta::UserJoined(view))
             }
             proto::event::Payload::UserLeft(left) => {
@@ -138,6 +150,7 @@ impl StateStore {
             proto::event::Payload::UserUpdated(updated) => {
                 let view = self.convert_user(updated.user.as_ref()?);
                 self.upsert_user(view.clone());
+                self.upsert_member(self.member_from_user(&view));
                 if view.id == self.state.self_user_id {
                     self.state.nickname = view.nickname.clone();
                 }
@@ -202,6 +215,27 @@ impl StateStore {
                 self.upsert_unread(view.clone());
                 Some(StateDelta::UnreadUpdated(view))
             }
+            proto::event::Payload::MemberUpdated(updated) => {
+                let member = updated.member.as_ref()?;
+                let mut view = model::member_view(member, &HashMap::new());
+                view.color = self.highest_role_color(&view.role_ids);
+                self.upsert_member(view.clone());
+                Some(StateDelta::MemberUpdated(view))
+            }
+            proto::event::Payload::MemberRemoved(removed) => {
+                // A ban hides the member from every viewer. Presence is not part
+                // of the directory: a connected account keeps its row until its
+                // own disconnect, so only the member entry goes.
+                let before = self.state.members.len();
+                self.state
+                    .members
+                    .retain(|member| member.id != removed.user_id);
+                (before != self.state.members.len()).then_some(StateDelta::MemberRemoved(
+                    model::MemberRemovedDelta {
+                        user_id: removed.user_id,
+                    },
+                ))
+            }
         }
     }
 
@@ -240,6 +274,7 @@ impl StateStore {
         self.state.roles.clear();
         self.state.channels.clear();
         self.state.users.clear();
+        self.state.members.clear();
         self.state.self_user_id = 0;
         self.state.nickname.clear();
         self.state.permissions = None;
@@ -309,6 +344,42 @@ impl StateStore {
             self.state.users.push(user);
         }
         model::sort_users(&mut self.state.users);
+    }
+
+    /// Directory row for an online user. A join or update carries no last-seen
+    /// value, so an existing row keeps the time of its last disconnect; a new
+    /// one starts from the connection time.
+    fn member_from_user(&self, user: &UserView) -> MemberView {
+        let last_seen = self
+            .state
+            .members
+            .iter()
+            .find(|member| member.id == user.id)
+            .map_or(user.connected_at_unix_ms, |member| {
+                member.last_seen_at_unix_ms
+            });
+        MemberView {
+            id: user.id,
+            nickname: user.nickname.clone(),
+            role_ids: user.role_ids.clone(),
+            color: user.color.clone(),
+            avatar_hash: user.avatar_hash.clone(),
+            last_seen_at_unix_ms: last_seen,
+        }
+    }
+
+    fn upsert_member(&mut self, member: MemberView) {
+        if let Some(existing) = self
+            .state
+            .members
+            .iter_mut()
+            .find(|item| item.id == member.id)
+        {
+            *existing = member;
+        } else {
+            self.state.members.push(member);
+        }
+        model::sort_members(&mut self.state.members);
     }
 
     fn upsert_channel(&mut self, channel: model::ChannelView) {
@@ -676,6 +747,8 @@ mod tests {
                 online_users: 2,
                 password_set: false,
                 max_attachment_bytes: 25 << 20,
+                icon_hash: String::new(),
+                gif_enabled: false,
             }),
             roles: vec![proto::Role {
                 id: 1,
@@ -728,11 +801,26 @@ mod tests {
             ],
             permissions: None,
             unread: None,
+            members: vec![
+                proto::Member {
+                    id: 20,
+                    nickname: "alice".to_owned(),
+                    last_seen_at_unix_ms: 900,
+                    ..Default::default()
+                },
+                proto::Member {
+                    id: 30,
+                    nickname: "bob".to_owned(),
+                    role_ids: vec![1],
+                    avatar_hash: "hash".to_owned(),
+                    last_seen_at_unix_ms: 300,
+                },
+            ],
         }
     }
 
     fn store() -> StateStore {
-        let mut store = StateStore::new(Vec::new(), None, ProfileView::default());
+        let mut store = StateStore::new(Vec::new(), None, ProfileView::default(), "test");
         store.apply_snapshot(&snapshot(), 10, ConnectionPhase::Connected);
         store
     }
@@ -763,6 +851,160 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_maps_the_member_directory_and_the_icon() {
+        let mut snapshot = snapshot();
+        if let Some(server) = snapshot.server.as_mut() {
+            server.icon_hash = "ab".repeat(32);
+            server.gif_enabled = true;
+        }
+        let mut store = StateStore::new(Vec::new(), None, ProfileView::default(), "test");
+        store.apply_snapshot(&snapshot, 10, ConnectionPhase::Connected);
+
+        let members = &store.state().members;
+        assert_eq!(members.len(), 2);
+        // The snapshot order is last seen descending, online or not.
+        assert_eq!(members[0].id, 20);
+        assert_eq!(members[1].id, 30);
+        assert_eq!(members[1].nickname, "bob");
+        assert_eq!(members[1].avatar_hash, "hash");
+        assert_eq!(members[1].role_ids, vec![1]);
+        assert_eq!(members[1].color.as_deref(), Some("#f0a04b"));
+        assert_eq!(
+            store.state().server.as_ref().map(|s| s.icon_hash.as_str()),
+            Some("ab".repeat(32).as_str())
+        );
+        assert_eq!(
+            store.state().server.as_ref().map(|s| s.gif_enabled),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn user_left_keeps_the_member_and_member_removed_drops_the_row() {
+        let mut store = store();
+        store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::UserLeft(proto::UserLeft {
+                user_id: 20,
+            })),
+        });
+        // Leaving is a presence change: the directory row stays for the
+        // offline group.
+        assert!(store.state().members.iter().any(|member| member.id == 20));
+
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::MemberRemoved(proto::MemberRemoved {
+                user_id: 20,
+            })),
+        });
+        assert_eq!(
+            delta,
+            Some(StateDelta::MemberRemoved(model::MemberRemovedDelta {
+                user_id: 20
+            }))
+        );
+        assert!(store.state().members.iter().all(|member| member.id != 20));
+    }
+
+    #[test]
+    fn member_removed_keeps_a_connected_user_in_presence() {
+        // An IP ban hides the directory row of an account that is still
+        // connected only when that account disconnects; its presence row stays
+        // until then, so the viewer does not lose a user it can still hear.
+        let mut store = store();
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::MemberRemoved(proto::MemberRemoved {
+                user_id: 20,
+            })),
+        });
+        assert!(delta.is_some());
+        assert!(store.state().members.iter().all(|member| member.id != 20));
+        assert!(store.state().users.iter().any(|user| user.id == 20));
+        // A repeated removal changes nothing and reports nothing.
+        assert!(store
+            .apply_event(&proto::Event {
+                payload: Some(proto::event::Payload::MemberRemoved(proto::MemberRemoved {
+                    user_id: 20
+                },)),
+            })
+            .is_none());
+    }
+
+    #[test]
+    fn member_updated_upserts_and_sorts_by_last_seen() {
+        let mut store = store();
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::MemberUpdated(proto::MemberUpdated {
+                member: Some(proto::Member {
+                    id: 30,
+                    nickname: "bob2".to_owned(),
+                    role_ids: vec![1],
+                    avatar_hash: "fresh".to_owned(),
+                    last_seen_at_unix_ms: 1_000,
+                }),
+            })),
+        });
+        let Some(StateDelta::MemberUpdated(view)) = delta else {
+            panic!("expected a member update");
+        };
+        assert_eq!(view.nickname, "bob2");
+        assert_eq!(view.color.as_deref(), Some("#f0a04b"));
+        let members = &store.state().members;
+        assert_eq!(members.len(), 2, "an update must not add a row");
+        assert_eq!(members[0].id, 30);
+        assert_eq!(members[0].last_seen_at_unix_ms, 1_000);
+    }
+
+    #[test]
+    fn user_joined_and_updated_fill_the_directory() {
+        let mut store = store();
+        // A user that was not in the snapshot joins: the core adds both the
+        // presence row and the directory row.
+        store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::UserJoined(proto::UserJoined {
+                user: Some(proto::User {
+                    id: 40,
+                    nickname: "carol".to_owned(),
+                    role_ids: vec![1],
+                    channel_id: 0,
+                    connected_at_unix_ms: 1_234,
+                    ..Default::default()
+                }),
+            })),
+        });
+        let carol = store
+            .state()
+            .members
+            .iter()
+            .find(|member| member.id == 40)
+            .expect("carol");
+        assert_eq!(carol.nickname, "carol");
+        assert_eq!(carol.last_seen_at_unix_ms, 1_234);
+        assert_eq!(carol.color.as_deref(), Some("#f0a04b"));
+
+        // An update replaces the directory fields but keeps the last-seen
+        // value: presence events do not carry one.
+        store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::UserUpdated(proto::UserUpdated {
+                user: Some(proto::User {
+                    id: 40,
+                    nickname: "carol2".to_owned(),
+                    role_ids: vec![1],
+                    connected_at_unix_ms: 1_234,
+                    ..Default::default()
+                }),
+            })),
+        });
+        let carol = store
+            .state()
+            .members
+            .iter()
+            .find(|member| member.id == 40)
+            .expect("carol");
+        assert_eq!(carol.nickname, "carol2");
+        assert_eq!(carol.last_seen_at_unix_ms, 1_234);
+    }
+
+    #[test]
     fn server_name_and_bookmarks_follow_the_state() {
         let mut store = store();
         assert_eq!(store.server_name(), Some("RosTalk"));
@@ -786,7 +1028,7 @@ mod tests {
         );
         assert_eq!(store.state().servers.len(), 1);
 
-        let mut empty = StateStore::new(Vec::new(), None, ProfileView::default());
+        let mut empty = StateStore::new(Vec::new(), None, ProfileView::default(), "test");
         assert_eq!(empty.server_name(), None);
         assert_eq!(empty.own_channel_id(), 0, "not connected means no channel");
         empty.set_active_server(None);
@@ -964,6 +1206,7 @@ mod tests {
                     id: vec![1u8; 32],
                     name: "Renamed".to_owned(),
                     online_users: 5,
+                    gif_enabled: true,
                     ..Default::default()
                 }),
             })),
@@ -975,6 +1218,10 @@ mod tests {
         assert_eq!(
             store.state().server.as_ref().map(|s| s.online_users),
             Some(5)
+        );
+        assert_eq!(
+            store.state().server.as_ref().map(|s| s.gif_enabled),
+            Some(true)
         );
     }
 
@@ -1032,6 +1279,7 @@ mod tests {
         assert!(store.state().server.is_none());
         assert!(store.state().channels.is_empty());
         assert!(store.state().users.is_empty());
+        assert!(store.state().members.is_empty());
         assert_eq!(store.state().servers.len(), 1);
     }
 
@@ -1071,6 +1319,8 @@ mod tests {
             online_users: 1,
             password_set: false,
             max_attachment_bytes: 25 << 20,
+            icon_hash: String::new(),
+            gif_enabled: false,
         }
     }
 
@@ -1306,7 +1556,7 @@ mod tests {
             }
         }
 
-        let mut store = StateStore::new(Vec::new(), None, ProfileView::default());
+        let mut store = StateStore::new(Vec::new(), None, ProfileView::default(), "test");
         store.upsert_unread(counter(5, 0, 1));
         store.upsert_unread(counter(5, 7, 2));
         store.upsert_unread(counter(6, 0, 3));

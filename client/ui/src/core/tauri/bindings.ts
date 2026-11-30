@@ -9,6 +9,9 @@ export const commands = {
 	/**
 	 *  Health check kept from stage 2.1; the about pane uses it to prove the IPC
 	 *  round trip and to show the real client version.
+	 * 
+	 *  The version is the shell crate's (`client/src-tauri/Cargo.toml`), the one
+	 *  the release bumps; `CoreHandle` reports the same value (P34).
 	 */
 	ping: (options?: InvokeOptions) => __TAURI_INVOKE<PingReply>("ping", undefined, options),
 	/**
@@ -145,8 +148,23 @@ export const commands = {
 	 *  switches and mute flags immediately, without restarting the application.
 	 */
 	updateSettings: (settings: ClientSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClientSettings_Serialize>("update_settings", { settings }, options),
-	/**  Stores local volume and mute for one user (`server_id:user_id`). */
+	/**
+	 *  Stores local volume and mute for one user (`server_id:user_id`).
+	 * 
+	 *  The whole map of the current server is pushed to the engine after the save,
+	 *  so the preference works right away; an unmute also removes the user from the
+	 *  temporary mute-all overlay (P36).
+	 */
 	setParticipantPreference: (key: string, volume: number, muted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ParticipantSettings[]>("set_participant_preference", { key, volume, muted }, options),
+	/**
+	 *  Turns "mute everyone in my channel" on or off for the local mixer (P36).
+	 * 
+	 *  The same path serves the pane button and the global hotkey: the overlay is
+	 *  kept in Rust so it works while the window is destroyed by economy mode. The
+	 *  server state of every participant is untouched. `false` means the channel
+	 *  had nobody to mute.
+	 */
+	toggleChannelMute: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("toggle_channel_mute", undefined, options),
 	/**  Finishes the first-run wizard and remembers the nickname. */
 	completeOnboarding: (nickname: string, options?: InvokeOptions) => __TAURI_INVOKE<ClientSettings_Serialize>("complete_onboarding", { nickname }, options),
 	/**  Shows the first-run wizard again on the next start. */
@@ -183,6 +201,17 @@ export const commands = {
 	playVoiceSound: (sound: EventSound, options?: InvokeOptions) => __TAURI_INVOKE<null>("play_voice_sound", { sound }, options),
 	/**  Plays one cue for the settings window, ignoring the switches. */
 	previewVoiceSound: (sound: EventSound, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_voice_sound", { sound }, options),
+	/**
+	 *  Opens the native picker and imports the chosen file as one cue (P36).
+	 * 
+	 *  The dialog, the read, the decode and the atomic write run on a blocking
+	 *  task. Only the basename and the duration reach the settings and the UI.
+	 */
+	pickCustomSound: (event: EventSound, options?: InvokeOptions) => __TAURI_INVOKE<CustomSound | null>("pick_custom_sound", { event }, options),
+	/**  Restores the embedded cue: removes the file and its settings entry (P36). */
+	clearCustomSound: (event: EventSound, options?: InvokeOptions) => __TAURI_INVOKE<CustomSound[]>("clear_custom_sound", { event }, options),
+	/**  Restores every embedded cue and deletes all custom files (P36). */
+	clearAllCustomSounds: (options?: InvokeOptions) => __TAURI_INVOKE<CustomSound[]>("clear_all_custom_sounds", undefined, options),
 	/**
 	 *  Changes the global push-to-talk binding and persists it.
 	 * 
@@ -252,6 +281,15 @@ export const commands = {
 	 */
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheck_Serialize>("check_for_update", undefined, options),
 	/**
+	 *  The automatic update check (P34).
+	 * 
+	 *  At most once per 24 hours: the attempt is stamped in the settings before the
+	 *  request, so an offline start does not retry. Returns the newer release, if
+	 *  any; the startup path swallows errors and the UI stays silent. The manual
+	 *  [`check_for_update`] command below is not throttled.
+	 */
+	maybeCheckForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateInfo_Serialize | null>("maybe_check_for_update", undefined, options),
+	/**
 	 *  Downloads, verifies and installs the announced update (stage 6.2).
 	 * 
 	 *  On Windows the client exits when the NSIS installer starts; the installer
@@ -309,7 +347,13 @@ export type AppearancePreset_Deserialize =
 /**  True black for OLED panels. */
 "amoled" | 
 /**  High-contrast variant. */
-"contrast";
+"contrast" | 
+/**  Cold dark-blue surfaces with a neutral accent (stage P36). */
+"midnight" | 
+/**  Cold light theme, the pair of `Paper` (stage P36). */
+"frost" | 
+/**  Pine-green surfaces, a gold accent and a red danger (stage P36). */
+"newyear";
 
 /**
  *  Design preset. The preset owns surfaces, text and semantic colours; the
@@ -332,7 +376,13 @@ export type AppearancePreset_Serialize =
 /**  True black for OLED panels. */
 "amoled" | 
 /**  High-contrast variant. */
-"contrast";
+"contrast" | 
+/**  Cold dark-blue surfaces with a neutral accent (stage P36). */
+"midnight" | 
+/**  Cold light theme, the pair of `Paper` (stage P36). */
+"frost" | 
+/**  Pine-green surfaces, a gold accent and a red danger (stage P36). */
+"newyear";
 
 /**  Corner radius family. */
 export type AppearanceRadius = "sharp" | "default" | "round";
@@ -562,14 +612,18 @@ export type ClientSettings_Deserialize = {
 	 */
 	updateSource?: string | null,
 	/**
+	 *  Unix seconds of the last automatic update check attempt (P34). Stamped
+	 *  before the request, so an offline start is not retried on every launch.
+	 *  The manual check in the settings window does not touch it.
+	 */
+	lastUpdateCheck?: number | null,
+	/**
 	 *  Start the client at Windows logon, minimized to the tray (stage 6.2).
 	 *  Off by default. The justification lives outside the file: HKCU Run.
 	 */
 	autostart?: boolean,
 	/**  Last nickname, offered on the next connect. */
 	nickname: string,
-	/**  Voice channel joined after the next successful connect, if it exists. */
-	defaultChannelId?: number | null,
 	/**  Own microphone was muted on the last run (stage 2.3.1). */
 	selfMuted?: boolean,
 	/**  Playback was muted on the last run (stage 2.3.1). */
@@ -620,14 +674,18 @@ export type ClientSettings_Serialize = {
 	 */
 	updateSource: string | null,
 	/**
+	 *  Unix seconds of the last automatic update check attempt (P34). Stamped
+	 *  before the request, so an offline start is not retried on every launch.
+	 *  The manual check in the settings window does not touch it.
+	 */
+	lastUpdateCheck: number | null,
+	/**
 	 *  Start the client at Windows logon, minimized to the tray (stage 6.2).
 	 *  Off by default. The justification lives outside the file: HKCU Run.
 	 */
 	autostart: boolean,
 	/**  Last nickname, offered on the next connect. */
 	nickname: string,
-	/**  Voice channel joined after the next successful connect, if it exists. */
-	defaultChannelId: number | null,
 	/**  Own microphone was muted on the last run (stage 2.3.1). */
 	selfMuted: boolean,
 	/**  Playback was muted on the last run (stage 2.3.1). */
@@ -871,14 +929,32 @@ export type CoreEvent_Deserialize =
 /**  Full replacement snapshot (after `Welcome`, including reconnects). */
 { type: "snapshot"; payload: CoreState_Deserialize } | 
 /**  A single change to apply to the current snapshot. */
-{ type: "delta"; payload: StateDelta_Deserialize };
+{ type: "delta"; payload: StateDelta_Deserialize } | 
+/**
+ *  The saved local participant preferences changed outside the settings
+ *  screen: the context menu, a window key or a global participant key
+ *  (P36).
+ * 
+ *  The whole stored list is carried, so the UI mirror replaces its
+ *  `participants` and cannot apply a partial or stale update.
+ */
+{ type: "participants"; payload: ParticipantSettings[] };
 
 /**  A typed event emitted to the UI through `tauri-specta`. */
 export type CoreEvent_Serialize = 
 /**  Full replacement snapshot (after `Welcome`, including reconnects). */
 { type: "snapshot"; payload: CoreState_Serialize } | 
 /**  A single change to apply to the current snapshot. */
-{ type: "delta"; payload: StateDelta_Serialize };
+{ type: "delta"; payload: StateDelta_Serialize } | 
+/**
+ *  The saved local participant preferences changed outside the settings
+ *  screen: the context menu, a window key or a global participant key
+ *  (P36).
+ * 
+ *  The whole stored list is carried, so the UI mirror replaces its
+ *  `participants` and cannot apply a partial or stale update.
+ */
+{ type: "participants"; payload: ParticipantSettings[] };
 
 /**  Everything the UI mirrors from the core. */
 export type CoreState = CoreState_Serialize | CoreState_Deserialize;
@@ -915,6 +991,11 @@ export type CoreState_Deserialize = {
 	roles: RoleView_Deserialize[],
 	channels: ChannelView[],
 	users: UserView_Deserialize[],
+	/**
+	 *  Every non-banned member, online or offline, most recently seen first.
+	 *  Presence is `users`; a member is online when its id is in that list.
+	 */
+	members: MemberView_Deserialize[],
 	/**  Id of the caller in `users`, 0 when not connected. */
 	selfUserId: number,
 	/**  Own current nickname, empty when not connected. */
@@ -942,6 +1023,11 @@ export type CoreState_Serialize = {
 	roles: RoleView_Serialize[],
 	channels: ChannelView[],
 	users: UserView_Serialize[],
+	/**
+	 *  Every non-banned member, online or offline, most recently seen first.
+	 *  Presence is `users`; a member is online when its id is in that list.
+	 */
+	members: MemberView_Serialize[],
 	/**  Id of the caller in `users`, 0 when not connected. */
 	selfUserId: number,
 	/**  Own current nickname, empty when not connected. */
@@ -967,8 +1053,6 @@ export type CueSettings = {
 	enabled: boolean,
 	/**  Playback volume in percent, 0..=100. */
 	volume: number,
-	/**  Which generated set to play. */
-	set: SoundSet,
 	/**  Self and other participants joining/leaving a channel. */
 	channel: boolean,
 	/**  Own microphone muted/unmuted. */
@@ -977,20 +1061,54 @@ export type CueSettings = {
 	sound: boolean,
 	/**  Screen shares starting and stopping. */
 	streams: boolean,
-	/**  Direct messages and mentions. */
+	/**  Direct messages. */
 	messages: boolean,
+	/**  Mentions of the user in channel messages. */
+	mentions: boolean,
 	/**  Lost and restored media connection. */
 	connection: boolean,
 	/**  Push-to-talk pressed/released (off by default). */
 	pushToTalk: boolean,
 };
 
-/**  Which sound family the listener chose (settings, P10). */
-export type CueSoundSet = 
-/**  Rounder, quieter tones (default). */
-"soft" | 
-/**  Brighter, shorter tones, a fifth higher. */
-"bright";
+/**
+ *  One event cue replaced by a local file (P36).
+ * 
+ *  Only the display name is stored: the source path never reaches the settings,
+ *  the logs or the UI. The canonical file lives at
+ *  `<app data>/sounds/custom/<event>.wav` and is the source of the audio.
+ */
+export type CustomSound = {
+	/**  Which cue is replaced. */
+	event: SoundEvent,
+	/**  Basename shown in the settings window, at most 64 characters. */
+	name: string,
+	/**  Duration of the clip in milliseconds. */
+	durationMs: number,
+};
+
+/**
+ *  Why a chosen file was rejected or could not be stored.
+ * 
+ *  The UI maps these codes to localised text; the variant never carries a path
+ *  or an operating-system message.
+ */
+export type CustomSoundError = 
+/**  The file is larger than [`MAX_FILE_BYTES`]. */
+"tooLarge" | 
+/**
+ *  Not WAV PCM 8/16/24 or float 32, MP3 or Ogg Vorbis, or more than two
+ *  channels at 8-192 kHz.
+ */
+"unsupportedFormat" | 
+/**  Longer than [`MAX_DURATION_MS`] after decoding. */
+"tooLong" | 
+/**  The peak is below -60 dBFS: there is nothing to hear. */
+"silent" | 
+/**  The file cannot be read, decoded or stored. */
+"unreadable" | 
+/**  Another import or reset is still running. */
+"busy";
 
 /**  An invitation link received from the OS (`rostalk://...`). */
 export type DeepLinkEvent = string;
@@ -1069,7 +1187,7 @@ export type DiagnosticsSettings_Serialize = {
  *  Which cue to play.
  * 
  *  The names are part of the IPC contract (`play_voice_sound`), so they are
- *  also the file names in `assets/sounds/<set>/`.
+ *  also the file names in `assets/sounds/`.
  */
 export type EventSound = 
 /**  The user joined a voice channel. */
@@ -1096,7 +1214,7 @@ export type EventSound =
 "selfStreamEnded" | 
 /**  Someone started watching the user's screen share (wired in stage P12). */
 "streamViewerJoined" | 
-/**  A direct message or a mention arrived. */
+/**  A direct message arrived. */
 "directMessage" | 
 /**  The media connection was lost. */
 "connectionLost" | 
@@ -1105,7 +1223,9 @@ export type EventSound =
 /**  Push-to-talk was pressed. */
 "pttDown" | 
 /**  Push-to-talk was released. */
-"pttUp";
+"pttUp" | 
+/**  The user was mentioned in a channel message. */
+"mention";
 
 /**  How the microphone decides whether to transmit. */
 export type GateMode = 
@@ -1153,8 +1273,8 @@ export type GlobalInputStatus = {
 	/**  True while the Raw Input registration is running. */
 	registered: boolean,
 	/**
-	 *  True when the registration captures the keyboard (an explicit key or
-	 *  the explicit background-combination opt-in); mouse-only stays false.
+	 *  True when the registration captures the keyboard (background keyboard
+	 *  capture, on by default since P34); mouse-only stays false.
 	 */
 	keyboardCaptured: boolean,
 	/**  Push-to-talk reached the router. */
@@ -1163,10 +1283,12 @@ export type GlobalInputStatus = {
 	toggleMute: boolean,
 	/**  Deafen reached the router. */
 	toggleDeafen: boolean,
+	/**  Mute-all of the current channel reached the router (P36). */
+	muteChannel: boolean,
 };
 
 /**  Actions that can be bound to a keyboard shortcut or a mouse button. */
-export type HotkeyAction = "pushToTalk" | "toggleMute" | "toggleDeafen" | "commandPalette" | "openSettings" | "leaveChannel";
+export type HotkeyAction = "pushToTalk" | "toggleMute" | "toggleDeafen" | "muteChannel" | "commandPalette" | "openSettings" | "leaveChannel";
 
 /**
  *  One hotkey assignment. `accelerator` is a canonical string such as
@@ -1230,6 +1352,55 @@ export type MediaPhase =
 "reconnecting" | 
 /**  The last attempt failed; see `error`. */
 "failed";
+
+/**  A member left the directory. */
+export type MemberRemovedDelta = {
+	userId: number,
+};
+
+/**
+ *  One non-banned user known to the server, online or offline (stage P35).
+ * 
+ *  The member directory is separate from presence: `online` on the UI side is
+ *  `id` being present in `CoreState.users`.
+ */
+export type MemberView = MemberView_Serialize | MemberView_Deserialize;
+
+/**
+ *  One non-banned user known to the server, online or offline (stage P35).
+ * 
+ *  The member directory is separate from presence: `online` on the UI side is
+ *  `id` being present in `CoreState.users`.
+ */
+export type MemberView_Deserialize = {
+	id: number,
+	nickname: string,
+	roleIds: number[],
+	/**  Display colour of the highest coloured role, `#rrggbb`. */
+	color?: string | null,
+	/**  SHA-256 hex of the 256x256 avatar, empty when the member has none. */
+	avatarHash: string,
+	/**  Disconnect time; for an online member, the last login. */
+	lastSeenAtUnixMs: number,
+};
+
+/**
+ *  One non-banned user known to the server, online or offline (stage P35).
+ * 
+ *  The member directory is separate from presence: `online` on the UI side is
+ *  `id` being present in `CoreState.users`.
+ */
+export type MemberView_Serialize = {
+	id: number,
+	nickname: string,
+	roleIds: number[],
+	/**  Display colour of the highest coloured role, `#rrggbb`. */
+	color: string | null,
+	/**  SHA-256 hex of the 256x256 avatar, empty when the member has none. */
+	avatarHash: string,
+	/**  Disconnect time; for an online member, the last login. */
+	lastSeenAtUnixMs: number,
+};
 
 /**  A message disappeared. The ids identify the conversation for both sides. */
 export type MessageDeletedDelta = {
@@ -1432,7 +1603,10 @@ export type PingReply = {
 	message: string,
 	/**  Wire protocol version implemented by this client. */
 	protocolVersion: number,
-	/**  Desktop client version from `Cargo.toml`. */
+	/**
+	 *  Desktop client version: the shell crate (`client/src-tauri/Cargo.toml`)
+	 *  supplies it, never the `rostalk-core` crate's own version (P34).
+	 */
 	clientVersion: string,
 };
 
@@ -1772,14 +1946,27 @@ export type ServerView = {
 	 *  composer checks it before starting an upload (stage P3).
 	 */
 	maxAttachmentBytes: number,
+	/**
+	 *  SHA-256 hex of the 256x256 server icon, empty when none (stage P35).
+	 *  The bytes are served by the avatar route and cached by their hash.
+	 */
+	iconHash: string,
+	/**
+	 *  True when the server has the GIF catalogue on and configured (P37).
+	 *  The picker reads the catalogue through the loopback proxy; this field
+	 *  only decides whether the button is drawn at all.
+	 */
+	gifEnabled: boolean,
 };
 
-/**  Which generated cue set the user prefers (P10). */
-export type SoundSet = 
-/**  Rounder, quieter tones (default). */
-"soft" | 
-/**  Brighter, shorter tones, a fifth higher. */
-"bright";
+/**
+ *  Cue a user can replace with a local WAV file (P36).
+ * 
+ *  The list mirrors `rostalk_voice::EventSound`; the shell maps between the two
+ *  at the IPC boundary. The string form is the same camelCase id the engine and
+ *  the UI use, and it is also the file name inside the custom-sound folder.
+ */
+export type SoundEvent = "selfJoin" | "selfLeave" | "userJoin" | "userLeave" | "micOff" | "micOn" | "soundOff" | "soundOn" | "streamStarted" | "selfStreamStarted" | "selfStreamEnded" | "streamViewerJoined" | "directMessage" | "connectionLost" | "connectionRestored" | "pttDown" | "pttUp" | "mention";
 
 /**  User settings for event sounds (design 5.4, extended in P10). */
 export type SoundSettings = SoundSettings_Serialize | SoundSettings_Deserialize;
@@ -1790,8 +1977,6 @@ export type SoundSettings_Deserialize = {
 	enabled: boolean,
 	/**  Cue volume, 0..100 %. */
 	volume: number | null,
-	/**  Which generated set to use. */
-	set?: CueSoundSet,
 	/**  Self and other participants joining/leaving a channel. */
 	channel?: boolean,
 	/**  Own microphone muted/unmuted. */
@@ -1800,8 +1985,10 @@ export type SoundSettings_Deserialize = {
 	sound?: boolean,
 	/**  Screen shares starting and stopping. */
 	streams?: boolean,
-	/**  Direct messages and mentions. */
+	/**  Direct messages. */
 	messages?: boolean,
+	/**  Mentions of the user in channel messages. */
+	mentions?: boolean,
 	/**  Lost and restored media connection. */
 	connection?: boolean,
 	/**  Push-to-talk pressed/released; off by default (it fires often). */
@@ -1814,8 +2001,6 @@ export type SoundSettings_Serialize = {
 	enabled: boolean,
 	/**  Cue volume, 0..100 %. */
 	volume: number | null,
-	/**  Which generated set to use. */
-	set: CueSoundSet,
 	/**  Self and other participants joining/leaving a channel. */
 	channel: boolean,
 	/**  Own microphone muted/unmuted. */
@@ -1824,8 +2009,10 @@ export type SoundSettings_Serialize = {
 	sound: boolean,
 	/**  Screen shares starting and stopping. */
 	streams: boolean,
-	/**  Direct messages and mentions. */
+	/**  Direct messages. */
 	messages: boolean,
+	/**  Mentions of the user in channel messages. */
+	mentions: boolean,
 	/**  Lost and restored media connection. */
 	connection: boolean,
 	/**  Push-to-talk pressed/released; off by default (it fires often). */
@@ -1840,7 +2027,11 @@ export type StateDelta_Deserialize =
 /**  Connection phase, reconnect counter and/or fatal error changed. */
 { type: "connection"; payload: ConnectionDelta_Deserialize } | 
 /**  The session is gone; clear everything except the saved servers. */
-{ type: "reset"; payload: ResetDelta_Deserialize } | { type: "userJoined"; payload: UserView_Deserialize } | { type: "userLeft"; payload: UserLeftDelta } | { type: "userMoved"; payload: UserMovedDelta } | { type: "userUpdated"; payload: UserView_Deserialize } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "reset"; payload: ResetDelta_Deserialize } | { type: "userJoined"; payload: UserView_Deserialize } | { type: "userLeft"; payload: UserLeftDelta } | { type: "userMoved"; payload: UserMovedDelta } | { type: "userUpdated"; payload: UserView_Deserialize } | 
+/**  A member directory entry was added or changed. */
+{ type: "memberUpdated"; payload: MemberView_Deserialize } | 
+/**  A member left the directory (a ban hides them from every viewer). */
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Deserialize[] } | 
 /**  The caller's own effective permissions changed. */
@@ -1863,7 +2054,11 @@ export type StateDelta_Serialize =
 /**  Connection phase, reconnect counter and/or fatal error changed. */
 { type: "connection"; payload: ConnectionDelta_Serialize } | 
 /**  The session is gone; clear everything except the saved servers. */
-{ type: "reset"; payload: ResetDelta_Serialize } | { type: "userJoined"; payload: UserView_Serialize } | { type: "userLeft"; payload: UserLeftDelta } | { type: "userMoved"; payload: UserMovedDelta } | { type: "userUpdated"; payload: UserView_Serialize } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "reset"; payload: ResetDelta_Serialize } | { type: "userJoined"; payload: UserView_Serialize } | { type: "userLeft"; payload: UserLeftDelta } | { type: "userMoved"; payload: UserMovedDelta } | { type: "userUpdated"; payload: UserView_Serialize } | 
+/**  A member directory entry was added or changed. */
+{ type: "memberUpdated"; payload: MemberView_Serialize } | 
+/**  A member left the directory (a ban hides them from every viewer). */
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Serialize[] } | 
 /**  The caller's own effective permissions changed. */
@@ -2074,6 +2269,23 @@ export type UpdateProgressEvent_Serialize = {
 	total: number | null,
 };
 
+/**
+ *  A key that toggles the manual local mute of one participant (P36).
+ * 
+ *  The key is the same `server_id:user_id` as [`ParticipantSettings::key`], so
+ *  a server switch cannot hand one person's key to another server's user with
+ *  the same id. `name` is the nickname at the moment of assigning: it keeps
+ *  the list readable while that person is offline.
+ */
+export type UserHotkey = {
+	/**  `<server identity>:<user id>`; at most 160 bytes. */
+	key: string,
+	/**  Canonical accelerator such as `Ctrl+Shift+1` or `Mouse4`. */
+	accelerator: string,
+	/**  Nickname when the key was assigned; at most 64 characters. */
+	name: string,
+};
+
 /**  A user disconnected. */
 export type UserLeftDelta = {
 	userId: number,
@@ -2241,15 +2453,29 @@ export type VoiceSettings_Deserialize = {
 	 */
 	levelVoices?: boolean,
 	/**
-	 *  Capture the configured modifier combinations (for example
-	 *  `Ctrl+Shift+M`) with Raw Input while another application is focused.
+	 *  Capture the keyboard in the background, including combinations such as
+	 *  `Ctrl+Shift+M` (P34, ADR 0012).
 	 * 
-	 *  Off by default: background keyboard capture is an explicit user choice
-	 *  (ADR 0012). A single key or mouse button is global without it.
+	 *  On by default: hotkeys work while a game is focused without a separate
+	 *  opt-in. The settings switch is the inverse master switch ("do not
+	 *  capture the keyboard in the background"); turning it off drops every
+	 *  keyboard trigger and leaves the mouse side buttons X1/X2 working.
 	 */
-	backgroundHotkeys?: boolean,
+	backgroundKeyboard?: boolean,
 	sounds: CueSettings,
 	hotkeys: HotkeyBinding_Deserialize[],
+	/**
+	 *  Keys that toggle one participant's manual local mute while the RosTalk
+	 *  window is focused (P36). Empty in every file written before the field
+	 *  existed.
+	 */
+	userHotkeys?: UserHotkey[],
+	/**
+	 *  Event cues replaced by local files (P36). Kept outside `CueSettings` so
+	 *  the engine's copyable `SoundSettings` stays `Copy`. Empty in every file
+	 *  written before the field existed.
+	 */
+	customSounds?: CustomSound[],
 };
 
 /**  Voice settings from design 5.2. */
@@ -2275,15 +2501,29 @@ export type VoiceSettings_Serialize = {
 	 */
 	levelVoices: boolean,
 	/**
-	 *  Capture the configured modifier combinations (for example
-	 *  `Ctrl+Shift+M`) with Raw Input while another application is focused.
+	 *  Capture the keyboard in the background, including combinations such as
+	 *  `Ctrl+Shift+M` (P34, ADR 0012).
 	 * 
-	 *  Off by default: background keyboard capture is an explicit user choice
-	 *  (ADR 0012). A single key or mouse button is global without it.
+	 *  On by default: hotkeys work while a game is focused without a separate
+	 *  opt-in. The settings switch is the inverse master switch ("do not
+	 *  capture the keyboard in the background"); turning it off drops every
+	 *  keyboard trigger and leaves the mouse side buttons X1/X2 working.
 	 */
-	backgroundHotkeys: boolean,
+	backgroundKeyboard: boolean,
 	sounds: CueSettings,
 	hotkeys: HotkeyBinding_Serialize[],
+	/**
+	 *  Keys that toggle one participant's manual local mute while the RosTalk
+	 *  window is focused (P36). Empty in every file written before the field
+	 *  existed.
+	 */
+	userHotkeys: UserHotkey[],
+	/**
+	 *  Event cues replaced by local files (P36). Kept outside `CueSettings` so
+	 *  the engine's copyable `SoundSettings` stays `Copy`. Empty in every file
+	 *  written before the field existed.
+	 */
+	customSounds: CustomSound[],
 };
 
 /**  Voice engine state reported to the UI. */
@@ -2341,6 +2581,11 @@ export type VoiceState_Deserialize = {
 	pushToTalk: PttStatus_Deserialize,
 	/**  Which actions the global registration delivers. */
 	globalInput: GlobalInputStatus,
+	/**
+	 *  User ids under the temporary mute-all overlay (P36). Empty when the
+	 *  channel has no overlay; the overlay is never persisted.
+	 */
+	channelMute: number[],
 	/**  Opened input device id. */
 	inputDevice?: string | null,
 	/**  Opened output device id. */
@@ -2371,6 +2616,11 @@ export type VoiceState_Serialize = {
 	pushToTalk: PttStatus_Serialize,
 	/**  Which actions the global registration delivers. */
 	globalInput: GlobalInputStatus,
+	/**
+	 *  User ids under the temporary mute-all overlay (P36). Empty when the
+	 *  channel has no overlay; the overlay is never persisted.
+	 */
+	channelMute: number[],
 	/**  Opened input device id. */
 	inputDevice: string | null,
 	/**  Opened output device id. */

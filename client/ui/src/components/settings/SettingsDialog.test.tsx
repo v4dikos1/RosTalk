@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { coreApi } from "@/core";
 import type {
   ClientSettings,
+  CustomSound,
   GlobalInputStatus,
   HotkeyBinding,
   PttStatus,
+  UserHotkey,
 } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
@@ -19,18 +21,20 @@ import { useVoiceStore } from "@/store/voiceStore";
 import { SettingsDialog } from "./SettingsDialog";
 
 /** All three scoped actions bound to chords, as in the shipped toggle defaults. */
-const CHORD_HOTKEYS: HotkeyBinding[] = [
-  { action: "pushToTalk", accelerator: "Ctrl+Shift+P" },
+const CHORD_HOTKEYS: HotkeyBinding[] = [  { action: "pushToTalk", accelerator: "Ctrl+Shift+P" },
   { action: "toggleMute", accelerator: "Ctrl+Shift+M" },
   { action: "toggleDeafen", accelerator: "Ctrl+Shift+D" },
+  { action: "muteChannel", accelerator: null },
   { action: "commandPalette", accelerator: "Ctrl+K" },
   { action: "openSettings", accelerator: "Ctrl+Comma" },
   { action: "leaveChannel", accelerator: "Ctrl+Shift+L" },
 ];
 
 interface PrepareOptions {
-  backgroundHotkeys?: boolean;
+  backgroundKeyboard?: boolean;
   hotkeys?: HotkeyBinding[];
+  userHotkeys?: UserHotkey[];
+  customSounds?: CustomSound[];
   globalInput?: Partial<GlobalInputStatus>;
   pushToTalk?: PttStatus;
   /** Simulate the first render before the core's voice snapshot arrives. */
@@ -50,11 +54,17 @@ function prepare(
   options: PrepareOptions = {},
 ) {
   const settings = structuredClone(fixtureSettings);
-  if (options.backgroundHotkeys !== undefined) {
-    settings.voice.backgroundHotkeys = options.backgroundHotkeys;
+  if (options.backgroundKeyboard !== undefined) {
+    settings.voice.backgroundKeyboard = options.backgroundKeyboard;
   }
   if (options.hotkeys) {
     settings.voice.hotkeys = options.hotkeys;
+  }
+  if (options.userHotkeys) {
+    settings.voice.userHotkeys = options.userHotkeys;
+  }
+  if (options.customSounds) {
+    settings.voice.customSounds = options.customSounds;
   }
   useCoreStore.setState({
     state: structuredClone(fixtureState),
@@ -114,8 +124,10 @@ function prepare(
             pushToTalk: true,
             toggleMute: false,
             toggleDeafen: false,
+            muteChannel: false,
             ...options.globalInput,
           },
+          channelMute: [],
           inputDevice: null,
           outputDevice: null,
           error: null,
@@ -165,27 +177,31 @@ describe("SettingsDialog", () => {
     expect(screen.queryByTestId("avatar-dialog")).toBeNull();
   });
 
-  it("turns background combinations on through the core", async () => {
+  it("turns background keyboard capture off through the master switch", async () => {
     prepare("hotkeys");
     render(<SettingsDialog />);
 
-    await userEvent.click(screen.getByTestId("settings-background-hotkeys"));
+    const master = screen.getByTestId("settings-background-keyboard");
+    // Capture is on by default, so "do not capture" starts unchecked.
+    expect(master).toHaveAttribute("data-state", "unchecked");
+
+    await userEvent.click(master);
 
     await waitFor(() =>
       expect(
-        useSettingsStore.getState().settings?.voice.backgroundHotkeys,
-      ).toBe(true),
+        useSettingsStore.getState().settings?.voice.backgroundKeyboard,
+      ).toBe(false),
     );
     expect(coreApi.updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
-        voice: expect.objectContaining({ backgroundHotkeys: true }),
+        voice: expect.objectContaining({ backgroundKeyboard: false }),
       }),
     );
   });
 
-  it("shows a PTT chord as unavailable, toggles as window-only, and enables the opt-in in one click", async () => {
+  it("shows a PTT key as unavailable and toggles as window-only while capture is off", async () => {
     prepare("hotkeys", {
-      backgroundHotkeys: false,
+      backgroundKeyboard: false,
       hotkeys: CHORD_HOTKEYS,
       // Before the first install report the core has not registered anything.
       globalInput: {
@@ -193,6 +209,7 @@ describe("SettingsDialog", () => {
         pushToTalk: false,
         toggleMute: false,
         toggleDeafen: false,
+        muteChannel: false,
       },
       pushToTalk: {
         hook: "unknown",
@@ -206,8 +223,8 @@ describe("SettingsDialog", () => {
     );
     render(<SettingsDialog />);
 
-    // Push-to-talk has no window fallback: the chord is unavailable until the
-    // core confirms the background install, never "window only".
+    // Push-to-talk has no window fallback: without background capture the key
+    // is unavailable, never "window only".
     const ptt = screen.getByTestId("hotkey-scope-pushToTalk");
     expect(ptt).toHaveAttribute("data-scope", "unavailable");
     expect(ptt).toHaveTextContent("Недоступно");
@@ -216,31 +233,34 @@ describe("SettingsDialog", () => {
       "Фоновый ввод для этого действия не установлен.",
     );
 
-    // Mute and deafen do have a window handler, so a chord is window-only.
+    // Mute and deafen do have a window handler, so their chords stay usable
+    // while the RosTalk window is focused.
     for (const action of ["toggleMute", "toggleDeafen"]) {
       const badge = screen.getByTestId(`hotkey-scope-${action}`);
       expect(badge).toHaveAttribute("data-scope", "window");
       expect(badge).toHaveTextContent("Только в окне");
     }
 
-    const enable = screen.getByTestId("hotkeys-enable-background");
-    expect(enable).toHaveTextContent("Включить сочетания в фоне");
-    await userEvent.click(enable);
+    // The old one-click "enable background combinations" callout is gone: the
+    // master switch is the only control.
+    expect(screen.queryByTestId("hotkeys-background-callout")).toBeNull();
+    expect(screen.queryByTestId("hotkeys-enable-background")).toBeNull();
 
+    await userEvent.click(screen.getByTestId("settings-background-keyboard"));
     expect(updateVoice).toHaveBeenCalledTimes(1);
-    expect(updateVoice).toHaveBeenCalledWith({ backgroundHotkeys: true });
+    expect(updateVoice).toHaveBeenCalledWith({ backgroundKeyboard: true });
     await waitFor(() =>
       expect(
-        useSettingsStore.getState().settings?.voice.backgroundHotkeys,
+        useSettingsStore.getState().settings?.voice.backgroundKeyboard,
       ).toBe(true),
     );
-    // The call to action is gone as soon as the opt-in is on.
-    expect(screen.queryByTestId("hotkeys-enable-background")).toBeNull();
   });
 
-  it("shows X1/X2 push-to-talk as background while chord toggles wait for the opt-in", () => {
-    // The shipped defaults with a successful install on this machine.
-    prepare("hotkeys", { backgroundHotkeys: false });
+  it("keeps X1/X2 push-to-talk in the background and a stale chord toggle in the window", () => {
+    // The shipped defaults with a successful install on this machine. Mute and
+    // deafen were not delivered, which is what the core reports when the
+    // master switch is off or the binding was rejected.
+    prepare("hotkeys");
     render(<SettingsDialog />);
 
     const ptt = screen.getByTestId("hotkey-scope-pushToTalk");
@@ -252,14 +272,11 @@ describe("SettingsDialog", () => {
       expect(badge).toHaveAttribute("data-scope", "window");
       expect(badge).toHaveTextContent("Только в окне");
     }
-    expect(
-      screen.getByTestId("hotkeys-enable-background"),
-    ).toBeInTheDocument();
+    expect(screen.queryByTestId("hotkeys-enable-background")).toBeNull();
   });
 
   it("keeps a PTT chord unavailable while the voice snapshot is missing", () => {
     prepare("hotkeys", {
-      backgroundHotkeys: false,
       hotkeys: CHORD_HOTKEYS,
       withoutVoiceState: true,
     });
@@ -279,14 +296,15 @@ describe("SettingsDialog", () => {
     );
   });
 
-  it("marks every installed action as background with the opt-in on", () => {
+  it("marks every installed action as background with keyboard capture on", () => {
     prepare("hotkeys", {
-      backgroundHotkeys: true,
+      backgroundKeyboard: true,
       globalInput: {
         registered: true,
         pushToTalk: true,
         toggleMute: true,
         toggleDeafen: true,
+        muteChannel: false,
       },
     });
     render(<SettingsDialog />);
@@ -302,7 +320,7 @@ describe("SettingsDialog", () => {
 
   it("shows not-set and unavailable scopes for missing or broken bindings", () => {
     prepare("hotkeys", {
-      backgroundHotkeys: false,
+      backgroundKeyboard: true,
       hotkeys: [
         { action: "pushToTalk", accelerator: null },
         { action: "toggleMute", accelerator: "Ctrl+Shift" },
@@ -316,6 +334,7 @@ describe("SettingsDialog", () => {
         pushToTalk: false,
         toggleMute: false,
         toggleDeafen: false,
+        muteChannel: false,
       },
       pushToTalk: { hook: "unknown", binding: "", error: null },
     });
@@ -339,20 +358,23 @@ describe("SettingsDialog", () => {
     );
   });
 
-  it("shows a PTT chord as unavailable with the core reason when the install failed", () => {
+  it("shows a PTT key as unavailable with the core reason when the install failed", () => {
+    const reason =
+      "C needs background keyboard capture; enable it in the keys settings";
     prepare("hotkeys", {
-      backgroundHotkeys: false,
+      backgroundKeyboard: true,
       hotkeys: CHORD_HOTKEYS,
       globalInput: {
         registered: true,
         pushToTalk: false,
         toggleMute: true,
         toggleDeafen: true,
+        muteChannel: false,
       },
       pushToTalk: {
         hook: "unavailable",
         binding: "Ctrl+Shift+P",
-        error: "combination needs the background opt-in",
+        error: reason,
       },
     });
     render(<SettingsDialog />);
@@ -362,24 +384,21 @@ describe("SettingsDialog", () => {
     const badge = screen.getByTestId("hotkey-scope-pushToTalk");
     expect(badge).toHaveAttribute("data-scope", "unavailable");
     expect(badge).toHaveTextContent("Недоступно");
-    expect(badge).toHaveAttribute(
-      "title",
-      "combination needs the background opt-in",
-    );
+    expect(badge).toHaveAttribute("title", reason);
     expect(screen.getByTestId("hotkeys-registration-error")).toHaveTextContent(
-      "Push-to-talk недоступен: combination needs the background opt-in",
+      `Push-to-talk недоступен: ${reason}`,
     );
   });
 
-  it("explains window-only scope, the PTT fallback and the anti-cheat trade-off in one note", () => {
+  it("explains window-only scope, the PTT fallback and the capture trade-off in one note", () => {
     prepare("hotkeys", {
-      backgroundHotkeys: false,
       hotkeys: CHORD_HOTKEYS,
       globalInput: {
         registered: false,
         pushToTalk: false,
         toggleMute: false,
         toggleDeafen: false,
+        muteChannel: false,
       },
       pushToTalk: { hook: "unknown", binding: "Ctrl+Shift+P", error: null },
     });
@@ -391,14 +410,14 @@ describe("SettingsDialog", () => {
     const warning = warnings[0]!;
     expect(warning).toHaveTextContent(/пока окно RosTalk в фокусе/);
     expect(warning).toHaveTextContent(/Push-to-talk оконного режима нет/);
-    expect(warning).toHaveTextContent(/захватывает клавиатуру/);
-    expect(warning).toHaveTextContent(/ADR 0012/);
+    expect(warning).toHaveTextContent(/не подавляет ввод/);
+    expect(warning).toHaveTextContent(/другие приложения видят эти клавиши/);
     // Inline next to the editor, not a second modal.
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("does not turn the background opt-in on from Restore defaults", async () => {
-    prepare("hotkeys", { backgroundHotkeys: false });
+  it("does not touch the keyboard capture switch from Restore defaults", async () => {
+    prepare("hotkeys", { backgroundKeyboard: true });
     const updateVoice = vi.spyOn(
       useSettingsStore.getState(),
       "updateVoice",
@@ -414,11 +433,11 @@ describe("SettingsDialog", () => {
       hotkeys: expect.any(Array),
     });
     expect(
-      "backgroundHotkeys" in (updateVoice.mock.calls[0]?.[0] ?? {}),
+      "backgroundKeyboard" in (updateVoice.mock.calls[0]?.[0] ?? {}),
     ).toBe(false);
     expect(
-      useSettingsStore.getState().settings?.voice.backgroundHotkeys,
-    ).toBe(false);
+      useSettingsStore.getState().settings?.voice.backgroundKeyboard,
+    ).toBe(true);
   });
 
   it("changes the preset, accent and density through the core", async () => {
@@ -464,6 +483,43 @@ describe("SettingsDialog", () => {
     );
   });
 
+  it("offers the P36 presets with their derived theme and pressed state", async () => {
+    prepare("appearance");
+    const update = vi.spyOn(coreApi, "updateSettings");
+    render(<SettingsDialog />);
+
+    for (const [preset, theme, label] of [
+      ["midnight", "dark", "Полночь"],
+      ["frost", "light", "Иней"],
+      ["newyear", "dark", "Новый год"],
+    ] as const) {
+      const card = screen.getByTestId(`appearance-preset-${preset}`);
+      expect(card).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByText(label)).toBeInTheDocument();
+      // The card preview is a real `[data-preset]` element, so the card and the
+      // application root share the same preset -> theme mapping.
+      expect(card.querySelector(`[data-preset="${preset}"]`)).toHaveAttribute(
+        "data-theme",
+        theme,
+      );
+
+      await userEvent.click(card);
+      await waitFor(() =>
+        expect(
+          useSettingsStore.getState().settings?.appearance.preset,
+        ).toBe(preset),
+      );
+      expect(useSettingsStore.getState().settings?.theme).toBe(theme);
+      expect(card).toHaveAttribute("aria-pressed", "true");
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          theme,
+          appearance: expect.objectContaining({ preset }),
+        }),
+      );
+    }
+  });
+
   it("keeps the server out of the client settings and offers a profile tab", () => {
     prepare("general");
     render(<SettingsDialog />);
@@ -471,7 +527,7 @@ describe("SettingsDialog", () => {
     expect(screen.queryByTestId("settings-tab-server")).toBeNull();
   });
 
-  it("stores the close-to-tray behaviour and the default channel", async () => {
+  it("stores the close-to-tray behaviour", async () => {
     prepare("general");
     render(<SettingsDialog />);
 
@@ -482,13 +538,6 @@ describe("SettingsDialog", () => {
     await waitFor(() =>
       expect(useSettingsStore.getState().settings?.closeToTray).toBe(false),
     );
-
-    fireEvent.change(screen.getByTestId("settings-default-channel"), {
-      target: { value: "4" },
-    });
-    await waitFor(() =>
-      expect(useSettingsStore.getState().settings?.defaultChannelId).toBe(4),
-    );
   });
 
   it("selects devices, runs the microphone loopback and edits the threshold", async () => {
@@ -497,13 +546,14 @@ describe("SettingsDialog", () => {
     const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
     render(<SettingsDialog />);
 
-    fireEvent.change(screen.getByTestId("settings-input-device"), {
-      target: { value: "mic-a" },
-    });
+    await userEvent.click(screen.getByTestId("settings-input-device"));
+    await userEvent.click(
+      screen.getByRole("menuitemradio", { name: "Webcam Microphone" }),
+    );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({
-          voice: expect.objectContaining({ inputDevice: "mic-a" }),
+          voice: expect.objectContaining({ inputDevice: "fixture-mic-2" }),
         }),
       ),
     );
@@ -530,20 +580,127 @@ describe("SettingsDialog", () => {
     await userEvent.click(screen.getByTestId("settings-sound-preview-micOn"));
     expect(preview).toHaveBeenCalledWith("micOn");
 
-    fireEvent.change(screen.getByTestId("settings-sound-set"), {
-      target: { value: "bright" },
-    });
-    await waitFor(() =>
-      expect(useSettingsStore.getState().settings?.voice.sounds.set).toBe(
-        "bright",
-      ),
-    );
-
     await userEvent.click(screen.getByRole("switch", { name: "Микрофон" }));
     await waitFor(() =>
       expect(useSettingsStore.getState().settings?.voice.sounds.microphone).toBe(
         false,
       ),
+    );
+  });
+
+  it("previews the tag cue and keeps its switch independent of direct messages", async () => {
+    prepare("voice");
+    const preview = vi.spyOn(coreApi, "previewVoiceSound").mockResolvedValue();
+    render(<SettingsDialog />);
+
+    await userEvent.click(screen.getByTestId("settings-sound-preview-mention"));
+    expect(preview).toHaveBeenCalledWith("mention");
+
+    await userEvent.click(screen.getByRole("switch", { name: "Теги" }));
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.voice.sounds.mentions).toBe(
+        false,
+      ),
+    );
+    // Turning tags off must not touch direct messages.
+    expect(useSettingsStore.getState().settings?.voice.sounds.messages).toBe(
+      true,
+    );
+
+    await userEvent.click(screen.getByRole("switch", { name: "Сообщения" }));
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.voice.sounds.messages).toBe(
+        false,
+      ),
+    );
+    expect(useSettingsStore.getState().settings?.voice.sounds.mentions).toBe(
+      false,
+    );
+  });
+
+  it("shows an imported sound and resets it", async () => {
+    prepare("voice", {
+      customSounds: [
+        { event: "userJoin", name: "my clip.wav", durationMs: 1_200 },
+      ],
+    });
+    const clear = vi.spyOn(coreApi, "clearCustomSound").mockResolvedValue([]);
+    render(<SettingsDialog />);
+
+    expect(screen.getByText("my clip.wav · 1.2 с")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByTestId("settings-custom-reset-userJoin"),
+    );
+    expect(clear).toHaveBeenCalledWith("userJoin");
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.voice.customSounds,
+      ).toEqual([]),
+    );
+  });
+
+  it("shows an import error under the event and keeps the built-in cue", async () => {
+    prepare("voice");
+    vi.spyOn(coreApi, "pickCustomSound").mockRejectedValue("tooLong");
+    render(<SettingsDialog />);
+
+    await userEvent.click(
+      screen.getByTestId("settings-custom-choose-userJoin"),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Звук длиннее 5 секунд");
+    expect(
+      useSettingsStore.getState().settings?.voice.customSounds,
+    ).toEqual([]);
+  });
+
+  it("disables every import button while a file is being chosen", async () => {
+    prepare("voice");
+    let finish: (value: CustomSound | null) => void = () => {};
+    vi.spyOn(coreApi, "pickCustomSound").mockImplementation(
+      () =>
+        new Promise<CustomSound | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<SettingsDialog />);
+
+    const choose = screen.getByTestId("settings-custom-choose-userJoin");
+    await userEvent.click(choose);
+    expect(choose).toBeDisabled();
+    expect(choose).toHaveAttribute("aria-busy", "true");
+    expect(
+      screen.getByTestId("settings-custom-choose-userLeave"),
+    ).toBeDisabled();
+
+    finish({ event: "userJoin", name: "clip.wav", durationMs: 500 });
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.voice.customSounds,
+      ).toHaveLength(1),
+    );
+  });
+
+  it("resets every imported sound at once", async () => {
+    prepare("voice", {
+      customSounds: [
+        { event: "userJoin", name: "join.wav", durationMs: 500 },
+        { event: "mention", name: "tag.wav", durationMs: 600 },
+      ],
+    });
+    const clearAll = vi
+      .spyOn(coreApi, "clearAllCustomSounds")
+      .mockResolvedValue([]);
+    render(<SettingsDialog />);
+
+    await userEvent.click(
+      screen.getByTestId("settings-custom-sounds-reset-all"),
+    );
+    expect(clearAll).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.voice.customSounds,
+      ).toEqual([]),
     );
   });
 
@@ -570,8 +727,7 @@ describe("SettingsDialog", () => {
     });
   });
 
-  it("records Ctrl+K from a Russian-layout key press", async () => {
-    prepare("hotkeys");
+  it("records Ctrl+K from a Russian-layout key press", async () => {    prepare("hotkeys");
     render(<SettingsDialog />);
 
     await userEvent.click(screen.getByTestId("hotkey-toggleMute"));
@@ -586,6 +742,145 @@ describe("SettingsDialog", () => {
     // The Latin spelling is shown even though the layout produced a Cyrillic
     // character.
     expect(screen.getByTestId("hotkey-toggleMute")).toHaveTextContent("Ctrl+K");
+  });
+
+  it("shows mute-all unbound and resolves its conflict by the last edit", async () => {
+    prepare("hotkeys");
+    render(<SettingsDialog />);
+
+    // The action exists, starts unbound and reports its scope.
+    expect(screen.getByTestId("hotkey-muteChannel")).toHaveTextContent(
+      "Не назначено",
+    );
+    expect(screen.getByTestId("hotkey-scope-muteChannel")).toHaveAttribute(
+      "data-scope",
+      "unset",
+    );
+    expect(screen.getByText("Заглушить всех в канале")).toBeInTheDocument();
+
+    // Assigning Ctrl+K takes it from the command palette: the last edit wins.
+    await userEvent.click(screen.getByTestId("hotkey-muteChannel"));
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+
+    await waitFor(() => {
+      const hotkeys = useSettingsStore.getState().settings?.voice.hotkeys;
+      expect(
+        hotkeys?.find((item) => item.action === "muteChannel")?.accelerator,
+      ).toBe("Ctrl+K");
+      expect(
+        hotkeys?.find((item) => item.action === "commandPalette")?.accelerator,
+      ).toBeNull();
+    });
+  });
+
+  it("lists participant keys with a background badge and removes one", async () => {
+    prepare("hotkeys");
+    render(<SettingsDialog />);
+
+    const scope = screen.getByTestId("user-hotkeys-scope");
+    // Capture is on by default: the keys ride the same registration as the
+    // fixed actions and work in the background (P36).
+    expect(scope).toHaveAttribute("data-scope", "global");
+    expect(scope).toHaveTextContent("В фоне");
+    // An offline participant keeps the nickname saved at assignment.
+    expect(
+      screen.getByTestId("user-hotkey-name-fixture-server:11"),
+    ).toHaveTextContent("Марина");
+    expect(screen.getByTestId("user-hotkey-fixture-server:3")).toHaveTextContent(
+      "Ctrl+Shift+3",
+    );
+
+    await userEvent.click(
+      screen.getByTestId("user-hotkey-remove-fixture-server:3"),
+    );
+
+    await waitFor(() => {
+      expect(
+        useSettingsStore
+          .getState()
+          .settings?.voice.userHotkeys.map((entry) => entry.key),
+      ).toEqual(["fixture-server:11"]);
+    });
+  });
+
+  it("marks participant keys window-only when capture is off", () => {
+    prepare("hotkeys");
+    const settings = useSettingsStore.getState().settings;
+    if (settings) {
+      useSettingsStore.setState({
+        settings: {
+          ...settings,
+          voice: { ...settings.voice, backgroundKeyboard: false },
+        },
+      });
+    }
+    render(<SettingsDialog />);
+
+    const scope = screen.getByTestId("user-hotkeys-scope");
+    expect(scope).toHaveAttribute("data-scope", "window");
+    expect(scope).toHaveTextContent("Только в окне");
+  });
+
+  it("shows an empty participant-key list", () => {
+    prepare("hotkeys", { userHotkeys: [] });
+    render(<SettingsDialog />);
+
+    expect(screen.getByTestId("user-hotkeys-empty")).toHaveTextContent(
+      "Нет назначенных клавиш",
+    );
+    expect(screen.queryByTestId("user-hotkey-fixture-server:3")).toBeNull();
+  });
+
+  it("gives a participant key the input of a fixed action edited later", async () => {
+    prepare("hotkeys");
+    render(<SettingsDialog />);
+
+    await userEvent.click(screen.getByTestId("user-hotkey-fixture-server:3"));
+    fireEvent.keyDown(window, {
+      code: "KeyM",
+      key: "m",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() => {
+      const settings = useSettingsStore.getState().settings;
+      expect(
+        settings?.voice.userHotkeys.find(
+          (entry) => entry.key === "fixture-server:3",
+        )?.accelerator,
+      ).toBe("Ctrl+Shift+M");
+      expect(
+        settings?.voice.hotkeys.find((item) => item.action === "toggleMute")
+          ?.accelerator,
+      ).toBeNull();
+    });
+  });
+
+  it("clears a participant key when a fixed action is edited later", async () => {
+    prepare("hotkeys");
+    render(<SettingsDialog />);
+
+    await userEvent.click(screen.getByTestId("hotkey-toggleMute"));
+    fireEvent.keyDown(window, {
+      code: "Digit3",
+      key: "3",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() => {
+      const settings = useSettingsStore.getState().settings;
+      expect(
+        settings?.voice.hotkeys.find((item) => item.action === "toggleMute")
+          ?.accelerator,
+      ).toBe("Ctrl+Shift+3");
+      expect(
+        settings?.voice.userHotkeys.some(
+          (entry) => entry.key === "fixture-server:3",
+        ),
+      ).toBe(false);
+    });
   });
 
   it("exports the identity through a native file picker", async () => {

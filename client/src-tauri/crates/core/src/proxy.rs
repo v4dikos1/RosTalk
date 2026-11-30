@@ -82,6 +82,14 @@ const EVENT_SMALL_BODY_LIMIT: usize = 256;
 const EVENT_LAYOUT_BODY_LIMIT: usize = 4096;
 const EVENT_RESPONSE_LIMIT: usize = 32 * 1024;
 const EVENT_SUPPORT_LIMIT: usize = 256;
+/// Opaque GIF media route (P37). The page passes a server id, never a URL.
+const GIF_MEDIA_PREFIX: &str = "/gifs/media/";
+/// Catalogue and settings responses are small JSON documents.
+const GIF_JSON_RESPONSE_LIMIT: usize = 64 * 1024;
+/// One GIF or preview; the server caps media at 8 MiB, this leaves headroom.
+const GIF_MEDIA_RESPONSE_LIMIT: usize = 9 << 20;
+/// `PUT /gifs/settings` and `PUT /gifs/key` carry one small JSON object.
+const GIF_REQUEST_LIMIT: u64 = 1024;
 
 /// Streaming response body fed by one TLS pump task.
 type ProxyBody = BoxBody<Bytes, io::Error>;
@@ -222,18 +230,24 @@ async fn route(
     // has to send the header.
     let attachment = method == Method::GET && attachment_id(&path).is_some();
     let avatar = method == Method::GET && avatar_hash(&path).is_some();
+    let gif_media = method == Method::GET && path.starts_with(GIF_MEDIA_PREFIX);
     let authorized = request
         .headers()
         .get("x-rostalk-proxy-token")
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| constant_time_eq(value.as_bytes(), state.token.as_bytes()))
-        || ((attachment || avatar) && query_token_matches(request.uri().query(), &state.token));
+        || ((attachment || avatar || gif_media)
+            && query_token_matches(request.uri().query(), &state.token));
     if !authorized {
         return Ok(status_response(StatusCode::UNAUTHORIZED, "unauthenticated"));
     }
 
     if let Some(suffix) = path.strip_prefix(EVENT_PREFIX) {
         return route_event(request, state, suffix).await;
+    }
+
+    if path.starts_with("/gifs/") {
+        return route_gifs(request, &state, &path).await;
     }
 
     let query = request.uri().query().unwrap_or("").to_owned();
@@ -251,19 +265,23 @@ async fn route(
     let range = request.headers().get(RANGE).cloned();
 
     let avatar_upload = method == Method::PUT && path == "/avatars/me";
+    // Stage P35: the server icon is uploaded through the same picture path and
+    // served by the existing /avatars/{hash} route; only the two writes are new.
+    let server_icon = method == Method::PUT && path == "/server/icon";
     let allowed = (method == Method::GET && path == "/chat/history")
         || (method == Method::POST && path == "/chat/attachments")
         || attachment
         || avatar
         || avatar_upload
-        || (method == Method::DELETE && path == "/avatars/me");
+        || server_icon
+        || (method == Method::DELETE && (path == "/avatars/me" || path == "/server/icon"));
     if !allowed {
         return Ok(status_response(StatusCode::NOT_FOUND, "not_found"));
     }
 
     // The server enforces the same limit, but checking the declared length
     // here means a page cannot even start streaming an impossible upload.
-    let body_limit = if avatar_upload {
+    let body_limit = if avatar_upload || server_icon {
         AVATAR_MAX_BYTES
     } else {
         state.max_upload
@@ -351,6 +369,192 @@ async fn route(
             .header("X-Frame-Options", "DENY");
     }
     builder.body(upstream.body).map_err(ProxyError::internal)
+}
+
+/// Serves the seven catalogue routes through the server (P37, ADR 0044).
+///
+/// The page never names a provider URL: a search or a media read carries only
+/// opaque ids and the three documented parameters. Everything else in the
+/// query string is dropped here, and the server's own status and JSON body are
+/// passed back unchanged. Only media keeps the server's `Cache-Control`,
+/// because the common path forces `no-store` and previews would reload on
+/// every scroll.
+async fn route_gifs(
+    request: Request<Incoming>,
+    state: &ProxyState,
+    path: &str,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    let method = request.method().clone();
+    match path {
+        "/gifs/trending" | "/gifs/search" => {
+            if method != Method::GET {
+                return Ok(method_not_allowed("GET"));
+            }
+            let query = request.uri().query().unwrap_or("").to_owned();
+            let target = gif_target(path, &query);
+            gif_json_request(request, state, &target, 0).await
+        }
+        "/gifs/settings" => match method.as_str() {
+            "GET" => gif_json_request(request, state, &gif_target(path, ""), 0).await,
+            "PUT" => {
+                gif_json_request(request, state, &gif_target(path, ""), GIF_REQUEST_LIMIT).await
+            }
+            _ => Ok(method_not_allowed("GET, PUT")),
+        },
+        "/gifs/key" => match method.as_str() {
+            "PUT" => {
+                gif_json_request(request, state, &gif_target(path, ""), GIF_REQUEST_LIMIT).await
+            }
+            "DELETE" => gif_json_request(request, state, &gif_target(path, ""), 0).await,
+            _ => Ok(method_not_allowed("PUT, DELETE")),
+        },
+        _ => match gif_media_id(path) {
+            Some(_) if method == Method::GET => gif_media_request(request, state, path).await,
+            Some(_) => Ok(method_not_allowed("GET")),
+            // A malformed id is a 404 before any network request.
+            None => Ok(status_response(StatusCode::NOT_FOUND, "not_found")),
+        },
+    }
+}
+
+/// Builds the upstream target of a catalogue request.
+///
+/// Only `q`, `cursor` and `locale` are meaningful to the server. Dropping the
+/// rest keeps the proxy from forwarding `pt`, `url` or `host` and from putting
+/// anything unexpected in a URL the server may record.
+fn gif_target(path: &str, query: &str) -> String {
+    let pairs = url::form_urlencoded::parse(query.as_bytes())
+        .filter(|(name, _)| matches!(name.as_ref(), "q" | "cursor" | "locale"));
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let path = format!("{API_PREFIX}{path}");
+    if encoded.is_empty() {
+        path
+    } else {
+        format!("{path}?{encoded}")
+    }
+}
+
+/// Forwards one catalogue or settings request and returns the server's answer.
+///
+/// `body_limit` is zero for reads; a declared or streamed body above it is a
+/// 413 and never reaches TLS. The request body is streamed, so the key in
+/// `PUT /gifs/key` is not collected by the proxy and cannot be logged here.
+async fn gif_json_request(
+    request: Request<Incoming>,
+    state: &ProxyState,
+    target: &str,
+    body_limit: u64,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    let content_length = request
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if content_length.is_some_and(|length| length > body_limit) {
+        return Err(ProxyError::too_large());
+    }
+    let content_type = request
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/json")
+        .to_owned();
+    let method = request.method().clone();
+    let upstream = forward(
+        state,
+        &method,
+        target,
+        ForwardHead {
+            content_type: &content_type,
+            content_length,
+            range: None,
+            body_limit,
+            response_limit: Some(GIF_JSON_RESPONSE_LIMIT),
+        },
+        request.into_body(),
+    )
+    .await?;
+    let status = upstream.status;
+    let content_type = upstream.content_type;
+    let bytes = collect_body(upstream.body, GIF_JSON_RESPONSE_LIMIT).await?;
+    gif_json_response(status, &content_type, bytes)
+}
+
+/// Reads one preview or GIF from the server by its opaque id.
+async fn gif_media_request(
+    request: Request<Incoming>,
+    state: &ProxyState,
+    path: &str,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    let target = format!("{API_PREFIX}{path}");
+    let upstream = forward(
+        state,
+        &Method::GET,
+        &target,
+        ForwardHead {
+            content_type: "application/octet-stream",
+            content_length: None,
+            range: None,
+            body_limit: 0,
+            response_limit: Some(GIF_MEDIA_RESPONSE_LIMIT),
+        },
+        request.into_body(),
+    )
+    .await?;
+    let status = upstream.status;
+    let content_type = upstream.content_type;
+    let cache_control = upstream.cache_control;
+    let bytes = collect_body(upstream.body, GIF_MEDIA_RESPONSE_LIMIT).await?;
+    if status == StatusCode::OK {
+        return gif_media_response(content_type, cache_control, bytes);
+    }
+    // A missing id or a provider failure is the server's small JSON document.
+    gif_json_response(status, &content_type, bytes)
+}
+
+fn gif_media_response(
+    content_type: HeaderValue,
+    cache_control: Option<HeaderValue>,
+    bytes: Bytes,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .header("X-Content-Type-Options", "nosniff")
+        .header(
+            "Cache-Control",
+            cache_control.unwrap_or_else(|| HeaderValue::from_static("no-store")),
+        )
+        .header("Content-Disposition", "inline")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header(CONTENT_LENGTH, bytes.len())
+        .body(full_body(bytes))
+        .map_err(ProxyError::internal)
+}
+
+fn gif_json_response(
+    status: StatusCode,
+    content_type: &HeaderValue,
+    bytes: Bytes,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, content_type.clone())
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .header(CONTENT_LENGTH, bytes.len())
+        .body(full_body(bytes))
+        .map_err(ProxyError::internal)
+}
+
+fn method_not_allowed(allow: &'static str) -> Response<ProxyBody> {
+    let mut response = status_response(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+    response
+        .headers_mut()
+        .insert("Allow", HeaderValue::from_static(allow));
+    response
 }
 
 #[derive(Clone, Copy)]
@@ -628,6 +832,25 @@ fn attachment_id(path: &str) -> Option<&str> {
     Some(id)
 }
 
+/// Returns the id of `/gifs/media/<32 lowercase hex>`.
+///
+/// The id is a random 16-byte token minted by the core, not a path component
+/// from the provider. Any other shape is unknown and becomes a 404 before the
+/// media table is consulted.
+fn gif_media_id(path: &str) -> Option<&str> {
+    let id = path.strip_prefix(GIF_MEDIA_PREFIX)?;
+    if id.len() != 32 {
+        return None;
+    }
+    if !id
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    Some(id)
+}
+
 /// Media the browser renders itself. These are the only non-image types that
 /// may keep an `inline` disposition; everything else is forced to download.
 fn inline_media(content_type: &HeaderValue) -> bool {
@@ -792,6 +1015,8 @@ struct Upstream {
     status: StatusCode,
     content_type: HeaderValue,
     content_disposition: Option<HeaderValue>,
+    /// Server cache policy; only the catalogue media route forwards it.
+    cache_control: Option<HeaderValue>,
     content_length: Option<u64>,
     content_range: Option<HeaderValue>,
     accept_ranges: Option<HeaderValue>,
@@ -936,6 +1161,7 @@ async fn read_response(
 
     let mut content_type = HeaderValue::from_static("application/octet-stream");
     let mut content_disposition = None;
+    let mut cache_control = None;
     let mut content_length: Option<u64> = None;
     let mut content_range = None;
     let mut accept_ranges = None;
@@ -955,6 +1181,11 @@ async fn read_response(
             "content-disposition" => {
                 if let Ok(parsed) = HeaderValue::from_str(value) {
                     content_disposition = Some(parsed);
+                }
+            }
+            "cache-control" => {
+                if let Ok(parsed) = HeaderValue::from_str(value) {
+                    cache_control = Some(parsed);
                 }
             }
             "content-length" => content_length = value.parse::<u64>().ok(),
@@ -1001,6 +1232,7 @@ async fn read_response(
         status,
         content_type,
         content_disposition,
+        cache_control,
         content_length,
         content_range,
         accept_ranges,
@@ -1382,6 +1614,22 @@ pub fn default_max_upload() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_media_paths_accept_only_32_lowercase_hex() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(gif_media_id(&format!("/gifs/media/{id}")), Some(id));
+        for path in [
+            "/gifs/media/",
+            "/gifs/media/0123",
+            "/gifs/media/0123456789ABCDEF0123456789ABCDEF",
+            "/gifs/media/0123456789abcdef0123456789abcde-",
+            "/gifs/media/0123456789abcdef0123456789abcdef/extra",
+            "/gifs/media/../chat/history",
+        ] {
+            assert_eq!(gif_media_id(path), None, "path {path}");
+        }
+    }
 
     #[test]
     fn proxy_tokens_are_random_hex() {
@@ -1957,6 +2205,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn server_icon_routes_allow_only_put_and_delete() {
+        let capture = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (authority, fingerprint) = mock_upstream_capturing(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            Some(capture.clone()),
+        )
+        .await;
+        let link = InviteLink::parse(&format!(
+            "rostalk://join?host={authority}&fp={}",
+            hex::encode(fingerprint)
+        ))
+        .expect("link");
+        let proxy = ChatProxy::start(link, fingerprint, "session-token".to_owned(), 1 << 20)
+            .await
+            .expect("proxy");
+        let token = proxy.token().to_owned();
+
+        for request in [
+            format!("PUT /server/icon HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            format!("DELETE /server/icon HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"),
+        ] {
+            let response = ask(&proxy, &request).await;
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        }
+
+        for (method, path) in [
+            ("GET", "/server/icon"),
+            ("POST", "/server/icon"),
+            ("PUT", "/server/icons"),
+            ("DELETE", "/server/icon/extra"),
+            ("PUT", "/server/../icon"),
+            ("DELETE", "/members/7/avatar"),
+        ] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "{method} {path} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(
+                response.starts_with("HTTP/1.1 404"),
+                "{method} {path}: {response}"
+            );
+        }
+
+        let requests = capture.lock().expect("capture").clone();
+        assert_eq!(
+            requests.len(),
+            2,
+            "a refused route reached the server: {requests:?}"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.starts_with("PUT /api/v1/server/icon ")
+                    || request.starts_with("DELETE /api/v1/server/icon ")),
+            "{requests:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_declared_server_icon_over_four_mebibytes_is_refused_before_connecting() {
+        let (authority, fingerprint) = mock_upstream(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await;
+        let link = InviteLink::parse(&format!(
+            "rostalk://join?host={authority}&fp={}",
+            hex::encode(fingerprint)
+        ))
+        .expect("link");
+        let proxy = ChatProxy::start(link, fingerprint, "session-token".to_owned(), 25 << 20)
+            .await
+            .expect("proxy");
+        let token = proxy.token().to_owned();
+        let response = ask(
+            &proxy,
+            &format!(
+                "PUT /server/icon HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nContent-Type: image/png\r\nContent-Length: 4194305\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 413"), "{response}");
+        assert!(response.contains("file_too_large"), "{response}");
+    }
+
+    #[tokio::test]
     async fn a_declared_avatar_over_four_mebibytes_is_refused_before_connecting() {
         // The mock has a real certificate but is never reached.
         let (authority, fingerprint) = mock_upstream(
@@ -2466,6 +2802,326 @@ mod tests {
             }
         });
         (address.to_string(), fingerprint)
+    }
+
+    /// A local pinned server that answers every request with one canned reply.
+    async fn gif_proxy(
+        response: impl Into<String>,
+    ) -> (ChatProxy, Arc<std::sync::Mutex<Vec<String>>>) {
+        let capture = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (authority, fingerprint) =
+            mock_upstream_capturing(response, Some(capture.clone())).await;
+        let proxy = event_proxy(&authority, fingerprint).await;
+        (proxy, capture)
+    }
+
+    fn http_response(status: &str, content_type: &str, extra: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn gif_json_ok() -> String {
+        http_response(
+            "200 OK",
+            "application/json",
+            "",
+            "{\"items\":[],\"next\":null}",
+        )
+    }
+
+    const GIF_MEDIA_ID: &str = "0123456789abcdef0123456789abcdef";
+
+    #[tokio::test]
+    async fn gif_routes_require_the_proxy_token() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let media = format!("/gifs/media/{GIF_MEDIA_ID}");
+        for (method, path) in [
+            ("GET", "/gifs/trending".to_owned()),
+            ("GET", "/gifs/search".to_owned()),
+            ("GET", media),
+            ("GET", "/gifs/settings".to_owned()),
+            ("PUT", "/gifs/settings".to_owned()),
+            ("PUT", "/gifs/key".to_owned()),
+            ("DELETE", "/gifs/key".to_owned()),
+        ] {
+            let response = ask(
+                &proxy,
+                &format!("{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(
+                response.starts_with("HTTP/1.1 401"),
+                "{method} {path}: {response}"
+            );
+        }
+        assert!(capture.lock().expect("capture").is_empty());
+    }
+
+    #[tokio::test]
+    async fn gif_query_token_is_accepted_only_for_media() {
+        let (proxy, capture) = gif_proxy(http_response(
+            "200 OK",
+            "image/gif",
+            "Cache-Control: private, max-age=600\r\n",
+            "GIF89a",
+        ))
+        .await;
+        let token = proxy.token().to_owned();
+        let media = format!("/gifs/media/{GIF_MEDIA_ID}");
+
+        // A catalogue page needs the header; `?pt=` is for <img src> only.
+        let refused = ask(
+            &proxy,
+            &format!(
+                "GET /gifs/trending?pt={token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+
+        let served = ask(
+            &proxy,
+            &format!("GET {media}?pt={token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+        assert!(served.ends_with("GIF89a"), "{served}");
+
+        let requests = capture.lock().expect("capture").clone();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(
+            requests[0].starts_with(&format!("GET /api/v1{media} HTTP/1.1")),
+            "{}",
+            requests[0]
+        );
+        assert!(!requests[0].contains(&token), "{}", requests[0]);
+        assert!(
+            !requests[0]
+                .to_ascii_lowercase()
+                .contains("x-rostalk-proxy-token"),
+            "{}",
+            requests[0]
+        );
+        assert!(
+            requests[0].contains("Authorization: Bearer session-token\r\n"),
+            "{}",
+            requests[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn gif_methods_off_the_table_are_404_or_405() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let token = proxy.token().to_owned();
+        let media = format!("/gifs/media/{GIF_MEDIA_ID}");
+        for (method, path) in [
+            ("POST", "/gifs/trending"),
+            ("DELETE", "/gifs/search"),
+            ("POST", "/gifs/settings"),
+            ("GET", "/gifs/key"),
+            ("POST", "/gifs/key"),
+            ("HEAD", media.as_str()),
+        ] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "{method} {path} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(
+                response.starts_with("HTTP/1.1 405"),
+                "{method} {path}: {response}"
+            );
+            if method != "HEAD" {
+                assert!(response.contains("method_not_allowed"), "{response}");
+            } else {
+                // hyper sends no body for HEAD; the status and Allow stay.
+                assert!(
+                    response.to_ascii_lowercase().contains("allow: get"),
+                    "{response}"
+                );
+            }
+        }
+        for path in [
+            "/gifs",
+            "/gifs/unknown",
+            "/gifs/media/",
+            "/gifs/media/0123",
+            "/gifs/media/0123456789ABCDEF0123456789ABCDEF",
+            "/gifs/media/0123456789abcdef0123456789abcde-",
+            "/gifs/media/0123456789abcdef0123456789abcdef/extra",
+        ] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(
+                response.starts_with("HTTP/1.1 404"),
+                "GET {path}: {response}"
+            );
+        }
+        assert!(
+            capture.lock().expect("capture").is_empty(),
+            "a refused route reached the server"
+        );
+    }
+
+    #[test]
+    fn gif_targets_keep_only_the_three_documented_parameters() {
+        assert_eq!(
+            gif_target(
+                "/gifs/search",
+                "q=cat&url=https%3A%2F%2Fevil.example%2Fx.gif&host=evil.example&cursor=abc&locale=ru"
+            ),
+            "/api/v1/gifs/search?q=cat&cursor=abc&locale=ru"
+        );
+        assert_eq!(
+            gif_target("/gifs/key", "key=super-secret&url=x&pt=token"),
+            "/api/v1/gifs/key"
+        );
+        assert_eq!(gif_target("/gifs/trending", ""), "/api/v1/gifs/trending");
+    }
+
+    #[tokio::test]
+    async fn gif_requests_forward_only_q_cursor_and_locale() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let token = proxy.token().to_owned();
+        let response = ask(
+            &proxy,
+            &format!(
+                "GET /gifs/search?q=cat&cursor=abc&locale=ru&url=https%3A%2F%2Fexample.com%2Fx.gif&host=example.com HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+        let requests = capture.lock().expect("capture").clone();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(
+            requests[0].starts_with("GET /api/v1/gifs/search?q=cat&cursor=abc&locale=ru HTTP/1.1"),
+            "{}",
+            requests[0]
+        );
+        let lower = requests[0].to_ascii_lowercase();
+        assert!(!lower.contains("url="), "{}", requests[0]);
+        assert!(!lower.contains("host=example"), "{}", requests[0]);
+        assert!(!requests[0].contains(&token), "{}", requests[0]);
+        assert!(!lower.contains("x-rostalk-proxy-token"), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn gif_key_and_settings_requests_keep_the_key_out_of_the_target_and_headers() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let token = proxy.token().to_owned();
+        let body = "{\"key\":\"super-secret-key\"}";
+        let response = ask(
+            &proxy,
+            &format!(
+                "PUT /gifs/key?key=super-secret-key&url=https%3A%2F%2Fexample.com HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+        let requests = capture.lock().expect("capture").clone();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        let head = requests[0].split("\r\n\r\n").next().expect("request head");
+        assert!(head.starts_with("PUT /api/v1/gifs/key HTTP/1.1"), "{head}");
+        assert!(!head.contains("super-secret-key"), "the key leaked: {head}");
+        assert!(!head.contains(&token), "the proxy token leaked: {head}");
+        assert!(!head.contains('?'), "query was forwarded: {head}");
+        assert!(
+            head.contains(&format!("Content-Length: {}", body.len())),
+            "{head}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gif_put_bodies_over_one_kib_are_refused() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let token = proxy.token().to_owned();
+        for path in ["/gifs/settings", "/gifs/key"] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "PUT {path} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: 1025\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(response.starts_with("HTTP/1.1 413"), "{path}: {response}");
+            assert!(response.contains("file_too_large"), "{response}");
+        }
+        assert!(capture.lock().expect("capture").is_empty());
+    }
+
+    #[tokio::test]
+    async fn gif_server_errors_are_passed_through() {
+        let body = "{\"error\":{\"code\":\"gif_unavailable\",\"message\":\"x\"}}";
+        let (proxy, _capture) = gif_proxy(http_response(
+            "502 Bad Gateway",
+            "application/json",
+            "",
+            body,
+        ))
+        .await;
+        let token = proxy.token().to_owned();
+        for path in [
+            "/gifs/trending".to_owned(),
+            "/gifs/search".to_owned(),
+            format!("/gifs/media/{GIF_MEDIA_ID}"),
+        ] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(response.starts_with("HTTP/1.1 502"), "{path}: {response}");
+            assert!(response.contains("gif_unavailable"), "{response}");
+            assert!(response.contains(body), "{response}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gif_media_keeps_the_server_cache_control() {
+        let body = "GIF89a-mock";
+        let (proxy, _capture) = gif_proxy(http_response(
+            "200 OK",
+            "image/gif",
+            "Cache-Control: private, max-age=600\r\nContent-Disposition: inline\r\n",
+            body,
+        ))
+        .await;
+        let token = proxy.token().to_owned();
+        let response = ask(
+            &proxy,
+            &format!(
+                "GET /gifs/media/{GIF_MEDIA_ID} HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let lower = response.to_ascii_lowercase();
+        assert!(
+            lower.contains("cache-control: private, max-age=600"),
+            "{response}"
+        );
+        assert!(!lower.contains("cache-control: no-store"), "{response}");
+        assert!(lower.contains("content-type: image/gif"), "{response}");
+        assert!(
+            lower.contains("x-content-type-options: nosniff"),
+            "{response}"
+        );
+        assert!(lower.contains("content-disposition: inline"), "{response}");
+        assert!(response.ends_with(body), "{response}");
     }
 
     /// Upstream that writes the given pieces with a pause between them, so a

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import type { ChannelView } from "@/core/api";
 import { auditList, resultAudit, type AdminAuditEntry, type AdminRole, type AdminUser } from "@/lib/admin";
 import { formatDateTime } from "@/lib/time";
@@ -39,6 +39,10 @@ const ACTION_KEYS: Record<string, string> = {
   "member.stop_stream": "stopStream",
   "api_token.create": "tokenCreate",
   "api_token.revoke": "tokenRevoke",
+  "gif.key_set": "gifKeySet",
+  "gif.key_clear": "gifKeyClear",
+  "gif.enable": "gifEnable",
+  "gif.disable": "gifDisable",
 };
 
 export function AuditPanel({
@@ -120,14 +124,14 @@ export function AuditPanel({
           <span className="text-[11px] text-muted">{t("admin.audit.actorFilter")}</span>
           <Select
             value={actorId}
-            onChange={(event) => setActorId(Number(event.target.value))}
+            onValueChange={(value) => setActorId(Number(value))}
             data-testid="audit-filter-actor"
           >
-            <option value={0}>{t("admin.audit.allActors")}</option>
+            <SelectItem value={0}>{t("admin.audit.allActors")}</SelectItem>
             {users.map((user) => (
-              <option key={user.id} value={user.id}>
+              <SelectItem key={user.id} value={user.id}>
                 {user.nickname}
-              </option>
+              </SelectItem>
             ))}
           </Select>
         </label>

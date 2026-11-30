@@ -12,6 +12,7 @@ mod economy;
 mod ipc;
 mod logging;
 mod native_stream;
+mod participants;
 mod ptt;
 mod updates;
 
@@ -25,12 +26,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use rostalk_core::{
     AudioProcessing, ClientSettings, CoreEvent, CoreHandle, CueSettings, DiagnosticsConsent,
-    GateSettings, LocalePreference, VoiceMediaCredentials,
+    GateSettings, LocalePreference, SoundEvent, VoiceMediaCredentials,
 };
-use rostalk_platform::{IdentityVault, KeyringStore};
+use rostalk_platform::{IdentityVault, KeyringStore, SecretStore};
 use rostalk_voice::{
-    GateMode, MediaCredentials, MediaUpdate, ProcessingSettings, SoundSettings, VoiceConfig,
-    VoiceHandle,
+    custom_sound, EventSound, GateMode, MediaCredentials, MediaUpdate, ProcessingSettings,
+    SoundSettings, VoiceConfig, VoiceHandle,
 };
 #[cfg(debug_assertions)]
 use specta_typescript::Typescript;
@@ -43,6 +44,11 @@ use tauri_specta::{collect_commands, collect_events, Builder as SpectaBuilder};
 
 /// Keychain service and account used for the local identity.
 const KEYCHAIN_SERVICE: &str = "dev.rostalk.desktop";
+
+/// Credential Manager account the retired P36 client used for the local KLIPY
+/// key. P37 moved the catalogue to the server: the entry is deleted once on
+/// start, never read, and no value is logged.
+const LEGACY_GIF_KEY_ACCOUNT: &str = "gif-api-key";
 
 /// Tauri application identifier. `app_data_dir()` appends it to `%APPDATA%`,
 /// and the uninstaller removes both roaming and local data (stage 6.2).
@@ -104,6 +110,7 @@ fn specta_builder() -> SpectaBuilder<tauri::Wry> {
             ipc::get_settings,
             ipc::update_settings,
             ipc::set_participant_preference,
+            ipc::toggle_channel_mute,
             ipc::complete_onboarding,
             ipc::reset_onboarding,
             ipc::get_voice_state,
@@ -119,6 +126,9 @@ fn specta_builder() -> SpectaBuilder<tauri::Wry> {
             ipc::set_voice_sounds,
             ipc::play_voice_sound,
             ipc::preview_voice_sound,
+            ipc::pick_custom_sound,
+            ipc::clear_custom_sound,
+            ipc::clear_all_custom_sounds,
             ipc::set_voice_ptt_binding,
             ipc::stream_audio_support,
             ipc::get_stream_audio_state,
@@ -133,6 +143,7 @@ fn specta_builder() -> SpectaBuilder<tauri::Wry> {
             diagnostics::export_diagnostics,
             diagnostics::clear_diagnostics,
             ipc::check_for_update,
+            ipc::maybe_check_for_update,
             ipc::install_update,
         ])
         .events(collect_events![
@@ -190,7 +201,15 @@ fn create_core(app: &tauri::AppHandle) -> Result<Arc<CoreHandle>, Box<dyn std::e
     let emit_handle = app.clone();
     let events: Arc<dyn Fn(CoreEvent) + Send + Sync> =
         Arc::new(move |event| ipc::emit_core_event(&emit_handle, event));
-    let core = CoreHandle::new(Arc::new(vault), &data_dir, events)?;
+    let core = CoreHandle::new(
+        Arc::new(vault),
+        &data_dir,
+        events,
+        // One client version: the shell crate, the same file the release bumps
+        // (`docs/RELEASE.md` section 2). `rostalk-core` keeps its own 0.1.0 and
+        // must never report it (P34).
+        env!("CARGO_PKG_VERSION"),
+    )?;
     Ok(Arc::new(core))
 }
 
@@ -220,6 +239,9 @@ pub fn purge_local_data() {
     let vault = IdentityVault::new(KEYCHAIN_SERVICE, KeyringStore::new(KEYCHAIN_SERVICE));
     if let Err(error) = vault.forget() {
         eprintln!("rostalk: could not remove the stored identity: {error}");
+    }
+    if let Err(error) = KeyringStore::new(KEYCHAIN_SERVICE).delete(LEGACY_GIF_KEY_ACCOUNT) {
+        eprintln!("rostalk: could not remove the stored GIF API key: {error}");
     }
     for variable in ["APPDATA", "LOCALAPPDATA"] {
         let Some(base) = std::env::var_os(variable) else {
@@ -293,15 +315,12 @@ fn engine_sounds(sounds: CueSettings) -> SoundSettings {
     SoundSettings {
         enabled: sounds.enabled,
         volume: f32::from(sounds.volume),
-        set: match sounds.set {
-            rostalk_core::SoundSet::Soft => rostalk_voice::CueSoundSet::Soft,
-            rostalk_core::SoundSet::Bright => rostalk_voice::CueSoundSet::Bright,
-        },
         channel: sounds.channel,
         microphone: sounds.microphone,
         sound: sounds.sound,
         streams: sounds.streams,
         messages: sounds.messages,
+        mentions: sounds.mentions,
         connection: sounds.connection,
         push_to_talk: sounds.push_to_talk,
     }
@@ -310,6 +329,7 @@ fn engine_sounds(sounds: CueSettings) -> SoundSettings {
 /// Starts the voice engine with the persisted devices, gate and flags.
 fn create_voice(
     app: &tauri::AppHandle,
+    core: &CoreHandle,
     settings: &ClientSettings,
 ) -> Result<VoiceHandle, Box<dyn std::error::Error>> {
     let emit_handle = app.clone();
@@ -329,15 +349,94 @@ fn create_voice(
         level_voices: settings.voice.level_voices,
         ..VoiceConfig::default()
     };
-    Ok(rostalk_voice::start(config, events)?)
+    let voice = rostalk_voice::start(config, events)?;
+    // Local sound replacements (P36) go to the engine before the first cue can
+    // play. A file that no longer decodes drops its settings entry; only the
+    // event id is logged, never a path.
+    let dir = app.path().app_data_dir()?.join("sounds").join("custom");
+    let mut broken: Vec<SoundEvent> = Vec::new();
+    for entry in &settings.voice.custom_sounds {
+        let event = engine_event(entry.event);
+        let path = dir.join(custom_sound::file_name(event));
+        match custom_sound::load(&path) {
+            Some(clip) => {
+                if let Err(error) = voice.set_custom_sound(event, Some(clip)) {
+                    log_voice("custom sound", &error);
+                }
+            }
+            None => {
+                log::warn!("custom sound {} could not be loaded", entry.event.id());
+                broken.push(entry.event);
+            }
+        }
+    }
+    for event in broken {
+        if let Err(error) = core.remove_custom_sound(event) {
+            log::warn!(
+                "custom sound {} could not be dropped: {}",
+                event.id(),
+                error.message
+            );
+        }
+    }
+    Ok(voice)
+}
+
+/// Settings event id to engine event.
+pub(crate) fn engine_event(event: SoundEvent) -> EventSound {
+    match event {
+        SoundEvent::SelfJoin => EventSound::SelfJoin,
+        SoundEvent::SelfLeave => EventSound::SelfLeave,
+        SoundEvent::UserJoin => EventSound::UserJoin,
+        SoundEvent::UserLeave => EventSound::UserLeave,
+        SoundEvent::MicOff => EventSound::MicOff,
+        SoundEvent::MicOn => EventSound::MicOn,
+        SoundEvent::SoundOff => EventSound::SoundOff,
+        SoundEvent::SoundOn => EventSound::SoundOn,
+        SoundEvent::StreamStarted => EventSound::StreamStarted,
+        SoundEvent::SelfStreamStarted => EventSound::SelfStreamStarted,
+        SoundEvent::SelfStreamEnded => EventSound::SelfStreamEnded,
+        SoundEvent::StreamViewerJoined => EventSound::StreamViewerJoined,
+        SoundEvent::DirectMessage => EventSound::DirectMessage,
+        SoundEvent::ConnectionLost => EventSound::ConnectionLost,
+        SoundEvent::ConnectionRestored => EventSound::ConnectionRestored,
+        SoundEvent::PttDown => EventSound::PttDown,
+        SoundEvent::PttUp => EventSound::PttUp,
+        SoundEvent::Mention => EventSound::Mention,
+    }
+}
+
+/// Engine event to settings event id.
+pub(crate) fn core_event(event: EventSound) -> SoundEvent {
+    match event {
+        EventSound::SelfJoin => SoundEvent::SelfJoin,
+        EventSound::SelfLeave => SoundEvent::SelfLeave,
+        EventSound::UserJoin => SoundEvent::UserJoin,
+        EventSound::UserLeave => SoundEvent::UserLeave,
+        EventSound::MicOff => SoundEvent::MicOff,
+        EventSound::MicOn => SoundEvent::MicOn,
+        EventSound::SoundOff => SoundEvent::SoundOff,
+        EventSound::SoundOn => SoundEvent::SoundOn,
+        EventSound::StreamStarted => SoundEvent::StreamStarted,
+        EventSound::SelfStreamStarted => SoundEvent::SelfStreamStarted,
+        EventSound::SelfStreamEnded => SoundEvent::SelfStreamEnded,
+        EventSound::StreamViewerJoined => SoundEvent::StreamViewerJoined,
+        EventSound::DirectMessage => SoundEvent::DirectMessage,
+        EventSound::ConnectionLost => SoundEvent::ConnectionLost,
+        EventSound::ConnectionRestored => SoundEvent::ConnectionRestored,
+        EventSound::PttDown => SoundEvent::PttDown,
+        EventSound::PttUp => SoundEvent::PttUp,
+        EventSound::Mention => SoundEvent::Mention,
+    }
 }
 
 /// Connects the core's media credentials to the voice engine.
 ///
 /// Credentials live only in the core's memory and in the voice task; they never
 /// cross the IPC bridge.
-fn wire_media(core: &CoreHandle, voice: &VoiceHandle) {
+fn wire_media(core: &Arc<CoreHandle>, voice: &VoiceHandle) {
     let voice = voice.clone();
+    let sink_core = core.clone();
     core.set_media_sink(Arc::new(
         move |credentials: Option<VoiceMediaCredentials>| {
             let update = match credentials {
@@ -362,6 +461,10 @@ fn wire_media(core: &CoreHandle, voice: &VoiceHandle) {
                     error.user_message()
                 );
             }
+            // Every media update is a join, a server switch or a reconnect: the
+            // saved mutes and volumes of the current server must reach the new
+            // tracks without waiting for the context menu (P36).
+            participants::sync_participants(&sink_core, &voice, &sink_core.settings());
         },
     ));
 }
@@ -406,6 +509,9 @@ pub(crate) fn apply_voice_settings(
     if let Err(error) = voice.set_level_voices(voice_settings.level_voices) {
         log_voice("voice leveling", &error);
     }
+    // Replaces both participant maps: a restart, a server switch or an edited
+    // preference reaches the engine here, not only when a menu opens (P36).
+    participants::sync_participants(core, voice, settings);
     sync_global_input(core, voice, settings);
 }
 
@@ -529,6 +635,41 @@ impl ToggleWorker {
             .iter()
             .find(|channel| channel.id == self_user.channel_id)
             .is_some_and(|channel| channel.afk);
+        // A participant key is a local mute like the context-menu one: no
+        // server state and no idle channel can forbid it. Resolve the stored
+        // index against the current settings, so a key whose person left the
+        // settings does nothing instead of hitting a wrong entry.
+        if let ptt::GlobalAction::MuteUser(index) = request.action {
+            let settings = self.core.settings();
+            let Some(entry) = settings.voice.user_hotkeys.get(index) else {
+                log::info!("global hotkey: the participant key is no longer assigned");
+                return;
+            };
+            match participants::toggle_user_mute(&self.core, &self.voice, &entry.key) {
+                Ok(true) => log::info!("global hotkey: participant mute toggled"),
+                Ok(false) => log::info!("global hotkey: the participant is not here to mute"),
+                Err(error) => {
+                    log::warn!(
+                        "global hotkey: the participant mute failed: {}",
+                        error.message
+                    );
+                }
+            }
+            return;
+        }
+        // Mute-all is a local overlay: the server does not own it and neither a
+        // moderator mute nor the idle channel can forbid it. Handle it before
+        // the server checks so a muted microphone still mutes the channel.
+        if request.action == ptt::GlobalAction::MuteChannel {
+            match participants::toggle_channel_mute(&self.core, &self.voice) {
+                Ok(true) => log::info!("global hotkey: channel mute toggled"),
+                Ok(false) => log::info!("global hotkey: there is nobody to mute"),
+                Err(error) => {
+                    log::warn!("global hotkey: the channel mute failed: {}", error.message)
+                }
+            }
+            return;
+        }
         match request.action {
             ptt::GlobalAction::ToggleMute if self_user.voice.server_muted || idle_channel => {
                 log::info!("global hotkey: mute ignored, the server owns this state");
@@ -543,6 +684,7 @@ impl ToggleWorker {
         let field = match request.action {
             ptt::GlobalAction::ToggleMute => rostalk_core::VoiceToggle::Mute,
             ptt::GlobalAction::ToggleDeafen => rostalk_core::VoiceToggle::Deafen,
+            ptt::GlobalAction::MuteChannel | ptt::GlobalAction::MuteUser(_) => return,
         };
         let next = match self.core.toggle_voice_state(field).await {
             Ok(next) => next,
@@ -607,10 +749,35 @@ fn global_toggle_sink(core: Arc<CoreHandle>, voice: VoiceHandle) -> ptt::ToggleS
     })
 }
 
+/// The install signature of the global bindings: every input the registration
+/// matches plus the master switch. A changed signature reinstalls the hook; an
+/// unchanged one leaves it running.
+fn global_input_signature(config: &ptt::GlobalConfig) -> String {
+    // The participant keys take part: adding, removing or rebinding one of them
+    // changes what the single registration delivers (P36).
+    let users = config
+        .user_hotkeys
+        .iter()
+        .map(|(key, accelerator)| format!("{key}\u{1f}{accelerator}"))
+        .collect::<Vec<_>>()
+        .join("\u{1e}");
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        config.push_to_talk.as_deref().unwrap_or_default(),
+        config.toggle_mute.as_deref().unwrap_or_default(),
+        config.toggle_deafen.as_deref().unwrap_or_default(),
+        config.mute_channel.as_deref().unwrap_or_default(),
+        config.background_keyboard,
+        users
+    )
+}
+
 /// Installs Raw Input for the configured global bindings when they changed.
 ///
-/// A single key or mouse button is global by itself; a modifier combination
-/// needs `backgroundHotkeys` (ADR 0012). Failure of one action does not stop
+/// Background keyboard capture is a master switch that is on by default (P34,
+/// ADR 0012): combinations work while another window is focused without a
+/// separate opt-in. With the switch off every keyboard trigger is dropped and
+/// only the mouse side buttons stay global. Failure of one action does not stop
 /// the others: an invalid push-to-talk binding still leaves valid mute/deafen
 /// toggles registered. Failure is not fatal in any case: the voice-activation
 /// gate keeps working without push-to-talk, and the UI shows the binding and
@@ -626,15 +793,18 @@ pub(crate) fn sync_global_input(
         push_to_talk: hotkey_accelerator(settings, HotkeyAction::PushToTalk),
         toggle_mute: hotkey_accelerator(settings, HotkeyAction::ToggleMute),
         toggle_deafen: hotkey_accelerator(settings, HotkeyAction::ToggleDeafen),
-        background_hotkeys: settings.voice.background_hotkeys,
+        mute_channel: hotkey_accelerator(settings, HotkeyAction::MuteChannel),
+        // The participant keys are not fixed actions: they carry their own
+        // preference key and keep the stored order, which is their index (P36).
+        user_hotkeys: settings
+            .voice
+            .user_hotkeys
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.accelerator.clone()))
+            .collect(),
+        background_keyboard: settings.voice.background_keyboard,
     };
-    let signature = format!(
-        "{}|{}|{}|{}",
-        config.push_to_talk.as_deref().unwrap_or_default(),
-        config.toggle_mute.as_deref().unwrap_or_default(),
-        config.toggle_deafen.as_deref().unwrap_or_default(),
-        config.background_hotkeys
-    );
+    let signature = global_input_signature(&config);
     let changed = installed_global_input()
         .lock()
         .map(|installed| needs_reinstall(installed.as_ref(), &signature))
@@ -895,6 +1065,15 @@ fn find_deep_link(args: impl IntoIterator<Item = String>) -> Option<String> {
         .find(|arg| arg.starts_with("rostalk://"))
 }
 
+/// Removes the retired local catalogue key once (P37).
+///
+/// The account name is not a secret and the stored value is never read.
+fn forget_legacy_gif_key() {
+    if let Err(error) = KeyringStore::new(KEYCHAIN_SERVICE).delete(LEGACY_GIF_KEY_ACCOUNT) {
+        log::debug!("could not remove the retired GIF key entry: {error}");
+    }
+}
+
 /// Starts the desktop application and blocks until the last window closes.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -902,6 +1081,9 @@ pub fn run() {
     // voice engine logs stream errors and rebuilds, and a release build has no
     // console (stage 2.3.2a.1).
     logging::init();
+    // P37: the local catalogue key is retired. Remove the orphan once, before
+    // anything can read it; a missing entry is not an error.
+    forget_legacy_gif_key();
     let specta = specta_builder();
     let invoke_handler = specta.invoke_handler();
 
@@ -1007,7 +1189,7 @@ pub fn run() {
             // The settings are the only source of the diagnostics consent: the
             // file is opened here, after the load, and never before.
             logging::set_enabled(settings.diagnostics.consent == DiagnosticsConsent::Granted);
-            let voice = create_voice(app.handle(), &settings)?;
+            let voice = create_voice(app.handle(), &core, &settings)?;
             wire_media(&core, &voice);
             // The engine started from these values; this also installs the
             // configured global bindings and reports the push-to-talk status.
@@ -1106,7 +1288,6 @@ mod tests {
             needs_reinstall(None, signature),
             "a fresh start must install"
         );
-
         let registered = InstalledGlobalInput {
             signature: signature.to_owned(),
             registered: true,
@@ -1128,6 +1309,102 @@ mod tests {
             needs_reinstall(Some(&failed), signature),
             "a failed install must be retried even when the signature is unchanged"
         );
+    }
+
+    #[test]
+    fn the_install_signature_changes_with_the_channel_mute_binding() {
+        let config = ptt::GlobalConfig::default();
+        let base = global_input_signature(&config);
+        let bound = ptt::GlobalConfig {
+            mute_channel: Some("Ctrl+Shift+A".to_owned()),
+            ..config
+        };
+        assert!(!needs_reinstall(
+            Some(&InstalledGlobalInput {
+                signature: base.clone(),
+                registered: true,
+            }),
+            &base
+        ));
+        assert_ne!(base, global_input_signature(&bound));
+        assert!(needs_reinstall(
+            Some(&InstalledGlobalInput {
+                signature: base,
+                registered: true,
+            }),
+            &global_input_signature(&bound)
+        ));
+    }
+
+    #[test]
+    fn the_install_signature_changes_with_a_participant_key() {
+        let base = global_input_signature(&ptt::GlobalConfig::default());
+        let added = ptt::GlobalConfig {
+            user_hotkeys: vec![("srv:7".to_owned(), "Ctrl+Alt+1".to_owned())],
+            ..ptt::GlobalConfig::default()
+        };
+        assert_ne!(base, global_input_signature(&added));
+        assert!(needs_reinstall(
+            Some(&InstalledGlobalInput {
+                signature: base.clone(),
+                registered: true,
+            }),
+            &global_input_signature(&added)
+        ));
+        // Rebinding that participant, or assigning a second one, reinstalls.
+        let rebound = ptt::GlobalConfig {
+            user_hotkeys: vec![("srv:7".to_owned(), "Ctrl+Alt+2".to_owned())],
+            ..ptt::GlobalConfig::default()
+        };
+        assert_ne!(
+            global_input_signature(&added),
+            global_input_signature(&rebound)
+        );
+        let second = ptt::GlobalConfig {
+            user_hotkeys: vec![
+                ("srv:7".to_owned(), "Ctrl+Alt+1".to_owned()),
+                ("srv:9".to_owned(), "Ctrl+Alt+2".to_owned()),
+            ],
+            ..ptt::GlobalConfig::default()
+        };
+        assert_ne!(
+            global_input_signature(&added),
+            global_input_signature(&second)
+        );
+        // An unchanged list leaves the running registration alone.
+        assert!(!needs_reinstall(
+            Some(&InstalledGlobalInput {
+                signature: global_input_signature(&added),
+                registered: true,
+            }),
+            &global_input_signature(&added)
+        ));
+    }
+
+    #[test]
+    fn a_participant_key_queued_in_another_session_is_dropped() {
+        let base = SessionKey {
+            server: Some("server".to_owned()),
+            self_user_id: 1,
+            channel_id: 2,
+            connected_at_unix_ms: 10,
+        };
+        let moved = SessionKey {
+            channel_id: 3,
+            ..base.clone()
+        };
+        // The session rule is action-agnostic: a participant key queued before
+        // a channel or server move must not mute somebody in the new session.
+        for action in [
+            ptt::GlobalAction::ToggleMute,
+            ptt::GlobalAction::ToggleDeafen,
+            ptt::GlobalAction::MuteChannel,
+            ptt::GlobalAction::MuteUser(0),
+        ] {
+            assert!(session_matches(Some(&base), Some(&base)));
+            assert!(!session_matches(Some(&base), Some(&moved)), "{action:?}");
+            assert!(!session_matches(Some(&base), None), "{action:?}");
+        }
     }
 
     #[test]

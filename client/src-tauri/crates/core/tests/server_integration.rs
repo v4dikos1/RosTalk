@@ -433,6 +433,9 @@ impl Recorder {
             rostalk_core::CoreEvent::Delta(_) => {
                 self.deltas.fetch_add(1, Ordering::SeqCst);
             }
+            // Participant preferences are not part of the server snapshot and
+            // do not count as deltas (P36).
+            rostalk_core::CoreEvent::Participants(_) => {}
         }
     }
 
@@ -455,7 +458,7 @@ fn make_recorded_core() -> (Arc<CoreHandle>, Arc<Recorder>, tempfile::TempDir) {
     let recorder = Arc::new(Recorder::default());
     let sink = recorder.clone();
     let events = Arc::new(move |event: rostalk_core::CoreEvent| sink.push(&event));
-    let core = CoreHandle::new(Arc::new(vault), dir.path(), events).expect("core");
+    let core = CoreHandle::new(Arc::new(vault), dir.path(), events, "test").expect("core");
     (Arc::new(core), recorder, dir)
 }
 
@@ -465,7 +468,7 @@ fn make_core_with<S: rostalk_platform::SecretStore + 'static>(
     vault: &Arc<IdentityVault<S>>,
     dir: &Path,
 ) -> Arc<CoreHandle> {
-    Arc::new(CoreHandle::new(vault.clone(), dir, Arc::new(|_| {})).expect("core"))
+    Arc::new(CoreHandle::new(vault.clone(), dir, Arc::new(|_| {}), "test").expect("core"))
 }
 
 /// A TCP proxy that can drop every active connection and refuse new ones for a

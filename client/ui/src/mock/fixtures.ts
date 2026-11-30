@@ -4,6 +4,7 @@ import type {
   CoreState,
   DeviceInfo,
   DeviceList,
+  MemberView,
   RoleView,
   ServerBookmark,
   UserView,
@@ -187,6 +188,45 @@ export function fixtureChannel(
   };
 }
 
+// Offline rows for the member directory (stage P35). Fixed offsets keep the
+// gallery screenshots byte-identical between runs.
+const members: MemberView[] = [
+  ...users.map((user) => ({
+    id: user.id,
+    nickname: user.nickname,
+    roleIds: user.roleIds,
+    color: user.color,
+    avatarHash: user.avatarHash,
+    lastSeenAtUnixMs: user.connectedAtUnixMs,
+  })),
+  {
+    id: 11,
+    nickname: "Марина",
+    roleIds: [3],
+    color: "#8ab4f8",
+    avatarHash: "",
+    lastSeenAtUnixMs: onlineSince - 2 * 3_600_000,
+  },
+  {
+    id: 12,
+    nickname: "Igor",
+    roleIds: [],
+    color: null,
+    avatarHash: "",
+    lastSeenAtUnixMs: onlineSince - 2 * 86_400_000,
+  },
+  {
+    id: 13,
+    nickname: "Pavel",
+    roleIds: [],
+    color: null,
+    avatarHash: "",
+    lastSeenAtUnixMs: onlineSince - 10 * 86_400_000,
+  },
+].sort(
+  (a, b) => b.lastSeenAtUnixMs - a.lastSeenAtUnixMs || a.id - b.id,
+);
+
 const channels: ChannelView[] = [
   fixtureChannel(100, 0, 0, "Текстовые", "Текстовые каналы", "text"),
   fixtureChannel(1, 100, 0, "Правила", "Прочитай, прежде чем писать", "text", {
@@ -230,10 +270,13 @@ export const fixtureState: CoreState = {
     onlineUsers: users.length,
     passwordSet: false,
     maxAttachmentBytes: 25 * 1024 * 1024,
+    iconHash: "",
+    gifEnabled: false,
   },
   roles,
   channels,
   users,
+  members,
   selfUserId: 1,
   nickname: "Alex",
   profile: { nickname: "Alex" },
@@ -359,7 +402,6 @@ export const fixtureSettings: ClientSettings = {
   membersPaneOpen: true,
   onboardingComplete: true,
   nickname: "Alex",
-  defaultChannelId: 3,
   selfMuted: false,
   selfDeafened: false,
   appearance: {
@@ -373,6 +415,7 @@ export const fixtureSettings: ClientSettings = {
   diagnostics: { consent: "granted" },
   plugins: { newYear: "absent" },
   updateSource: null,
+  lastUpdateCheck: null,
   autostart: false,
   voice: {
     inputDevice: null,
@@ -388,16 +431,16 @@ export const fixtureSettings: ClientSettings = {
     outputVolume: 100,
     activationThresholdDb: -45,
     levelVoices: true,
-    backgroundHotkeys: false,
+    backgroundKeyboard: true,
     sounds: {
       enabled: true,
       volume: 70,
-      set: "soft",
       channel: true,
       microphone: true,
       sound: true,
       streams: true,
       messages: true,
+      mentions: true,
       connection: true,
       pushToTalk: false,
     },
@@ -405,10 +448,17 @@ export const fixtureSettings: ClientSettings = {
       { action: "pushToTalk", accelerator: "X1/X2" },
       { action: "toggleMute", accelerator: "Ctrl+Shift+M" },
       { action: "toggleDeafen", accelerator: "Ctrl+Shift+D" },
+      { action: "muteChannel", accelerator: null },
       { action: "commandPalette", accelerator: "Ctrl+K" },
       { action: "openSettings", accelerator: "Ctrl+Comma" },
       { action: "leaveChannel", accelerator: "Ctrl+Shift+L" },
     ],
+    userHotkeys: [
+      { key: "fixture-server:3", accelerator: "Ctrl+Shift+3", name: "Maxim" },
+      // Марина is offline in the directory: the saved nickname keeps the row.
+      { key: "fixture-server:11", accelerator: "Ctrl+Shift+1", name: "Марина" },
+    ],
+    customSounds: [],
   },
   participants: [
     { key: "fixture-server:2", volume: 130, muted: false },

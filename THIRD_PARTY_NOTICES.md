@@ -27,6 +27,11 @@ below. No GPL, LGPL or AGPL code is linked.
 | [React](https://react.dev), [Radix UI](https://www.radix-ui.com), [Tailwind CSS](https://tailwindcss.com) | client interface | MIT |
 | [Golos Text](https://github.com/googlefonts/golos-text) | client interface font | SIL Open Font License 1.1 (`client/ui/src/assets/fonts/golos-text/OFL.txt`) |
 | [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) | client emoji font | SIL Open Font License 1.1 (`client/ui/src/assets/fonts/noto-emoji/OFL.txt`) |
+| [arrayvec](https://github.com/bluss/arrayvec) | client (transitive through Symphonia) | MIT OR Apache-2.0 |
+| [core_detect](https://crates.io/crates/core_detect) | client (transitive through Symphonia) | MIT/Apache-2.0 |
+| [encoding_rs](https://github.com/hsivonen/encoding_rs) | client (transitive through Symphonia) | (Apache-2.0 OR MIT) AND BSD-3-Clause |
+| [extended](https://crates.io/crates/extended) | client (transitive through Symphonia) | MIT |
+| [multiversion_no_op](https://github.com/calebzulawski/multiversion) | client (transitive through Symphonia) | Apache-2.0 OR MIT |
 
 ## File-level copyleft (MPL-2.0)
 
@@ -38,6 +43,7 @@ linked repositories and from the Go module proxy or crates.io.
 | [hashicorp/go-cleanhttp](https://github.com/hashicorp/go-cleanhttp), [go-retryablehttp](https://github.com/hashicorp/go-retryablehttp), [go-version](https://github.com/hashicorp/go-version), [golang-lru](https://github.com/hashicorp/golang-lru) | server (through LiveKit) |
 | [cssparser](https://github.com/servo/rust-cssparser), [selectors](https://github.com/servo/stylo), [dtoa-short](https://github.com/upsuper/dtoa-short) | client (through Tauri) |
 | [option-ext](https://github.com/soc/option-ext) | client (through `dirs`) |
+| [Symphonia](https://github.com/pdeljanov/Symphonia) (`symphonia` and its `symphonia-core`, `symphonia-format-ogg`, `symphonia-bundle-mp3`, `symphonia-codec-vorbis`, `symphonia-format-riff`, `symphonia-codec-pcm`, `symphonia-metadata`, `symphonia-utils-xiph` crates) | client (MP3 and Ogg Vorbis custom sounds) |
 
 ## Assets made for RosTalk
 

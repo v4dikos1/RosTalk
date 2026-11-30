@@ -25,12 +25,14 @@ use crate::error::{CoreError, CoreErrorCode};
 
 /// Version of the settings file layout. Version 2 adds the appearance section
 /// (preset, accent, density, radius, scale, chat background); version 3 adds
-/// the diagnostics consent; version 4 adds the plugin installation state.
+/// the diagnostics consent; version 4 adds the plugin installation state;
+/// version 5 added the retired GIF catalogue section, which is read and
+/// dropped on the next write (P37 moved the catalogue to the server).
 /// A version 1 file is migrated on load: the old
 /// `theme` selects the initial preset, so a light theme becomes `paper` and a
 /// dark one stays `rostalk`. Files older than version 3 get `Undecided`: the
 /// client never assumes consent for a log it was not allowed to keep.
-pub const SETTINGS_FORMAT_VERSION: u32 = 4;
+pub const SETTINGS_FORMAT_VERSION: u32 = 5;
 
 /// File name inside the application data directory.
 const SETTINGS_FILE: &str = "settings.json";
@@ -66,6 +68,15 @@ pub enum AppearancePreset {
     Amoled,
     /// High-contrast variant.
     Contrast,
+    /// Cold dark-blue surfaces with a neutral accent (stage P36).
+    #[serde(rename = "midnight")]
+    Midnight,
+    /// Cold light theme, the pair of `Paper` (stage P36).
+    #[serde(rename = "frost")]
+    Frost,
+    /// Pine-green surfaces, a gold accent and a red danger (stage P36).
+    #[serde(rename = "newyear")]
+    NewYear,
 }
 
 impl AppearancePreset {
@@ -73,8 +84,13 @@ impl AppearancePreset {
     #[must_use]
     pub fn theme(self) -> ThemePreference {
         match self {
-            Self::Paper => ThemePreference::Light,
-            Self::RosTalk | Self::Graphite | Self::Amoled | Self::Contrast => ThemePreference::Dark,
+            Self::Paper | Self::Frost => ThemePreference::Light,
+            Self::RosTalk
+            | Self::Graphite
+            | Self::Amoled
+            | Self::Contrast
+            | Self::Midnight
+            | Self::NewYear => ThemePreference::Dark,
         }
     }
 
@@ -86,6 +102,22 @@ impl AppearancePreset {
             ThemePreference::Light => Self::Paper,
         }
     }
+}
+
+/// Reads a preset name and keeps a value this build does not know from
+/// discarding the whole settings file.
+///
+/// A file written by a newer client may select a preset that old tokens do not
+/// implement. A plain enum rejects the file, and `parse_settings` then resets
+/// every setting; here only the preset falls back to `RosTalk` and the accent,
+/// density and the rest still load. Released builds older than stage P36 do not
+/// have this guard, so rolling back with a new preset still resets the file.
+fn deserialize_preset<'de, D>(deserializer: D) -> Result<AppearancePreset, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or(AppearancePreset::RosTalk))
 }
 
 /// Accent layered over the preset. `Auto` keeps the preset's own accent.
@@ -141,7 +173,10 @@ pub const FONT_SCALES: [u16; 3] = [100, 112, 125];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
-    #[serde(default)]
+    // `deserialize_with` keeps an unknown preset from resetting the file, and
+    // specta still exports the plain enum it deserializes to.
+    #[serde(default, deserialize_with = "deserialize_preset")]
+    #[specta(type = AppearancePreset)]
     pub preset: AppearancePreset,
     #[serde(default)]
     pub accent: AppearanceAccent,
@@ -325,8 +360,6 @@ pub struct CueSettings {
     pub enabled: bool,
     /// Playback volume in percent, 0..=100.
     pub volume: u8,
-    /// Which generated set to play.
-    pub set: SoundSet,
     /// Self and other participants joining/leaving a channel.
     pub channel: bool,
     /// Own microphone muted/unmuted.
@@ -335,35 +368,14 @@ pub struct CueSettings {
     pub sound: bool,
     /// Screen shares starting and stopping.
     pub streams: bool,
-    /// Direct messages and mentions.
+    /// Direct messages.
     pub messages: bool,
+    /// Mentions of the user in channel messages.
+    pub mentions: bool,
     /// Lost and restored media connection.
     pub connection: bool,
     /// Push-to-talk pressed/released (off by default).
     pub push_to_talk: bool,
-}
-
-/// Which generated cue set the user prefers (P10).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    specta::Type,
-    Default,
-    PartialOrd,
-    Ord,
-)]
-#[serde(rename_all = "camelCase")]
-pub enum SoundSet {
-    /// Rounder, quieter tones (default).
-    #[default]
-    Soft,
-    /// Brighter, shorter tones, a fifth higher.
-    Bright,
 }
 
 impl Default for CueSettings {
@@ -371,12 +383,12 @@ impl Default for CueSettings {
         Self {
             enabled: true,
             volume: 70,
-            set: SoundSet::Soft,
             channel: true,
             microphone: true,
             sound: true,
             streams: true,
             messages: true,
+            mentions: true,
             connection: true,
             push_to_talk: false,
         }
@@ -390,12 +402,14 @@ impl Default for CueSettings {
 struct CueSettingsWire {
     enabled: Option<bool>,
     volume: Option<u8>,
-    set: Option<SoundSet>,
     channel: Option<bool>,
     microphone: Option<bool>,
     sound: Option<bool>,
     streams: Option<bool>,
     messages: Option<bool>,
+    /// Missing in every file written before stage P36; those inherit
+    /// `messages` so a user who muted message cues does not start hearing tags.
+    mentions: Option<bool>,
     connection: Option<bool>,
     push_to_talk: Option<bool>,
     // Stage 2.4 keys.
@@ -411,15 +425,19 @@ impl<'de> Deserialize<'de> for CueSettings {
         // Stage 2.4 had one switch for join and one for leave; the P10 group
         // covers both, so a disabled half keeps the group off.
         let legacy_channel = wire.join.unwrap_or(true) && wire.leave.unwrap_or(true);
+        let messages = wire.messages.unwrap_or(defaults.messages);
         Ok(Self {
             enabled: wire.enabled.unwrap_or(defaults.enabled),
             volume: wire.volume.unwrap_or(defaults.volume),
-            set: wire.set.unwrap_or(defaults.set),
             channel: wire.channel.unwrap_or(legacy_channel),
             microphone: wire.microphone.or(wire.mute).unwrap_or(defaults.microphone),
             sound: wire.sound.unwrap_or(defaults.sound),
             streams: wire.streams.unwrap_or(defaults.streams),
-            messages: wire.messages.unwrap_or(defaults.messages),
+            messages,
+            // Stage P36 split tags out of `messages`. A file from an earlier
+            // build has no `mentions`, and inheriting `messages` keeps a user
+            // who turned message cues off from hearing tags after an update.
+            mentions: wire.mentions.unwrap_or(messages),
             connection: wire.connection.unwrap_or(defaults.connection),
             push_to_talk: wire.push_to_talk.unwrap_or(defaults.push_to_talk),
         })
@@ -435,6 +453,7 @@ pub enum HotkeyAction {
     PushToTalk,
     ToggleMute,
     ToggleDeafen,
+    MuteChannel,
     CommandPalette,
     OpenSettings,
     LeaveChannel,
@@ -448,6 +467,7 @@ impl HotkeyAction {
             Self::PushToTalk => "pushToTalk",
             Self::ToggleMute => "toggleMute",
             Self::ToggleDeafen => "toggleDeafen",
+            Self::MuteChannel => "muteChannel",
             Self::CommandPalette => "commandPalette",
             Self::OpenSettings => "openSettings",
             Self::LeaveChannel => "leaveChannel",
@@ -456,11 +476,12 @@ impl HotkeyAction {
 
     /// All actions in the order shown in the settings window.
     #[must_use]
-    pub fn all() -> [Self; 6] {
+    pub fn all() -> [Self; 7] {
         [
             Self::PushToTalk,
             Self::ToggleMute,
             Self::ToggleDeafen,
+            Self::MuteChannel,
             Self::CommandPalette,
             Self::OpenSettings,
             Self::LeaveChannel,
@@ -481,6 +502,29 @@ pub struct HotkeyBinding {
     pub accelerator: Option<String>,
 }
 
+/// Most participant keys one settings file may carry (P36).
+///
+/// A key per person is a convenience, not a second keymap: the limit keeps a
+/// hand-edited or synced file from growing without bound.
+pub const MAX_USER_HOTKEYS: usize = 32;
+
+/// A key that toggles the manual local mute of one participant (P36).
+///
+/// The key is the same `server_id:user_id` as [`ParticipantSettings::key`], so
+/// a server switch cannot hand one person's key to another server's user with
+/// the same id. `name` is the nickname at the moment of assigning: it keeps
+/// the list readable while that person is offline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UserHotkey {
+    /// `<server identity>:<user id>`; at most 160 bytes.
+    pub key: String,
+    /// Canonical accelerator such as `Ctrl+Shift+1` or `Mouse4`.
+    pub accelerator: String,
+    /// Nickname when the key was assigned; at most 64 characters.
+    pub name: String,
+}
+
 /// Per-user playback preferences, keyed by `server_id:user_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -491,6 +535,182 @@ pub struct ParticipantSettings {
     pub volume: u8,
     /// Locally muted for this user.
     pub muted: bool,
+}
+
+/// Preference key of one participant: `server_id:user_id`, with `local` when
+/// the client is not on a server.
+///
+/// User ids are only unique inside one server, so the bare id is not enough
+/// (P36). The UI computes the same key through `participantKey`; both sides are
+/// covered by the same test vectors so the engine and the settings cannot
+/// disagree about which person a preference belongs to.
+#[must_use]
+pub fn participant_key(server_id: Option<&str>, user_id: u64) -> String {
+    format!("{}:{user_id}", server_id.unwrap_or("local"))
+}
+
+/// Cue a user can replace with a local WAV file (P36).
+///
+/// The list mirrors `rostalk_voice::EventSound`; the shell maps between the two
+/// at the IPC boundary. The string form is the same camelCase id the engine and
+/// the UI use, and it is also the file name inside the custom-sound folder.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type, PartialOrd, Ord,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum SoundEvent {
+    SelfJoin,
+    SelfLeave,
+    UserJoin,
+    UserLeave,
+    MicOff,
+    MicOn,
+    SoundOff,
+    SoundOn,
+    StreamStarted,
+    SelfStreamStarted,
+    SelfStreamEnded,
+    StreamViewerJoined,
+    DirectMessage,
+    ConnectionLost,
+    ConnectionRestored,
+    PttDown,
+    PttUp,
+    Mention,
+}
+
+/// Number of replaceable cues.
+pub const SOUND_EVENT_COUNT: usize = 18;
+
+impl SoundEvent {
+    /// Every replaceable cue, in the bank order.
+    pub const ALL: [Self; SOUND_EVENT_COUNT] = [
+        Self::SelfJoin,
+        Self::SelfLeave,
+        Self::UserJoin,
+        Self::UserLeave,
+        Self::MicOff,
+        Self::MicOn,
+        Self::SoundOff,
+        Self::SoundOn,
+        Self::StreamStarted,
+        Self::SelfStreamStarted,
+        Self::SelfStreamEnded,
+        Self::StreamViewerJoined,
+        Self::DirectMessage,
+        Self::ConnectionLost,
+        Self::ConnectionRestored,
+        Self::PttDown,
+        Self::PttUp,
+        Self::Mention,
+    ];
+
+    /// Position in the bank, used to keep the stored list in a stable order.
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Self::SelfJoin => 0,
+            Self::SelfLeave => 1,
+            Self::UserJoin => 2,
+            Self::UserLeave => 3,
+            Self::MicOff => 4,
+            Self::MicOn => 5,
+            Self::SoundOff => 6,
+            Self::SoundOn => 7,
+            Self::StreamStarted => 8,
+            Self::SelfStreamStarted => 9,
+            Self::SelfStreamEnded => 10,
+            Self::StreamViewerJoined => 11,
+            Self::DirectMessage => 12,
+            Self::ConnectionLost => 13,
+            Self::ConnectionRestored => 14,
+            Self::PttDown => 15,
+            Self::PttUp => 16,
+            Self::Mention => 17,
+        }
+    }
+
+    /// Stable id, the same as the serialized form.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SelfJoin => "selfJoin",
+            Self::SelfLeave => "selfLeave",
+            Self::UserJoin => "userJoin",
+            Self::UserLeave => "userLeave",
+            Self::MicOff => "micOff",
+            Self::MicOn => "micOn",
+            Self::SoundOff => "soundOff",
+            Self::SoundOn => "soundOn",
+            Self::StreamStarted => "streamStarted",
+            Self::SelfStreamStarted => "selfStreamStarted",
+            Self::SelfStreamEnded => "selfStreamEnded",
+            Self::StreamViewerJoined => "streamViewerJoined",
+            Self::DirectMessage => "directMessage",
+            Self::ConnectionLost => "connectionLost",
+            Self::ConnectionRestored => "connectionRestored",
+            Self::PttDown => "pttDown",
+            Self::PttUp => "pttUp",
+            Self::Mention => "mention",
+        }
+    }
+
+    /// Looks up a stored id; unknown ids are dropped instead of failing the
+    /// whole settings file (a newer client may have added an event).
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|event| event.id() == id)
+    }
+}
+
+/// Longest display name of an imported sound, in characters.
+pub const MAX_CUSTOM_SOUND_NAME_CHARS: usize = 64;
+/// Longest accepted custom clip, in milliseconds.
+pub const MAX_CUSTOM_SOUND_DURATION_MS: u32 = 5_000;
+
+/// One event cue replaced by a local file (P36).
+///
+/// Only the display name is stored: the source path never reaches the settings,
+/// the logs or the UI. The canonical file lives at
+/// `<app data>/sounds/custom/<event>.wav` and is the source of the audio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomSound {
+    /// Which cue is replaced.
+    pub event: SoundEvent,
+    /// Basename shown in the settings window, at most 64 characters.
+    pub name: String,
+    /// Duration of the clip in milliseconds.
+    pub duration_ms: u32,
+}
+
+/// Wire shape for reading; an unknown event is skipped instead of rejecting the
+/// whole settings file.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomSoundWire {
+    event: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    duration_ms: u32,
+}
+
+fn deserialize_custom_sounds<'de, D>(deserializer: D) -> Result<Vec<CustomSound>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let wires = Vec::<CustomSoundWire>::deserialize(deserializer)?;
+    Ok(wires
+        .into_iter()
+        .filter_map(|wire| {
+            SoundEvent::from_id(&wire.event).map(|event| CustomSound {
+                event,
+                name: wire.name,
+                duration_ms: wire.duration_ms,
+            })
+        })
+        .collect())
 }
 
 /// Voice settings from design 5.2.
@@ -515,15 +735,28 @@ pub struct VoiceSettings {
     /// leveler now reaches the common target (ADR 0037).
     #[serde(default = "default_level_voices")]
     pub level_voices: bool,
-    /// Capture the configured modifier combinations (for example
-    /// `Ctrl+Shift+M`) with Raw Input while another application is focused.
+    /// Capture the keyboard in the background, including combinations such as
+    /// `Ctrl+Shift+M` (P34, ADR 0012).
     ///
-    /// Off by default: background keyboard capture is an explicit user choice
-    /// (ADR 0012). A single key or mouse button is global without it.
-    #[serde(default)]
-    pub background_hotkeys: bool,
+    /// On by default: hotkeys work while a game is focused without a separate
+    /// opt-in. The settings switch is the inverse master switch ("do not
+    /// capture the keyboard in the background"); turning it off drops every
+    /// keyboard trigger and leaves the mouse side buttons X1/X2 working.
+    #[serde(default = "default_background_keyboard")]
+    pub background_keyboard: bool,
     pub sounds: CueSettings,
     pub hotkeys: Vec<HotkeyBinding>,
+    /// Keys that toggle one participant's manual local mute while the RosTalk
+    /// window is focused (P36). Empty in every file written before the field
+    /// existed.
+    #[serde(default)]
+    pub user_hotkeys: Vec<UserHotkey>,
+    /// Event cues replaced by local files (P36). Kept outside `CueSettings` so
+    /// the engine's copyable `SoundSettings` stays `Copy`. Empty in every file
+    /// written before the field existed.
+    #[serde(default, deserialize_with = "deserialize_custom_sounds")]
+    #[specta(type = Vec<CustomSound>)]
+    pub custom_sounds: Vec<CustomSound>,
 }
 
 impl Default for VoiceSettings {
@@ -536,9 +769,11 @@ impl Default for VoiceSettings {
             output_volume: 100,
             activation_threshold_db: default_activation_threshold(),
             level_voices: default_level_voices(),
-            background_hotkeys: false,
+            background_keyboard: default_background_keyboard(),
             sounds: CueSettings::default(),
             hotkeys: default_hotkeys(),
+            user_hotkeys: Vec::new(),
+            custom_sounds: Vec::new(),
         }
     }
 }
@@ -554,6 +789,9 @@ pub fn default_hotkeys() -> Vec<HotkeyBinding> {
                 HotkeyAction::PushToTalk => Some("X1/X2".to_owned()),
                 HotkeyAction::ToggleMute => Some("Ctrl+Shift+M".to_owned()),
                 HotkeyAction::ToggleDeafen => Some("Ctrl+Shift+D".to_owned()),
+                // The overlay is a deliberate bulk action: never capture a new
+                // combination without the user's decision (P36).
+                HotkeyAction::MuteChannel => None,
                 HotkeyAction::CommandPalette => Some("Ctrl+K".to_owned()),
                 HotkeyAction::OpenSettings => Some("Ctrl+Comma".to_owned()),
                 HotkeyAction::LeaveChannel => Some("Ctrl+Shift+L".to_owned()),
@@ -667,6 +905,11 @@ fn default_level_voices() -> bool {
     true
 }
 
+/// Background keyboard capture is on by default (P34, ADR 0012).
+fn default_background_keyboard() -> bool {
+    true
+}
+
 /// Voice-activation threshold kept across PTT and continuous mode changes.
 fn default_activation_threshold() -> f32 {
     -45.0
@@ -721,14 +964,17 @@ pub struct ClientSettings {
     /// means "not configured"; `ROSTALK_UPDATE_SOURCE` overrides it at runtime.
     #[serde(default)]
     pub update_source: Option<String>,
+    /// Unix seconds of the last automatic update check attempt (P34). Stamped
+    /// before the request, so an offline start is not retried on every launch.
+    /// The manual check in the settings window does not touch it.
+    #[serde(default)]
+    pub last_update_check: Option<u64>,
     /// Start the client at Windows logon, minimized to the tray (stage 6.2).
     /// Off by default. The justification lives outside the file: HKCU Run.
     #[serde(default)]
     pub autostart: bool,
     /// Last nickname, offered on the next connect.
     pub nickname: String,
-    /// Voice channel joined after the next successful connect, if it exists.
-    pub default_channel_id: Option<u64>,
     /// Own microphone was muted on the last run (stage 2.3.1).
     #[serde(default)]
     pub self_muted: bool,
@@ -777,9 +1023,10 @@ struct ClientSettingsWire {
     #[serde(default)]
     update_source: Option<String>,
     #[serde(default)]
+    last_update_check: Option<u64>,
+    #[serde(default)]
     autostart: bool,
     nickname: String,
-    default_channel_id: Option<u64>,
     #[serde(default)]
     self_muted: bool,
     #[serde(default)]
@@ -815,9 +1062,9 @@ impl<'de> Deserialize<'de> for ClientSettings {
             members_pane_open: wire.members_pane_open,
             onboarding_complete: wire.onboarding_complete,
             update_source: wire.update_source,
+            last_update_check: wire.last_update_check,
             autostart: wire.autostart,
             nickname: wire.nickname,
-            default_channel_id: wire.default_channel_id,
             self_muted: wire.self_muted,
             self_deafened: wire.self_deafened,
             appearance: wire.appearance.unwrap_or_default(),
@@ -845,9 +1092,9 @@ impl Default for ClientSettings {
             members_pane_open: default_members_pane_open(),
             onboarding_complete: false,
             update_source: None,
+            last_update_check: None,
             autostart: false,
             nickname: String::new(),
-            default_channel_id: None,
             self_muted: false,
             self_deafened: false,
             appearance: AppearanceSettings::default(),
@@ -905,7 +1152,6 @@ impl ClientSettings {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .map(|value| value.chars().take(2048).collect());
-        self.default_channel_id = self.default_channel_id.filter(|id| *id != 0);
         self.voice.output_volume = self.voice.output_volume.min(200);
         self.voice.sounds.volume = self.voice.sounds.volume.min(100);
         self.voice.gate = self.voice.gate.sanitized();
@@ -961,8 +1207,95 @@ impl ClientSettings {
             }
         }
         self.voice.hotkeys = bindings;
+
+        // Participant keys share the same occupied inputs with the fixed
+        // actions (P36). The UI applies "last edit wins" before saving, so a
+        // stored clash means the file was edited by hand: the first entry in
+        // stored order keeps the key, like the actions above.
+        let mut occupied = used;
+        let mut keys: Vec<String> = Vec::new();
+        let mut user_hotkeys = Vec::new();
+        for entry in std::mem::take(&mut self.voice.user_hotkeys) {
+            if user_hotkeys.len() >= MAX_USER_HOTKEYS {
+                break;
+            }
+            let key = entry.key.trim();
+            if key.is_empty() || key.len() > 160 || keys.iter().any(|known| known == key) {
+                continue;
+            }
+            let accelerator = migrate_accelerator(entry.accelerator.trim());
+            if accelerator.is_empty() {
+                continue;
+            }
+            let occupants = accelerator_occupants(&accelerator);
+            if occupants.iter().any(|input| occupied.contains(input)) {
+                continue;
+            }
+            occupied.extend(occupants);
+            keys.push(key.to_owned());
+            user_hotkeys.push(UserHotkey {
+                key: key.to_owned(),
+                accelerator,
+                name: entry.name.trim().chars().take(64).collect(),
+            });
+        }
+        self.voice.user_hotkeys = user_hotkeys;
+
+        // Custom sounds: one entry per event, in bank order, with a display name
+        // that cannot carry control characters. A file that is missing on disk
+        // is dropped separately by `SettingsStore`, which knows the folder.
+        let mut seen_events: Vec<SoundEvent> = Vec::new();
+        let mut custom_sounds = Vec::new();
+        for entry in std::mem::take(&mut self.voice.custom_sounds) {
+            if seen_events.contains(&entry.event) {
+                continue;
+            }
+            let name = sanitize_custom_sound_name(&entry.name);
+            if name.is_empty() {
+                continue;
+            }
+            seen_events.push(entry.event);
+            custom_sounds.push(CustomSound {
+                event: entry.event,
+                name,
+                duration_ms: entry.duration_ms.min(MAX_CUSTOM_SOUND_DURATION_MS),
+            });
+        }
+        custom_sounds.sort_by_key(|entry| entry.event.index());
+        self.voice.custom_sounds = custom_sounds;
         self
     }
+}
+
+/// Trims a display name, drops control characters and keeps at most
+/// [`MAX_CUSTOM_SOUND_NAME_CHARS`] characters.
+fn sanitize_custom_sound_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| !character.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_CUSTOM_SOUND_NAME_CHARS)
+        .collect()
+}
+
+/// Drops entries whose canonical `<event>.wav` is not in `dir`.
+///
+/// Logs only the event id: the full path is never written anywhere. Returns
+/// whether an entry was dropped.
+fn drop_missing_custom_sounds(sounds: &mut Vec<CustomSound>, dir: &Path) -> bool {
+    let before = sounds.len();
+    sounds.retain(|entry| {
+        let exists = dir.join(format!("{}.wav", entry.event.id())).is_file();
+        if !exists {
+            log::warn!(
+                "custom sound {} has no file and was dropped",
+                entry.event.id()
+            );
+        }
+        exists
+    });
+    sounds.len() != before
 }
 
 /// Physical inputs one accelerator claims for the duplicate check.
@@ -1039,11 +1372,12 @@ impl SettingsStore {
         // format bump). Persisting that difference keeps `settings.json` a
         // single canonical source instead of migrating again on every start.
         let normalized = sanitized != settings;
-        let store = Self {
+        let mut store = Self {
             path,
             settings: sanitized,
         };
-        if (imported || changed || normalized) && !store.path.as_os_str().is_empty() {
+        let pruned = store.prune_missing_custom_sounds();
+        if (imported || changed || normalized || pruned) && !store.path.as_os_str().is_empty() {
             if let Err(err) = store.save() {
                 log::warn!("could not write the migrated settings: {}", err.message);
             }
@@ -1125,10 +1459,102 @@ impl SettingsStore {
         if !settings.plugins_provided {
             settings.plugins = self.settings.plugins;
         }
-        let settings = settings.sanitized();
+        let mut settings = settings.sanitized();
+        if let Some(dir) = self.custom_sounds_dir() {
+            drop_missing_custom_sounds(&mut settings.voice.custom_sounds, &dir);
+        }
         self.save_settings(&settings)?;
         self.settings = settings;
         Ok(self.settings())
+    }
+
+    /// The automatic update check stamp (P34), unix seconds.
+    ///
+    /// Owned by the shell: the daily check writes it, and a settings write from
+    /// a stale UI mirror must not move it back.
+    #[must_use]
+    pub fn last_update_check(&self) -> Option<u64> {
+        self.settings.last_update_check
+    }
+
+    /// Records one automatic update check attempt (P34).
+    ///
+    /// Called before the request, so an offline start or a missing manifest is
+    /// not retried on every launch.
+    pub fn set_last_update_check(&mut self, seconds: u64) -> Result<(), CoreError> {
+        self.settings.last_update_check = Some(seconds);
+        self.save()
+    }
+
+    /// Stored local sound replacements (P36).
+    #[must_use]
+    pub fn custom_sounds(&self) -> Vec<CustomSound> {
+        self.settings.voice.custom_sounds.clone()
+    }
+
+    /// Saved per-participant volume and mute preferences (P36).
+    ///
+    /// Owned by [`Self::set_participant`]: the menu, a window key and a global
+    /// participant key all write through it, while a whole settings save from
+    /// a stale UI mirror must not rewrite the list.
+    #[must_use]
+    pub fn participants(&self) -> Vec<ParticipantSettings> {
+        self.settings.participants.clone()
+    }
+
+    /// Stores one local sound replacement, replacing the entry of its event.
+    pub fn set_custom_sound(&mut self, sound: CustomSound) -> Result<Vec<CustomSound>, CoreError> {
+        let mut sounds = std::mem::take(&mut self.settings.voice.custom_sounds);
+        sounds.retain(|entry| entry.event != sound.event);
+        sounds.push(sound);
+        self.settings.voice.custom_sounds = sounds;
+        self.settings = self.settings.clone().sanitized();
+        self.save()?;
+        Ok(self.custom_sounds())
+    }
+
+    /// Drops the local replacement of one event, if there is one.
+    pub fn remove_custom_sound(
+        &mut self,
+        event: SoundEvent,
+    ) -> Result<Vec<CustomSound>, CoreError> {
+        let before = self.settings.voice.custom_sounds.len();
+        self.settings
+            .voice
+            .custom_sounds
+            .retain(|entry| entry.event != event);
+        if self.settings.voice.custom_sounds.len() != before {
+            self.save()?;
+        }
+        Ok(self.custom_sounds())
+    }
+
+    /// Drops every local replacement.
+    pub fn clear_custom_sounds(&mut self) -> Result<Vec<CustomSound>, CoreError> {
+        if !self.settings.voice.custom_sounds.is_empty() {
+            self.settings.voice.custom_sounds.clear();
+            self.save()?;
+        }
+        Ok(self.custom_sounds())
+    }
+
+    /// Folder with the canonical custom files, when the store has a path.
+    fn custom_sounds_dir(&self) -> Option<PathBuf> {
+        let parent = self.path.parent()?;
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        Some(parent.join("sounds").join("custom"))
+    }
+
+    /// Drops entries whose canonical file is gone, logging only the event id.
+    fn prune_missing_custom_sounds(&mut self) -> bool {
+        let Some(dir) = self.custom_sounds_dir() else {
+            return false;
+        };
+        let before = self.settings.voice.custom_sounds.len();
+        drop_missing_custom_sounds(&mut self.settings.voice.custom_sounds, &dir);
+        self.settings.voice.custom_sounds.len() != before
     }
 
     /// Stores one user's volume and local mute.
@@ -1423,19 +1849,151 @@ mod tests {
         let current = CueSettings {
             enabled: true,
             volume: 80,
-            set: SoundSet::Bright,
             channel: true,
             microphone: false,
             sound: true,
             streams: false,
             messages: true,
+            mentions: false,
             connection: true,
             push_to_talk: true,
         };
         let json = serde_json::to_value(current).expect("json");
-        assert_eq!(json["set"], serde_json::json!("bright"));
         let restored: CueSettings = serde_json::from_value(json).expect("round trip");
         assert_eq!(restored, current);
+    }
+
+    #[test]
+    fn the_mention_switch_follows_the_old_message_switch() {
+        // Stage P36 splits tags out of `messages`. Files written before the
+        // split have no `mentions`: they inherit `messages`, so a user who
+        // turned message cues off does not get tags on the next start.
+        let read = |value: serde_json::Value| -> CueSettings {
+            serde_json::from_value(value).expect("cue settings")
+        };
+        let messages_off = read(serde_json::json!({ "messages": false }));
+        assert!(!messages_off.messages);
+        assert!(!messages_off.mentions);
+
+        let messages_on = read(serde_json::json!({ "messages": true }));
+        assert!(messages_on.messages);
+        assert!(messages_on.mentions);
+
+        // A file without either key is a fresh install: both are on.
+        let fresh = read(serde_json::json!({ "volume": 70 }));
+        assert!(fresh.messages);
+        assert!(fresh.mentions);
+
+        // An explicit new key wins over the inherited value.
+        let explicit = read(serde_json::json!({ "messages": false, "mentions": true }));
+        assert!(!explicit.messages);
+        assert!(explicit.mentions);
+    }
+
+    #[test]
+    fn the_retired_sound_set_key_is_ignored_and_not_written_back() {
+        // Stage P34 shipped one sound bank; `"set"` from P10 files must keep
+        // loading and must not come back on the next write.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["voice"]["sounds"]["set"] = serde_json::json!("bright");
+        value["voice"]["sounds"]["volume"] = serde_json::json!(35);
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            serde_json::to_vec(&value).expect("json"),
+        )
+        .expect("write");
+
+        let mut store = SettingsStore::open(dir.path());
+        let settings = store.settings();
+        assert_eq!(settings.voice.sounds.volume, 35);
+        assert!(settings.voice.sounds.channel);
+
+        let mut changed = settings;
+        changed.voice.sounds.volume = 45;
+        let saved = store.replace(changed).expect("save");
+        assert_eq!(saved.voice.sounds.volume, 45);
+        let written = std::fs::read(dir.path().join(SETTINGS_FILE)).expect("read");
+        let written: Value = serde_json::from_slice(&written).expect("json");
+        assert!(
+            written["voice"]["sounds"].get("set").is_none(),
+            "the retired key came back: {written}"
+        );
+    }
+
+    #[test]
+    fn mute_channel_is_the_seventh_action_without_a_default_key() {
+        assert_eq!(HotkeyAction::all().len(), 7);
+        assert_eq!(HotkeyAction::MuteChannel.id(), "muteChannel");
+        let defaults = ClientSettings::default();
+        let mute_channel = defaults
+            .voice
+            .hotkeys
+            .iter()
+            .find(|binding| binding.action == HotkeyAction::MuteChannel)
+            .expect("mute channel action");
+        assert_eq!(
+            mute_channel.accelerator, None,
+            "no new key is captured without the user's decision"
+        );
+
+        // A file written before P36 has no `muteChannel`: it gains an unbound
+        // entry and does not lose or move the existing bindings.
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        let hotkeys = value["voice"]["hotkeys"]
+            .as_array_mut()
+            .expect("hotkeys array");
+        hotkeys.retain(|binding| binding["action"] != "muteChannel");
+        let loaded: ClientSettings = serde_json::from_value(value).expect("old settings");
+        let sanitized = loaded.sanitized();
+        let restored = sanitized
+            .voice
+            .hotkeys
+            .iter()
+            .find(|binding| binding.action == HotkeyAction::MuteChannel)
+            .expect("restored action");
+        assert_eq!(restored.accelerator, None);
+        assert_eq!(
+            sanitized
+                .voice
+                .hotkeys
+                .iter()
+                .find(|binding| binding.action == HotkeyAction::ToggleMute)
+                .and_then(|binding| binding.accelerator.as_deref()),
+            Some("Ctrl+Shift+M")
+        );
+    }
+
+    #[test]
+    fn a_duplicate_mute_channel_key_is_rejected_in_favour_of_the_earlier_action() {
+        let mut settings = ClientSettings::default();
+        settings.voice.hotkeys = vec![
+            HotkeyBinding {
+                action: HotkeyAction::MuteChannel,
+                accelerator: Some("F9".to_owned()),
+            },
+            HotkeyBinding {
+                action: HotkeyAction::ToggleMute,
+                accelerator: Some("F9".to_owned()),
+            },
+        ];
+        let settings = settings.sanitized();
+        let toggle_mute = settings
+            .voice
+            .hotkeys
+            .iter()
+            .find(|binding| binding.action == HotkeyAction::ToggleMute)
+            .expect("mute");
+        let mute_channel = settings
+            .voice
+            .hotkeys
+            .iter()
+            .find(|binding| binding.action == HotkeyAction::MuteChannel)
+            .expect("channel mute");
+        // The order shown in the settings window decides: toggle mute comes
+        // before mute-all and keeps the key.
+        assert_eq!(toggle_mute.accelerator.as_deref(), Some("F9"));
+        assert_eq!(mute_channel.accelerator, None);
     }
 
     #[test]
@@ -1528,25 +2086,192 @@ mod tests {
         assert_eq!(mute.accelerator.as_deref(), Some("Mouse4"));
     }
 
+    /// The occupied-input dictionary must agree with the UI's
+    /// `acceleratorOccupants`; both sides feed the same conflict rule.
     #[test]
-    fn background_combinations_default_off_and_survive_old_settings() {
-        let defaults = ClientSettings::default();
-        assert!(!defaults.voice.background_hotkeys);
+    fn the_occupied_input_dictionary_matches_the_ui_vectors() {
+        assert_eq!(accelerator_occupants("F9"), vec!["f9".to_owned()]);
+        assert_eq!(
+            accelerator_occupants("Ctrl+Shift+M"),
+            vec!["ctrl+shift+m".to_owned()]
+        );
+        assert_eq!(accelerator_occupants("Mouse4"), vec!["mouse4".to_owned()]);
+        assert_eq!(accelerator_occupants("X1"), vec!["mouse4".to_owned()]);
+        assert_eq!(accelerator_occupants("Mouse5"), vec!["mouse5".to_owned()]);
+        assert_eq!(accelerator_occupants("X2"), vec!["mouse5".to_owned()]);
+        assert_eq!(
+            accelerator_occupants("X1/X2"),
+            vec!["mouse4".to_owned(), "mouse5".to_owned()]
+        );
+    }
 
-        let mut enabled = ClientSettings::default();
-        enabled.voice.background_hotkeys = true;
-        let json = serde_json::to_value(&enabled).expect("json");
-        let restored: ClientSettings = serde_json::from_value(json).expect("round trip");
-        assert!(restored.voice.background_hotkeys);
+    #[test]
+    fn participant_keys_are_limited_to_32_in_stored_order() {
+        let mut settings = ClientSettings::default();
+        settings.voice.user_hotkeys = (0..40)
+            .map(|index| UserHotkey {
+                key: format!("srv:{index}"),
+                accelerator: format!("Ctrl+Alt+{index}"),
+                name: format!("User {index}"),
+            })
+            .collect();
+        let settings = settings.sanitized();
+        assert_eq!(settings.voice.user_hotkeys.len(), MAX_USER_HOTKEYS);
+        assert_eq!(MAX_USER_HOTKEYS, 32);
+        assert_eq!(settings.voice.user_hotkeys[0].key, "srv:0");
+        assert_eq!(settings.voice.user_hotkeys[31].key, "srv:31");
+    }
 
-        // A settings file written before P24 has no key: it must stay off.
-        let mut old = serde_json::to_value(ClientSettings::default()).expect("json");
-        old["voice"]
+    #[test]
+    fn participant_keys_drop_duplicates_and_trim_the_name() {
+        let mut settings = ClientSettings::default();
+        settings.voice.user_hotkeys = vec![
+            UserHotkey {
+                key: "srv:2".to_owned(),
+                accelerator: "Ctrl+Alt+2".to_owned(),
+                name: "  Anya  ".to_owned(),
+            },
+            // The same person twice: the first entry keeps the key.
+            UserHotkey {
+                key: "srv:2".to_owned(),
+                accelerator: "Ctrl+Alt+3".to_owned(),
+                name: "Anya again".to_owned(),
+            },
+            // Empty key and empty accelerator are not assignments.
+            UserHotkey {
+                key: "   ".to_owned(),
+                accelerator: "Ctrl+Alt+4".to_owned(),
+                name: "Nobody".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:5".to_owned(),
+                accelerator: "  ".to_owned(),
+                name: "Ghost".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:6".to_owned(),
+                accelerator: "Ctrl+Alt+6".to_owned(),
+                name: "x".repeat(70),
+            },
+        ];
+        let settings = settings.sanitized();
+        assert_eq!(settings.voice.user_hotkeys.len(), 2);
+        assert_eq!(settings.voice.user_hotkeys[0].key, "srv:2");
+        assert_eq!(settings.voice.user_hotkeys[0].accelerator, "Ctrl+Alt+2");
+        assert_eq!(settings.voice.user_hotkeys[0].name, "Anya");
+        assert_eq!(settings.voice.user_hotkeys[1].name.chars().count(), 64);
+    }
+
+    #[test]
+    fn participant_keys_cannot_take_a_fixed_action_or_each_other_input() {
+        let mut settings = ClientSettings::default();
+        settings.voice.hotkeys = vec![
+            // A keyboard push-to-talk frees both side buttons.
+            HotkeyBinding {
+                action: HotkeyAction::PushToTalk,
+                accelerator: Some("V".to_owned()),
+            },
+            HotkeyBinding {
+                action: HotkeyAction::ToggleMute,
+                accelerator: Some("F9".to_owned()),
+            },
+        ];
+        settings.voice.user_hotkeys = vec![
+            UserHotkey {
+                key: "srv:1".to_owned(),
+                accelerator: "F9".to_owned(),
+                name: "Taken".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:2".to_owned(),
+                accelerator: "Mouse4".to_owned(),
+                name: "Freed".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:3".to_owned(),
+                accelerator: "Ctrl+Я".to_owned(),
+                name: "Migrated".to_owned(),
+            },
+            // Two participants on one key: the first in stored order wins.
+            UserHotkey {
+                key: "srv:4".to_owned(),
+                accelerator: "Ctrl+Z".to_owned(),
+                name: "Winner".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:5".to_owned(),
+                accelerator: "Mouse5".to_owned(),
+                name: "Pair".to_owned(),
+            },
+            UserHotkey {
+                key: "srv:6".to_owned(),
+                accelerator: "X1/X2".to_owned(),
+                name: "Loser".to_owned(),
+            },
+        ];
+        let settings = settings.sanitized();
+        let accelerators: Vec<_> = settings
+            .voice
+            .user_hotkeys
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.accelerator.as_str()))
+            .collect();
+        assert_eq!(
+            accelerators,
+            vec![
+                // `Ctrl+Я` is the physical `Ctrl+Z`, so the later entry loses.
+                ("srv:2", "Mouse4"),
+                ("srv:3", "Ctrl+Z"),
+                ("srv:5", "Mouse5"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_settings_file_without_participant_keys_reads_as_empty() {
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("settings json");
+        value["voice"]
             .as_object_mut()
             .expect("voice object")
-            .remove("backgroundHotkeys");
+            .remove("userHotkeys");
+        let loaded: ClientSettings = serde_json::from_value(value).expect("legacy settings");
+        assert!(loaded.voice.user_hotkeys.is_empty());
+
+        let saved = serde_json::to_value(loaded).expect("json");
+        assert_eq!(saved["voice"]["userHotkeys"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn background_keyboard_is_on_by_default_and_drops_the_old_opt_in() {
+        // P34: combinations work in the background without a separate opt-in.
+        let defaults = ClientSettings::default();
+        assert!(defaults.voice.background_keyboard);
+
+        let mut disabled = ClientSettings::default();
+        disabled.voice.background_keyboard = false;
+        let json = serde_json::to_value(&disabled).expect("json");
+        assert!(json["voice"].get("backgroundHotkeys").is_none());
+        let restored: ClientSettings = serde_json::from_value(json).expect("round trip");
+        assert!(!restored.voice.background_keyboard);
+
+        // A settings file written before P34 has only `backgroundHotkeys`. The
+        // old key is ignored on purpose: it silenced combinations alone, so a
+        // stored `false` now means "capture", and the next save drops it.
+        let mut old = serde_json::to_value(ClientSettings::default()).expect("json");
+        let voice = old["voice"].as_object_mut().expect("voice object");
+        voice.insert(
+            "backgroundHotkeys".to_owned(),
+            serde_json::Value::Bool(false),
+        );
+        voice.remove("backgroundKeyboard");
         let restored: ClientSettings = serde_json::from_value(old).expect("old settings");
-        assert!(!restored.voice.background_hotkeys);
+        assert!(restored.voice.background_keyboard);
+        let resaved = serde_json::to_value(&restored).expect("json");
+        assert!(resaved["voice"].get("backgroundHotkeys").is_none());
+        assert_eq!(
+            resaved["voice"]["backgroundKeyboard"],
+            serde_json::Value::Bool(true)
+        );
     }
 
     #[test]
@@ -1583,6 +2308,76 @@ mod tests {
     }
 
     #[test]
+    fn a_version_5_file_with_the_retired_gif_section_still_loads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = SettingsStore::open(dir.path());
+        let mut settings = store.settings();
+        settings.nickname = "Alice".to_owned();
+        settings.appearance.preset = AppearancePreset::Paper;
+        store.replace(settings).expect("save");
+
+        // A P36 file carried the local catalogue switch and its installation
+        // id. P37 moved the catalogue to the server, so the section is unknown
+        // now: serde ignores it and the next write drops it.
+        let path = dir.path().join("settings.json");
+        let mut value: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+        value["gif"] = serde_json::json!({
+            "enabled": true,
+            "installId": "01234567-89ab-4cde-8f01-23456789abcd",
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&value).expect("json")).expect("write");
+
+        let mut reopened = SettingsStore::open(dir.path());
+        let loaded = reopened.settings();
+        assert_eq!(loaded.version, SETTINGS_FORMAT_VERSION);
+        assert_eq!(loaded.nickname, "Alice");
+        assert_eq!(loaded.theme, ThemePreference::Light);
+
+        reopened
+            .replace(loaded.clone())
+            .expect("rewrite drops the section");
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+        assert!(stored.get("gif").is_none(), "{stored}");
+        assert_eq!(stored["nickname"], Value::from("Alice"));
+        assert_eq!(SettingsStore::open(dir.path()).settings(), loaded);
+    }
+
+    #[test]
+    fn a_file_without_the_gif_section_loads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = SettingsStore::open(dir.path());
+        let mut settings = store.settings();
+        settings.nickname = "Bob".to_owned();
+        store.replace(settings).expect("save");
+
+        let path = dir.path().join("settings.json");
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+        assert!(stored.get("gif").is_none(), "{stored}");
+        assert_eq!(SettingsStore::open(dir.path()).settings().nickname, "Bob");
+    }
+
+    #[test]
+    fn a_version_6_file_is_still_reset() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["version"] = Value::from(SETTINGS_FORMAT_VERSION + 1);
+        value["nickname"] = Value::from("From the future");
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            serde_json::to_vec(&value).expect("json"),
+        )
+        .expect("write");
+
+        let settings = SettingsStore::open(dir.path()).settings();
+        assert!(settings.nickname.is_empty());
+        assert_eq!(settings.version, SETTINGS_FORMAT_VERSION);
+        assert!(!settings.autostart);
+    }
+
+    #[test]
     fn update_source_is_trimmed_and_autostart_defaults_off() {
         let settings = ClientSettings::default();
         assert!(settings.update_source.is_none());
@@ -1605,6 +2400,31 @@ mod tests {
             ..ClientSettings::default()
         };
         assert!(settings.sanitized().update_source.is_none());
+    }
+
+    #[test]
+    fn last_update_check_round_trips_and_defaults_to_none() {
+        assert!(ClientSettings::default().last_update_check.is_none());
+
+        // A file written before P34 has no key at all; it reads as "never
+        // checked" instead of failing or resetting the other settings.
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        assert!(value
+            .as_object_mut()
+            .expect("object")
+            .remove("lastUpdateCheck")
+            .is_some());
+        let legacy: ClientSettings = serde_json::from_value(value).expect("legacy file");
+        assert!(legacy.last_update_check.is_none());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = SettingsStore::open(dir.path());
+        // The shell's own path: nothing else may move the stamp.
+        store.set_last_update_check(1_800_000_000).expect("stamp");
+        assert_eq!(store.last_update_check(), Some(1_800_000_000));
+
+        let reopened = SettingsStore::open(dir.path());
+        assert_eq!(reopened.settings().last_update_check, Some(1_800_000_000));
     }
 
     #[test]
@@ -1689,6 +2509,8 @@ mod tests {
     #[test]
     fn the_stage_2_4_settings_layout_is_migrated() {
         let dir = tempfile::tempdir().expect("tempdir");
+        // `defaultChannelId` is a retired key: the file still loads, the value
+        // is ignored (P34 removed auto-join), and saving does not write it back.
         let legacy = serde_json::json!({
             "version": 1,
             "theme": "light",
@@ -1725,7 +2547,6 @@ mod tests {
         assert_eq!(settings.locale, LocalePreference::En);
         assert!(settings.compact);
         assert_eq!(settings.nickname, "Alice");
-        assert_eq!(settings.default_channel_id, Some(7));
         assert_eq!(settings.voice.input_device.as_deref(), Some("mic-1"));
         assert_eq!(settings.voice.output_volume, 130);
         assert_eq!(
@@ -1746,9 +2567,12 @@ mod tests {
         assert_eq!(settings.voice.sounds.volume, 50);
         assert!(!settings.voice.sounds.channel);
         assert!(settings.voice.sounds.microphone);
-        assert_eq!(settings.voice.sounds.set, SoundSet::Soft);
         assert!(!settings.voice.sounds.push_to_talk);
         assert_eq!(settings.participant("s:1"), (150, false));
+
+        // The retired key is not written back after a save.
+        let saved = serde_json::to_value(&settings).expect("json");
+        assert!(saved.get("defaultChannelId").is_none());
     }
 
     #[test]
@@ -1801,6 +2625,57 @@ mod tests {
         let settings = settings.sanitized();
         assert_eq!(settings.theme, ThemePreference::Dark);
         assert!(!settings.compact);
+    }
+
+    #[test]
+    fn new_presets_round_trip_and_map_to_their_theme() {
+        let cases = [
+            (
+                AppearancePreset::Midnight,
+                "midnight",
+                ThemePreference::Dark,
+            ),
+            (AppearancePreset::Frost, "frost", ThemePreference::Light),
+            (AppearancePreset::NewYear, "newyear", ThemePreference::Dark),
+        ];
+        for (preset, name, theme) in cases {
+            let json = serde_json::to_string(&preset).expect("json");
+            assert_eq!(json, format!("\"{name}\""));
+            let parsed: AppearancePreset = serde_json::from_str(&json).expect("parse");
+            assert_eq!(parsed, preset);
+            assert_eq!(preset.theme(), theme, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_preset_falls_back_without_losing_the_rest() {
+        // A file written by a newer client selects a preset this build has no
+        // tokens for. Only the preset falls back; the other settings survive.
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["appearance"]["preset"] = serde_json::json!("solar");
+        value["appearance"]["accent"] = serde_json::json!("ice");
+        value["appearance"]["density"] = serde_json::json!("compact");
+        value["locale"] = serde_json::json!("en");
+        value["nickname"] = serde_json::json!("Alice");
+        let settings: ClientSettings = serde_json::from_value(value).expect("payload");
+        assert_eq!(settings.appearance.preset, AppearancePreset::RosTalk);
+        assert_eq!(settings.appearance.accent, AppearanceAccent::Ice);
+        assert_eq!(settings.appearance.density, AppearanceDensity::Compact);
+        assert_eq!(settings.locale, LocalePreference::En);
+        assert_eq!(settings.nickname, "Alice");
+
+        // The same guard keeps the file loadable through `parse_settings`.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = SettingsStore::open(dir.path());
+        let mut value = serde_json::to_value(store.settings()).expect("json");
+        value["appearance"]["preset"] = serde_json::json!("solar");
+        store
+            .replace(serde_json::from_value(value).expect("parse the newer file"))
+            .expect("save");
+        assert_eq!(
+            SettingsStore::open(dir.path()).settings().appearance.preset,
+            AppearancePreset::RosTalk
+        );
     }
 
     #[test]
@@ -1878,7 +2753,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&legacy).expect("json")).expect("write v3");
 
         let migrated = SettingsStore::open(dir.path()).settings();
-        assert_eq!(migrated.version, 4);
+        assert_eq!(migrated.version, SETTINGS_FORMAT_VERSION);
         assert_eq!(migrated.nickname, "Alex");
         assert_eq!(migrated.diagnostics.consent, DiagnosticsConsent::Denied);
         assert_eq!(migrated.plugins.new_year, NewYearPluginState::Absent);
@@ -2083,5 +2958,140 @@ mod tests {
             })
             .and_then(Value::as_str);
         assert_eq!(accelerator, Some("Ctrl+K"));
+    }
+
+    #[test]
+    fn custom_sounds_round_trip_and_unknown_and_duplicate_entries_are_dropped() {
+        let mut settings = ClientSettings::default();
+        settings.voice.custom_sounds = vec![
+            CustomSound {
+                event: SoundEvent::UserJoin,
+                name: "  join\nclip.wav ".to_owned(),
+                duration_ms: 1_250,
+            },
+            CustomSound {
+                event: SoundEvent::Mention,
+                name: "mention.wav".to_owned(),
+                duration_ms: 90_000,
+            },
+        ];
+        let settings = settings.sanitized();
+        assert_eq!(settings.voice.custom_sounds.len(), 2);
+        // Control characters are gone, the name is trimmed, the duration is
+        // capped.
+        assert_eq!(settings.voice.custom_sounds[0].name, "joinclip.wav");
+        assert_eq!(settings.voice.custom_sounds[1].duration_ms, 5_000);
+        // The list follows the bank order, not the order of the file.
+        assert_eq!(settings.voice.custom_sounds[0].event, SoundEvent::UserJoin);
+        assert_eq!(settings.voice.custom_sounds[1].event, SoundEvent::Mention);
+
+        let json = serde_json::to_value(&settings).expect("json");
+        let restored: ClientSettings = serde_json::from_value(json).expect("round trip");
+        assert_eq!(restored.voice.custom_sounds, settings.voice.custom_sounds);
+
+        // A hand-edited file: an unknown event and a duplicate of the first.
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["voice"]["customSounds"] = serde_json::json!([
+            { "event": "userJoin", "name": "first.wav", "durationMs": 400 },
+            { "event": "userJoin", "name": "second.wav", "durationMs": 500 },
+            { "event": "notAnEvent", "name": "ignored.wav", "durationMs": 600 },
+            { "event": "mention", "name": "tag.wav", "durationMs": 700 }
+        ]);
+        let loaded: ClientSettings = serde_json::from_value(value).expect("unknown event");
+        assert_eq!(loaded.voice.custom_sounds.len(), 3);
+        let sanitized = loaded.sanitized();
+        assert_eq!(sanitized.voice.custom_sounds.len(), 2);
+        assert_eq!(sanitized.voice.custom_sounds[0].name, "first.wav");
+    }
+
+    #[test]
+    fn a_settings_file_without_custom_sounds_reads_and_keeps_them_empty() {
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["voice"]
+            .as_object_mut()
+            .expect("voice object")
+            .remove("customSounds");
+        let loaded: ClientSettings = serde_json::from_value(value).expect("old settings");
+        assert!(loaded.voice.custom_sounds.is_empty());
+    }
+
+    #[test]
+    fn custom_sound_entries_whose_file_is_gone_are_dropped_on_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sounds = dir.path().join("sounds").join("custom");
+        std::fs::create_dir_all(&sounds).expect("sounds dir");
+        std::fs::write(sounds.join("userJoin.wav"), b"canonical").expect("file");
+
+        let mut settings = ClientSettings::default();
+        settings.voice.custom_sounds = vec![
+            CustomSound {
+                event: SoundEvent::UserJoin,
+                name: "join.wav".to_owned(),
+                duration_ms: 500,
+            },
+            CustomSound {
+                event: SoundEvent::Mention,
+                name: "tag.wav".to_owned(),
+                duration_ms: 500,
+            },
+        ];
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            serde_json::to_vec(&settings).expect("json"),
+        )
+        .expect("write settings");
+
+        let store = SettingsStore::open(dir.path());
+        let stored = store.settings().voice.custom_sounds;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].event, SoundEvent::UserJoin);
+        // The pruned record is written back, not pruned on every start.
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).expect("read"))
+                .expect("saved json");
+        assert_eq!(
+            saved["voice"]["customSounds"]
+                .as_array()
+                .expect("array")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn setting_and_clearing_a_custom_sound_persists_the_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sounds = dir.path().join("sounds").join("custom");
+        std::fs::create_dir_all(&sounds).expect("sounds dir");
+        std::fs::write(sounds.join("userJoin.wav"), b"canonical").expect("file");
+        let mut store = SettingsStore::open(dir.path());
+
+        let list = store
+            .set_custom_sound(CustomSound {
+                event: SoundEvent::UserJoin,
+                name: "join.wav".to_owned(),
+                duration_ms: 700,
+            })
+            .expect("set");
+        assert_eq!(list.len(), 1);
+        // Re-importing the same event replaces the entry.
+        let list = store
+            .set_custom_sound(CustomSound {
+                event: SoundEvent::UserJoin,
+                name: "again.wav".to_owned(),
+                duration_ms: 800,
+            })
+            .expect("replace");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "again.wav");
+
+        let reopened = SettingsStore::open(dir.path());
+        assert_eq!(reopened.settings().voice.custom_sounds, list);
+
+        assert!(store
+            .remove_custom_sound(SoundEvent::UserJoin)
+            .expect("remove")
+            .is_empty());
+        assert!(store.clear_custom_sounds().expect("clear").is_empty());
     }
 }

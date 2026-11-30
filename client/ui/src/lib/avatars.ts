@@ -47,7 +47,7 @@ export class AvatarHttpError extends Error {
   }
 }
 
-async function proxyError(response: Response): Promise<AvatarHttpError> {
+export async function proxyError(response: Response): Promise<AvatarHttpError> {
   let code = "request_failed";
   try {
     const body = (await response.json()) as { error?: { code?: string } };

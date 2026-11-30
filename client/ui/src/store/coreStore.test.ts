@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CoreState, StateDelta, UserView } from "@/core/api";
 import { fixtureState } from "@/mock/fixtures";
 
-import { applyDelta } from "./coreStore";
+import { applyDelta, onlineCount } from "./coreStore";
 
 function state(): CoreState {
   return structuredClone(fixtureState);
@@ -126,6 +126,20 @@ describe("applyDelta", () => {
     expect(next.users.some((item) => item.id === 3)).toBe(false);
   });
 
+  it("removes a member row without dropping the presence row", () => {
+    // An IP ban hides the directory row of a connected account only once that
+    // account disconnects; until then it stays in `users` (stage P35).
+    const before = state();
+    expect(before.members.some((item) => item.id === 2)).toBe(true);
+    expect(before.users.some((item) => item.id === 2)).toBe(true);
+    const next = applyDelta(before, {
+      type: "memberRemoved",
+      payload: { userId: 2 },
+    });
+    expect(next.members.some((item) => item.id === 2)).toBe(false);
+    expect(next.users.some((item) => item.id === 2)).toBe(true);
+  });
+
   it("follows a move delta", () => {
     const next = applyDelta(state(), {
       type: "userMoved",
@@ -201,5 +215,60 @@ describe("applyDelta", () => {
 
     next = applyDelta(next, { type: "bookmarks", payload: [] });
     expect(next.servers).toEqual([]);
+  });
+});
+
+describe("onlineCount", () => {
+  function resetDelta(): StateDelta {
+    return {
+      type: "reset",
+      payload: {
+        servers: fixtureState.servers,
+        activeServerId: "fixture-fingerprint",
+        profile: { nickname: "Alex" },
+        error: null,
+        protocolVersion: 1,
+        clientVersion: "0.1.0",
+      },
+    };
+  }
+
+  it("follows a snapshot, a join, a leave and a reconnect", () => {
+    // Snapshot: the live user list is the count.
+    let current = state();
+    expect(onlineCount(current)).toBe(current.users.length);
+
+    current = applyDelta(current, {
+      type: "userJoined",
+      payload: user(99, { nickname: "new", channelId: 3 }),
+    });
+    expect(onlineCount(current)).toBe(current.users.length);
+
+    current = applyDelta(current, {
+      type: "userLeft",
+      payload: { userId: 99 },
+    });
+    expect(onlineCount(current)).toBe(current.users.length);
+
+    // Reconnect clears the session; nobody is online until the next snapshot.
+    current = applyDelta(current, resetDelta());
+    expect(onlineCount(current)).toBe(0);
+
+    current = state();
+    expect(onlineCount(current)).toBe(current.users.length);
+  });
+
+  it("ignores a stale server.onlineUsers value", () => {
+    // `server.onlineUsers` only changes with a `serverUpdated` delta, so it can
+    // be far behind the live list; the counter must not read it (P34).
+    const current = state();
+    current.users = current.users.slice(0, 3);
+    current.server = { ...current.server!, onlineUsers: 99 };
+
+    expect(onlineCount(current)).toBe(3);
+  });
+
+  it("counts nobody before the first snapshot", () => {
+    expect(onlineCount(null)).toBe(0);
   });
 });

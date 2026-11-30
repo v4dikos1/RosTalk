@@ -39,9 +39,11 @@ pub use model::{
 };
 pub use protocol::{HelloParams, Incoming, Session};
 pub use settings::{
-    AudioProcessing, ClientSettings, CueSettings, DiagnosticsConsent, DiagnosticsSettings,
-    GateSettings, HotkeyAction, HotkeyBinding, LocalePreference, NoiseSuppressor,
-    ParticipantSettings, ProfileView, SoundSet, ThemePreference, VoicePreferences, VoiceSettings,
+    participant_key, AudioProcessing, ClientSettings, CueSettings, CustomSound, DiagnosticsConsent,
+    DiagnosticsSettings, GateSettings, HotkeyAction, HotkeyBinding, LocalePreference,
+    NoiseSuppressor, ParticipantSettings, ProfileView, SoundEvent, ThemePreference, UserHotkey,
+    VoicePreferences, VoiceSettings, MAX_CUSTOM_SOUND_DURATION_MS, MAX_CUSTOM_SOUND_NAME_CHARS,
+    MAX_USER_HOTKEYS, SOUND_EVENT_COUNT,
 };
 
 /// Wire protocol version implemented by this client. Must match
@@ -61,17 +63,21 @@ pub struct PingReply {
     pub message: String,
     /// Wire protocol version implemented by this client.
     pub protocol_version: u32,
-    /// Desktop client version from `Cargo.toml`.
+    /// Desktop client version: the shell crate (`client/src-tauri/Cargo.toml`)
+    /// supplies it, never the `rostalk-core` crate's own version (P34).
     pub client_version: String,
 }
 
 /// Builds the reply for the IPC health check. Performs no I/O.
+///
+/// `client_version` is the desktop shell version; the core crate does not read
+/// its own `CARGO_PKG_VERSION` (P34).
 #[must_use]
-pub fn ping() -> PingReply {
+pub fn ping(client_version: &str) -> PingReply {
     PingReply {
         message: "pong".to_owned(),
         protocol_version: PROTOCOL_VERSION,
-        client_version: env!("CARGO_PKG_VERSION").to_owned(),
+        client_version: client_version.to_owned(),
     }
 }
 
@@ -81,9 +87,14 @@ mod tests {
 
     #[test]
     fn ping_reports_the_protocol_version() {
-        let reply = ping();
+        let reply = ping("test");
         assert_eq!(reply.message, "pong");
         assert_eq!(reply.protocol_version, PROTOCOL_VERSION);
         assert!(!reply.client_version.is_empty());
+    }
+
+    #[test]
+    fn ping_reports_the_injected_client_version() {
+        assert_eq!(ping("1.2.3").client_version, "1.2.3");
     }
 }

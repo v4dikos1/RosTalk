@@ -12,6 +12,7 @@ import { fixtureState } from "./fixtures";
 
 const STORAGE_KEY = "rostalk.fixture.avatars.v1";
 const CHANNEL_NAME = "rostalk.fixture.avatars";
+const SERVER_ICON_CHANNEL = "rostalk.fixture.serverIcon";
 
 /**
  * A tiny demo picture for the gallery and Playwright. The URL host is the
@@ -157,4 +158,84 @@ export function fixtureClearAvatar(): void {
   channel?.postMessage(change);
 }
 
+/** Mimics `PUT /server/icon`: stores the picture and announces the hash. */
+export async function fixtureUploadServerIcon(picture: Blob): Promise<string> {
+  const [hash, dataUrl] = await Promise.all([
+    hashPicture(picture),
+    readAsDataUrl(picture),
+  ]);
+  const store = readStore();
+  store[hash] = dataUrl;
+  writeStore(store);
+  announceServerIcon(hash);
+  return hash;
+}
+
+/** Mimics `DELETE /server/icon`; the fallback is the name's initials. */
+export function fixtureClearServerIcon(): void {
+  announceServerIcon("");
+}
+
+const serverIconListeners = new Set<(hash: string) => void>();
+const serverIconChannel =
+  typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel(SERVER_ICON_CHANNEL)
+    : null;
+
+function notifyServerIcon(hash: string): void {
+  if (fixtureState.server) {
+    fixtureState.server.iconHash = hash;
+  }
+  for (const listener of serverIconListeners) {
+    listener(hash);
+  }
+}
+
+// A local change is applied here and announced to the other tabs. A message
+// from another tab only applies locally: echoing it back would make two tabs
+// ping-pong the same change forever.
+function announceServerIcon(hash: string): void {
+  notifyServerIcon(hash);
+  serverIconChannel?.postMessage({ hash });
+}
+
+serverIconChannel?.addEventListener(
+  "message",
+  (event: MessageEvent<{ hash: string }>) => {
+    const hash = event.data?.hash;
+    if (typeof hash === "string") {
+      notifyServerIcon(hash);
+    }
+  },
+);
+
+/** One server icon change, so the adapter can emit `serverUpdated`. */
+export function subscribeFixtureServerIcon(
+  listener: (hash: string) => void,
+): () => void {
+  serverIconListeners.add(listener);
+  return () => {
+    serverIconListeners.delete(listener);
+  };
+}
+
+/**
+ * `?demoServerIcon=1` seeds an icon for the gallery and Playwright, so the
+ * sidebar and the switcher can be reviewed without an administrator upload.
+ */
+function applyDemoServerIcon(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has("demoServerIcon") || !fixtureState.server) {
+    return;
+  }
+  const store = readStore();
+  store[DEMO_AVATAR_HASH] = DEMO_AVATAR;
+  writeStore(store);
+  fixtureState.server.iconHash = DEMO_AVATAR_HASH;
+}
+
 applyDemoAvatar();
+applyDemoServerIcon();

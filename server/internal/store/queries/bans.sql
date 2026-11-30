@@ -12,6 +12,10 @@ SELECT * FROM bans
 WHERE ip = ?
   AND (expires_at IS NULL OR expires_at > ?);
 
+-- name: ListActiveBanKeysAndIPs :many
+SELECT public_key, ip FROM bans
+WHERE expires_at IS NULL OR expires_at > ?;
+
 -- name: ListBans :many
 SELECT * FROM bans ORDER BY id DESC;
 

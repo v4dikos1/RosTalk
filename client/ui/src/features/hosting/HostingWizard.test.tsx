@@ -242,7 +242,7 @@ describe("HostingWizard", () => {
     expect(screen.getByTestId("hosting-member-link")).toBeInTheDocument();
     expect(screen.getByText(/cloud panel/i)).toBeInTheDocument();
     // The installer hands the link over; it does not connect anywhere itself.
-    expect(screen.getByText(/open RosTalk, choose Connect and paste/i)).toBeInTheDocument();
+    expect(screen.getByText(/single use: whoever opens it/i)).toBeInTheDocument();
     expect(screen.queryByTestId("hosting-connect")).not.toBeInTheDocument();
   });
 

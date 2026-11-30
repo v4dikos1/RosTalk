@@ -24,6 +24,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
 	"github.com/v4dikos1/RosTalk/server/internal/chat"
 	"github.com/v4dikos1/RosTalk/server/internal/control"
+	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -52,6 +53,11 @@ type Config struct {
 	// NewYearVisible reports whether the viewer may open the target's tree:
 	// the target is online and in a channel the viewer can see.
 	NewYearVisible func(viewer, target int64) bool
+	// GIFs is the server KLIPY catalogue (stage P37). Nil leaves the routes
+	// answering gif_not_configured; production always wires it. The media
+	// cache lifetime is read from the service, so the service TTL is the only
+	// switch for both caching and the advertised max-age.
+	GIFs *gifs.Service
 }
 
 // Server implements http.Handler.
@@ -69,6 +75,14 @@ type Server struct {
 	newYearVisible func(viewer, target int64) bool
 	newYearMu      sync.Mutex
 	newYearBuckets map[int64]*newYearBucket
+
+	gifs *gifs.Service
+	// The GIF buckets are per user for pages and media, per administrator for
+	// the key and the switch, and one for the whole server before KLIPY.
+	gifPageLimit     *gifLimiter
+	gifMediaLimit    *gifLimiter
+	gifActorLimit    *gifLimiter
+	gifProviderLimit *gifLimiter
 }
 
 // New validates the wiring and builds the router.
@@ -102,6 +116,21 @@ func New(cfg Config) (*Server, error) {
 
 		newYear:        cfg.NewYear,
 		newYearVisible: cfg.NewYearVisible,
+
+		gifs:             cfg.GIFs,
+		gifPageLimit:     newGifLimiter(gifPageBurst, gifPageInterval, now),
+		gifMediaLimit:    newGifLimiter(gifMediaBurst, gifMediaInterval, now),
+		gifActorLimit:    newGifLimiter(gifActorBurst, gifActorInterval, now),
+		gifProviderLimit: newGifLimiter(gifProviderBurst, gifProviderInterval, now),
+	}
+	// The server-wide KLIPY budget is charged inside the catalogue service at
+	// the miss point, so a page cache hit never spends it and one upstream
+	// request (even when several callers collapse into it) spends one token.
+	if s.gifs != nil {
+		s.gifs.SetProviderGate(func() bool {
+			allowed, _ := s.gifProviderLimit.allow("provider")
+			return allowed
+		})
 	}
 	s.routes()
 	return s, nil
@@ -130,6 +159,15 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/avatars/me", s.handleAvatarSet)
 	s.mux.HandleFunc("DELETE /api/v1/avatars/me", s.handleAvatarClear)
 	s.mux.HandleFunc("GET /api/v1/avatars/{hash}", s.handleAvatarGet)
+	s.mux.HandleFunc("PUT /api/v1/server/icon", s.handleServerIconSet)
+	s.mux.HandleFunc("DELETE /api/v1/server/icon", s.handleServerIconClear)
+	s.mux.HandleFunc("GET /api/v1/gifs/trending", s.handleGifTrending)
+	s.mux.HandleFunc("GET /api/v1/gifs/search", s.handleGifSearch)
+	s.mux.HandleFunc("GET /api/v1/gifs/media/{id}", s.handleGifMedia)
+	s.mux.HandleFunc("GET /api/v1/gifs/settings", s.handleGifSettingsGet)
+	s.mux.HandleFunc("PUT /api/v1/gifs/settings", s.handleGifSettingsPut)
+	s.mux.HandleFunc("PUT /api/v1/gifs/key", s.handleGifKeyPut)
+	s.mux.HandleFunc("DELETE /api/v1/gifs/key", s.handleGifKeyDelete)
 	s.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "the endpoint does not exist")
 	})
@@ -215,7 +253,7 @@ func (s *Server) mapError(err error) *apiError {
 		errors.Is(err, roles.ErrInvalidPosition), errors.Is(err, roles.ErrDuplicateName),
 		errors.Is(err, channels.ErrInvalidName), errors.Is(err, channels.ErrInvalidTopic),
 		errors.Is(err, channels.ErrInvalidKind), errors.Is(err, channels.ErrInvalidVoiceProfile),
-		errors.Is(err, channels.ErrCycle):
+		errors.Is(err, channels.ErrCycle), errors.Is(err, store.ErrInvalidIP):
 		return &apiError{status: http.StatusBadRequest, code: "invalid_request", message: err.Error()}
 	case errors.Is(err, roles.ErrBuiltin), errors.Is(err, roles.ErrSelfLockout),
 		errors.Is(err, control.ErrChannelOccupied), errors.Is(err, state.ErrChannelFull):

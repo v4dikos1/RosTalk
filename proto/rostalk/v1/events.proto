@@ -49,6 +49,10 @@ message Event {
     // Unread or mention counters of the caller changed. Sent only to the
     // affected user.
     UnreadUpdated unread_updated = 14;
+    // A member directory entry was added or changed (stage P35).
+    MemberUpdated member_updated = 15;
+    // A member left the directory (stage P35).
+    MemberRemoved member_removed = 16;
   }
 }
 
@@ -143,4 +147,19 @@ message MessageDeleted {
 message UnreadUpdated {
   // Full new counter; clients replace their cached value.
   UnreadCounter counter = 1;
+}
+
+// MemberUpdated upserts one entry of the member directory.
+message MemberUpdated {
+  // Complete member state; clients replace their cached copy.
+  Member member = 1;
+}
+
+// MemberRemoved announces that a user left the member directory: the user is
+// banned (by key or by address), so the server hides them from every viewer.
+// Presence is separate: `users` loses the row when the session ends, so an
+// account that is still connected keeps its presence row until it disconnects.
+message MemberRemoved {
+  // Id of the user that is no longer a member.
+  uint64 user_id = 1;
 }

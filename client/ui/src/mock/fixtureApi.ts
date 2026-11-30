@@ -6,6 +6,7 @@ import type {
   CoreApi,
   CoreEvent,
   CoreState,
+  CustomSound,
   DeviceList,
   IdentityInfo,
   ParticipantSettings,
@@ -15,6 +16,7 @@ import type {
   NativeStreamSupport,
   StreamCredentialsView,
   UpdateCheck,
+  UpdateInfo,
   VoiceEvent,
   VoiceState,
 } from "@/core/api";
@@ -32,8 +34,26 @@ import {
 } from "@/proto/rostalk/v1/state_pb";
 import { namesToPermissions } from "@/lib/permissions";
 
-import { subscribeFixtureAvatars } from "./avatarFixtures";
+import {
+  subscribeFixtureAvatars,
+  subscribeFixtureServerIcon,
+} from "./avatarFixtures";
 import { fixtureDevices, fixtureSettings, fixtureState } from "./fixtures";
+import { resetFixtureGifSettings } from "./gifFixtures";
+
+/**
+ * Browser preview of the GIF catalogue (P37): `?gif=1` means the server has
+ * the switch on and a stored key, so Playwright and the gallery can show the
+ * picker. The key never exists here; this file is never loaded by the desktop
+ * client.
+ */
+function gifEnabledFromQuery(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const param = new URLSearchParams(window.location.search).get("gif");
+  return param === "1" || param === "on" || param === "env";
+}
 
 const fixtureVoiceState: VoiceState = {
   media: "connected",
@@ -51,7 +71,9 @@ const fixtureVoiceState: VoiceState = {
     pushToTalk: true,
     toggleMute: false,
     toggleDeafen: false,
+    muteChannel: false,
   },
+  channelMute: [],
   inputDevice: "fixture-mic",
   outputDevice: "fixture-headphones",
   error: null,
@@ -87,11 +109,34 @@ subscribeFixtureAvatars(({ userId }) => {
   }
 });
 
+// A server icon change reaches the mirror as the same `serverUpdated` delta
+// the real core would forward after the server broadcast.
+subscribeFixtureServerIcon(() => {
+  if (!fixtureState.server) {
+    return;
+  }
+  const event: CoreEvent = {
+    type: "delta",
+    payload: {
+      type: "serverUpdated",
+      payload: structuredClone(fixtureState.server),
+    },
+  };
+  for (const listener of coreListeners) {
+    listener(event);
+  }
+});
+
 /** Alternate screens for state screenshots (`?state=banned`, …). */
 function stateForQuery(): CoreState {
   const params = new URLSearchParams(window.location.search);
   const variant = params.get("state");
   const base = structuredClone(fixtureState);
+  if (base.server) {
+    // The switch is a server setting, so the query changes the snapshot the
+    // same way `ServerInfo.gif_enabled` would.
+    base.server.gifEnabled = gifEnabledFromQuery();
+  }
   const requestedServer = params.get("server");
   if (requestedServer === "rostalk" || requestedServer === "long") {
     const name =
@@ -113,6 +158,7 @@ function stateForQuery(): CoreState {
       roles: [],
       channels: [],
       users: [],
+      members: [],
       selfUserId: 0,
       nickname: "",
       permissions: null,
@@ -128,6 +174,7 @@ function stateForQuery(): CoreState {
       roles: [],
       channels: [],
       users: [],
+      members: [],
       selfUserId: 0,
       nickname: "",
       permissions: null,
@@ -149,6 +196,7 @@ function stateForQuery(): CoreState {
       roles: [],
       channels: [],
       users: [],
+      members: [],
       selfUserId: 0,
       nickname: "",
       permissions: null,
@@ -177,6 +225,7 @@ function stateForQuery(): CoreState {
       roles: [],
       channels: [],
       users: [],
+      members: [],
       selfUserId: 0,
       nickname: "",
       permissions: null,
@@ -207,6 +256,9 @@ function stateForQuery(): CoreState {
       voice: { ...user.voice, away: false },
     }));
     base.users = participants;
+    base.members = base.members.filter((member) =>
+      participants.some((user) => user.id === member.id),
+    );
     if (base.server) {
       base.server.onlineUsers = participants.length;
     }
@@ -545,7 +597,7 @@ export const fixtureCoreApi: CoreApi = {
   },
 
   async connect(): Promise<CoreState> {
-    return structuredClone(fixtureState);
+    return stateForQuery();
   },
 
   async probeServer(host: string): Promise<ServerProbeView> {
@@ -669,7 +721,11 @@ export const fixtureCoreApi: CoreApi = {
   },
 
   async updateSettings(next: ClientSettings): Promise<ClientSettings> {
+    const participants = structuredClone(settings.participants);
     settings = structuredClone(next);
+    // The real core keeps the participant list it owns, so a save from a
+    // stale mirror cannot drop a mute a global key made (P36).
+    settings.participants = participants;
     voice = {
       ...voice,
       gate: settings.voice.gate,
@@ -692,6 +748,15 @@ export const fixtureCoreApi: CoreApi = {
       existing.muted = muted;
     } else {
       settings.participants.push({ key, volume, muted });
+    }
+    // The real core tells every listener about a preference it changed on its
+    // own, so a global participant key reaches the settings mirror (P36).
+    const event: CoreEvent = {
+      type: "participants",
+      payload: structuredClone(settings.participants),
+    };
+    for (const listener of coreListeners) {
+      listener(event);
     }
     return structuredClone(settings.participants);
   },
@@ -736,6 +801,7 @@ export const fixtureCoreApi: CoreApi = {
         selfMuted: false,
         deafened: false,
         micTest: false,
+        channelMute: [],
         error: null,
       };
     }
@@ -775,6 +841,28 @@ export const fixtureCoreApi: CoreApi = {
   async setVoiceParticipantVolume(): Promise<void> {},
   async setVoiceParticipantMuted(): Promise<void> {},
 
+  async toggleChannelMute(): Promise<boolean> {
+    if (voice.channelMute.length > 0) {
+      voice = { ...voice, channelMute: [] };
+      return true;
+    }
+    const self = fixtureState.users.find(
+      (user) => user.id === fixtureState.selfUserId,
+    );
+    const channelId = self?.channelId ?? voice.channelId;
+    const ids = fixtureState.users
+      .filter(
+        (user) =>
+          user.id !== fixtureState.selfUserId && user.channelId === channelId,
+      )
+      .map((user) => user.id);
+    if (ids.length === 0) {
+      return false;
+    }
+    voice = { ...voice, channelMute: ids };
+    return true;
+  },
+
   async setVoiceMicTest(enabled: boolean): Promise<void> {
     voice = { ...voice, micTest: enabled };
   },
@@ -787,6 +875,21 @@ export const fixtureCoreApi: CoreApi = {
   // settings window and the stream mirror behave the same as in the shell.
   async playVoiceSound(): Promise<void> {},
   async previewVoiceSound(): Promise<void> {},
+
+  // No native dialog in the browser: the import is always cancelled.
+  async pickCustomSound(): Promise<CustomSound | null> {
+    return null;
+  },
+  async clearCustomSound(event): Promise<CustomSound[]> {
+    settings.voice.customSounds = settings.voice.customSounds.filter(
+      (entry) => entry.event !== event,
+    );
+    return settings.voice.customSounds;
+  },
+  async clearAllCustomSounds(): Promise<CustomSound[]> {
+    settings.voice.customSounds = [];
+    return settings.voice.customSounds;
+  },
 
   async setVoicePttBinding(accelerator: string | null): Promise<void> {
     settings.voice.hotkeys = settings.voice.hotkeys.map((binding) =>
@@ -837,10 +940,21 @@ export const fixtureCoreApi: CoreApi = {
     };
   },
 
+  async maybeCheckForUpdate(): Promise<UpdateInfo | null> {
+    // The gallery always has a newer release, so the banner can be reviewed
+    // without a server or a real manifest.
+    return {
+      currentVersion: fixtureState.clientVersion,
+      version: "0.2.0",
+      notes: null,
+      date: null,
+      source: "fixture",
+    };
+  },
+
   async installUpdate(): Promise<void> {
     throw new Error("updates are unavailable in the browser fixture");
   },
-
   subscribeUpdateProgress(): () => void {
     return () => {};
   },
@@ -909,4 +1023,5 @@ export function resetFixtureSettings(): void {
   settings = structuredClone(fixtureSettings);
   devices = structuredClone(fixtureDevices);
   voice = structuredClone(fixtureVoiceState);
+  resetFixtureGifSettings();
 }

@@ -568,6 +568,13 @@ pub enum MixerUpdate {
     Leveling(bool),
     /// Play an event cue; `preview` ignores the switches (settings window).
     Sound { sound: EventSound, preview: bool },
+    /// Replace one cue with a local file, or restore the embedded one (`None`).
+    ///
+    /// The samples were decoded and normalised off the playback thread.
+    CustomSound {
+        sound: EventSound,
+        clip: Option<Arc<[i16]>>,
+    },
     /// Replace the cue settings.
     Sounds(SoundSettings),
 }
@@ -1796,6 +1803,7 @@ fn drain_updates(ctx: &mut PlaybackContext) {
                     ctx.sounds.play(sound);
                 }
             }
+            Ok(MixerUpdate::CustomSound { sound, clip }) => ctx.sounds.set_custom(sound, clip),
             Ok(MixerUpdate::Sounds(settings)) => ctx.sounds.set_settings(settings),
             Err(TryRecvError::Empty) => break,
             Err(TryRecvError::Disconnected) => break,

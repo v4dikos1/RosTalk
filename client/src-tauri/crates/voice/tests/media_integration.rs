@@ -48,7 +48,8 @@ fn tone_processing() -> ProcessingSettings {
 fn make_core() -> (CoreHandle, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let vault = IdentityVault::new("test", MemoryStore::new());
-    let core = CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {})).expect("core");
+    let core =
+        CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "test").expect("core");
     (core, dir)
 }
 

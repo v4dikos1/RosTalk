@@ -20,7 +20,7 @@ import { UserAvatar } from "@/components/common/UserAvatar";
 import { LiveBadge } from "@/components/streams/LiveBadge";
 import { StreamViewers } from "@/components/streams/StreamViewers";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { isDesktop } from "@/core";
 import type { ChannelView, UserView } from "@/core/api";
@@ -160,7 +160,6 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
           className="flex-1"
           icon={Radio}
           title={t("streams.emptyTitle")}
-          description={t("streams.emptyHint")}
         />
       ) : (
         <div
@@ -486,7 +485,7 @@ function RemoteTile({
 
   const message =
     state === "idle"
-      ? t("streams.watchHint")
+      ? null
       : state === "connecting"
         ? t("streams.stateConnecting")
         : state === "waiting"
@@ -534,12 +533,14 @@ function RemoteTile({
           <p className="text-[13px] font-medium text-white">
             {user.nickname}
           </p>
-          <p
-            data-testid={`stream-state-${user.id}`}
-            className="max-w-[240px] text-[11px] text-white/60"
-          >
-            {message}
-          </p>
+          {message ? (
+            <p
+              data-testid={`stream-state-${user.id}`}
+              className="max-w-[240px] text-[11px] text-white/60"
+            >
+              {message}
+            </p>
+          ) : null}
           {state === "idle" ? (
             <Button
               ref={watchRef}
@@ -629,16 +630,13 @@ function RemoteTile({
             value={quality}
             aria-label={t("streams.quality")}
             data-testid={`stream-quality-${user.id}`}
-            onChange={(event) =>
-              streamEngine.setQuality(
-                user.id,
-                event.target.value as StreamQualityMode,
-              )
+            onValueChange={(value) =>
+              streamEngine.setQuality(user.id, value as StreamQualityMode)
             }
           >
-            <option value="high">{t("streams.qualityHigh")}</option>
-            <option value="auto">{t("streams.qualityAuto")}</option>
-            <option value="low">{t("streams.qualityLow")}</option>
+            <SelectItem value="high">{t("streams.qualityHigh")}</SelectItem>
+            <SelectItem value="auto">{t("streams.qualityAuto")}</SelectItem>
+            <SelectItem value="low">{t("streams.qualityLow")}</SelectItem>
           </Select>
           <span className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/45 px-2 py-1">
             <button

@@ -10,7 +10,7 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Message as Message$1, UnreadCounter } from "./chat_pb";
 import { file_rostalk_v1_chat } from "./chat_pb";
-import type { Channel, MyPermissions, Role, ServerInfo, User } from "./state_pb";
+import type { Channel, Member, MyPermissions, Role, ServerInfo, User } from "./state_pb";
 import { file_rostalk_v1_state } from "./state_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/events.proto.
  */
 export const file_rostalk_v1_events: GenFile = /*@__PURE__*/
-  fileDesc("Chdyb3N0YWxrL3YxL2V2ZW50cy5wcm90bxIKcm9zdGFsay52MSLwBQoFRXZlbnQSLQoLdXNlcl9qb2luZWQYASABKAsyFi5yb3N0YWxrLnYxLlVzZXJKb2luZWRIABIpCgl1c2VyX2xlZnQYAiABKAsyFC5yb3N0YWxrLnYxLlVzZXJMZWZ0SAASKwoKdXNlcl9tb3ZlZBgDIAEoCzIVLnJvc3RhbGsudjEuVXNlck1vdmVkSAASLwoMdXNlcl91cGRhdGVkGAQgASgLMhcucm9zdGFsay52MS5Vc2VyVXBkYXRlZEgAEjUKD2NoYW5uZWxfY3JlYXRlZBgFIAEoCzIaLnJvc3RhbGsudjEuQ2hhbm5lbENyZWF0ZWRIABI1Cg9jaGFubmVsX3VwZGF0ZWQYBiABKAsyGi5yb3N0YWxrLnYxLkNoYW5uZWxVcGRhdGVkSAASNQoPY2hhbm5lbF9kZWxldGVkGAcgASgLMhoucm9zdGFsay52MS5DaGFubmVsRGVsZXRlZEgAEjMKDnNlcnZlcl91cGRhdGVkGAggASgLMhkucm9zdGFsay52MS5TZXJ2ZXJVcGRhdGVkSAASMQoNcm9sZXNfdXBkYXRlZBgJIAEoCzIYLnJvc3RhbGsudjEuUm9sZXNVcGRhdGVkSAASPQoTcGVybWlzc2lvbnNfdXBkYXRlZBgKIAEoCzIeLnJvc3RhbGsudjEuUGVybWlzc2lvbnNVcGRhdGVkSAASNQoPbWVzc2FnZV9jcmVhdGVkGAsgASgLMhoucm9zdGFsay52MS5NZXNzYWdlQ3JlYXRlZEgAEjUKD21lc3NhZ2VfdXBkYXRlZBgMIAEoCzIaLnJvc3RhbGsudjEuTWVzc2FnZVVwZGF0ZWRIABI1Cg9tZXNzYWdlX2RlbGV0ZWQYDSABKAsyGi5yb3N0YWxrLnYxLk1lc3NhZ2VEZWxldGVkSAASMwoOdW5yZWFkX3VwZGF0ZWQYDiABKAsyGS5yb3N0YWxrLnYxLlVucmVhZFVwZGF0ZWRIAEIJCgdwYXlsb2FkIiwKClVzZXJKb2luZWQSHgoEdXNlchgBIAEoCzIQLnJvc3RhbGsudjEuVXNlciIbCghVc2VyTGVmdBIPCgd1c2VyX2lkGAEgASgEIkwKCVVzZXJNb3ZlZBIPCgd1c2VyX2lkGAEgASgEEhcKD2Zyb21fY2hhbm5lbF9pZBgCIAEoBBIVCg10b19jaGFubmVsX2lkGAMgASgEIi0KC1VzZXJVcGRhdGVkEh4KBHVzZXIYASABKAsyEC5yb3N0YWxrLnYxLlVzZXIiNgoOQ2hhbm5lbENyZWF0ZWQSJAoHY2hhbm5lbBgBIAEoCzITLnJvc3RhbGsudjEuQ2hhbm5lbCI2Cg5DaGFubmVsVXBkYXRlZBIkCgdjaGFubmVsGAEgASgLMhMucm9zdGFsay52MS5DaGFubmVsIiQKDkNoYW5uZWxEZWxldGVkEhIKCmNoYW5uZWxfaWQYASABKAQiNwoNU2VydmVyVXBkYXRlZBImCgZzZXJ2ZXIYASABKAsyFi5yb3N0YWxrLnYxLlNlcnZlckluZm8iLwoMUm9sZXNVcGRhdGVkEh8KBXJvbGVzGAEgAygLMhAucm9zdGFsay52MS5Sb2xlIkQKElBlcm1pc3Npb25zVXBkYXRlZBIuCgtwZXJtaXNzaW9ucxgBIAEoCzIZLnJvc3RhbGsudjEuTXlQZXJtaXNzaW9ucyI2Cg5NZXNzYWdlQ3JlYXRlZBIkCgdtZXNzYWdlGAEgASgLMhMucm9zdGFsay52MS5NZXNzYWdlIjYKDk1lc3NhZ2VVcGRhdGVkEiQKB21lc3NhZ2UYASABKAsyEy5yb3N0YWxrLnYxLk1lc3NhZ2UiNgoOTWVzc2FnZURlbGV0ZWQSJAoHbWVzc2FnZRgBIAEoCzITLnJvc3RhbGsudjEuTWVzc2FnZSI7Cg1VbnJlYWRVcGRhdGVkEioKB2NvdW50ZXIYASABKAsyGS5yb3N0YWxrLnYxLlVucmVhZENvdW50ZXJCP1o9Z2l0aHViLmNvbS92NGRpa29zMS9Sb3NUYWxrL3Byb3RvL2dlbi9nby9yb3N0YWxrL3YxO3Jvc3RhbGt2MWIGcHJvdG8z", [file_rostalk_v1_chat, file_rostalk_v1_state]);
+  fileDesc("Chdyb3N0YWxrL3YxL2V2ZW50cy5wcm90bxIKcm9zdGFsay52MSLaBgoFRXZlbnQSLQoLdXNlcl9qb2luZWQYASABKAsyFi5yb3N0YWxrLnYxLlVzZXJKb2luZWRIABIpCgl1c2VyX2xlZnQYAiABKAsyFC5yb3N0YWxrLnYxLlVzZXJMZWZ0SAASKwoKdXNlcl9tb3ZlZBgDIAEoCzIVLnJvc3RhbGsudjEuVXNlck1vdmVkSAASLwoMdXNlcl91cGRhdGVkGAQgASgLMhcucm9zdGFsay52MS5Vc2VyVXBkYXRlZEgAEjUKD2NoYW5uZWxfY3JlYXRlZBgFIAEoCzIaLnJvc3RhbGsudjEuQ2hhbm5lbENyZWF0ZWRIABI1Cg9jaGFubmVsX3VwZGF0ZWQYBiABKAsyGi5yb3N0YWxrLnYxLkNoYW5uZWxVcGRhdGVkSAASNQoPY2hhbm5lbF9kZWxldGVkGAcgASgLMhoucm9zdGFsay52MS5DaGFubmVsRGVsZXRlZEgAEjMKDnNlcnZlcl91cGRhdGVkGAggASgLMhkucm9zdGFsay52MS5TZXJ2ZXJVcGRhdGVkSAASMQoNcm9sZXNfdXBkYXRlZBgJIAEoCzIYLnJvc3RhbGsudjEuUm9sZXNVcGRhdGVkSAASPQoTcGVybWlzc2lvbnNfdXBkYXRlZBgKIAEoCzIeLnJvc3RhbGsudjEuUGVybWlzc2lvbnNVcGRhdGVkSAASNQoPbWVzc2FnZV9jcmVhdGVkGAsgASgLMhoucm9zdGFsay52MS5NZXNzYWdlQ3JlYXRlZEgAEjUKD21lc3NhZ2VfdXBkYXRlZBgMIAEoCzIaLnJvc3RhbGsudjEuTWVzc2FnZVVwZGF0ZWRIABI1Cg9tZXNzYWdlX2RlbGV0ZWQYDSABKAsyGi5yb3N0YWxrLnYxLk1lc3NhZ2VEZWxldGVkSAASMwoOdW5yZWFkX3VwZGF0ZWQYDiABKAsyGS5yb3N0YWxrLnYxLlVucmVhZFVwZGF0ZWRIABIzCg5tZW1iZXJfdXBkYXRlZBgPIAEoCzIZLnJvc3RhbGsudjEuTWVtYmVyVXBkYXRlZEgAEjMKDm1lbWJlcl9yZW1vdmVkGBAgASgLMhkucm9zdGFsay52MS5NZW1iZXJSZW1vdmVkSABCCQoHcGF5bG9hZCIsCgpVc2VySm9pbmVkEh4KBHVzZXIYASABKAsyEC5yb3N0YWxrLnYxLlVzZXIiGwoIVXNlckxlZnQSDwoHdXNlcl9pZBgBIAEoBCJMCglVc2VyTW92ZWQSDwoHdXNlcl9pZBgBIAEoBBIXCg9mcm9tX2NoYW5uZWxfaWQYAiABKAQSFQoNdG9fY2hhbm5lbF9pZBgDIAEoBCItCgtVc2VyVXBkYXRlZBIeCgR1c2VyGAEgASgLMhAucm9zdGFsay52MS5Vc2VyIjYKDkNoYW5uZWxDcmVhdGVkEiQKB2NoYW5uZWwYASABKAsyEy5yb3N0YWxrLnYxLkNoYW5uZWwiNgoOQ2hhbm5lbFVwZGF0ZWQSJAoHY2hhbm5lbBgBIAEoCzITLnJvc3RhbGsudjEuQ2hhbm5lbCIkCg5DaGFubmVsRGVsZXRlZBISCgpjaGFubmVsX2lkGAEgASgEIjcKDVNlcnZlclVwZGF0ZWQSJgoGc2VydmVyGAEgASgLMhYucm9zdGFsay52MS5TZXJ2ZXJJbmZvIi8KDFJvbGVzVXBkYXRlZBIfCgVyb2xlcxgBIAMoCzIQLnJvc3RhbGsudjEuUm9sZSJEChJQZXJtaXNzaW9uc1VwZGF0ZWQSLgoLcGVybWlzc2lvbnMYASABKAsyGS5yb3N0YWxrLnYxLk15UGVybWlzc2lvbnMiNgoOTWVzc2FnZUNyZWF0ZWQSJAoHbWVzc2FnZRgBIAEoCzITLnJvc3RhbGsudjEuTWVzc2FnZSI2Cg5NZXNzYWdlVXBkYXRlZBIkCgdtZXNzYWdlGAEgASgLMhMucm9zdGFsay52MS5NZXNzYWdlIjYKDk1lc3NhZ2VEZWxldGVkEiQKB21lc3NhZ2UYASABKAsyEy5yb3N0YWxrLnYxLk1lc3NhZ2UiOwoNVW5yZWFkVXBkYXRlZBIqCgdjb3VudGVyGAEgASgLMhkucm9zdGFsay52MS5VbnJlYWRDb3VudGVyIjMKDU1lbWJlclVwZGF0ZWQSIgoGbWVtYmVyGAEgASgLMhIucm9zdGFsay52MS5NZW1iZXIiIAoNTWVtYmVyUmVtb3ZlZBIPCgd1c2VyX2lkGAEgASgEQj9aPWdpdGh1Yi5jb20vdjRkaWtvczEvUm9zVGFsay9wcm90by9nZW4vZ28vcm9zdGFsay92MTtyb3N0YWxrdjFiBnByb3RvMw", [file_rostalk_v1_chat, file_rostalk_v1_state]);
 
 /**
  * Event wraps one state change. Exactly one variant is set.
@@ -150,6 +150,22 @@ export type Event = Message<"rostalk.v1.Event"> & {
      */
     value: UnreadUpdated;
     case: "unreadUpdated";
+  } | {
+    /**
+     * A member directory entry was added or changed (stage P35).
+     *
+     * @generated from field: rostalk.v1.MemberUpdated member_updated = 15;
+     */
+    value: MemberUpdated;
+    case: "memberUpdated";
+  } | {
+    /**
+     * A member left the directory (stage P35).
+     *
+     * @generated from field: rostalk.v1.MemberRemoved member_removed = 16;
+     */
+    value: MemberRemoved;
+    case: "memberRemoved";
   } | { case: undefined; value?: undefined };
 };
 
@@ -470,4 +486,49 @@ export type UnreadUpdated = Message<"rostalk.v1.UnreadUpdated"> & {
  */
 export const UnreadUpdatedSchema: GenMessage<UnreadUpdated> = /*@__PURE__*/
   messageDesc(file_rostalk_v1_events, 14);
+
+/**
+ * MemberUpdated upserts one entry of the member directory.
+ *
+ * @generated from message rostalk.v1.MemberUpdated
+ */
+export type MemberUpdated = Message<"rostalk.v1.MemberUpdated"> & {
+  /**
+   * Complete member state; clients replace their cached copy.
+   *
+   * @generated from field: rostalk.v1.Member member = 1;
+   */
+  member?: Member | undefined;
+};
+
+/**
+ * Describes the message rostalk.v1.MemberUpdated.
+ * Use `create(MemberUpdatedSchema)` to create a new message.
+ */
+export const MemberUpdatedSchema: GenMessage<MemberUpdated> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_events, 15);
+
+/**
+ * MemberRemoved announces that a user left the member directory: the user is
+ * banned (by key or by address), so the server hides them from every viewer.
+ * Presence is separate: `users` loses the row when the session ends, so an
+ * account that is still connected keeps its presence row until it disconnects.
+ *
+ * @generated from message rostalk.v1.MemberRemoved
+ */
+export type MemberRemoved = Message<"rostalk.v1.MemberRemoved"> & {
+  /**
+   * Id of the user that is no longer a member.
+   *
+   * @generated from field: uint64 user_id = 1;
+   */
+  userId: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MemberRemoved.
+ * Use `create(MemberRemovedSchema)` to create a new message.
+ */
+export const MemberRemovedSchema: GenMessage<MemberRemoved> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_events, 16);
 

@@ -1,6 +1,7 @@
 // Package backup writes and restores the single RosTalk server archive: the
-// SQLite database, the TLS/identity keys, ACME state and the pending admin
-// invite. `rostalk-server backup` and `rostalk-server restore` are thin wrappers.
+// SQLite database, the TLS/identity keys, ACME state, the pending admin invite
+// and the GIF API key. `rostalk-server backup` and `rostalk-server restore` are
+// thin wrappers.
 //
 // The database goes into the archive through store.Snapshot (VACUUM INTO), so a
 // running server is safe to back up. Every file carries its own SHA-256 in the
@@ -26,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/legacy"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
 )
@@ -674,7 +676,8 @@ func restoredMode(name string, recorded uint32) fs.FileMode {
 		name == "identity.key",
 		name == "ca.key",
 		name == "server.key",
-		name == "admin-invite":
+		name == "admin-invite",
+		name == gifs.KeyFileName:
 		return 0o600
 	case strings.HasPrefix(name, "files/"):
 		// Attachments are private to the conversations that reference them.

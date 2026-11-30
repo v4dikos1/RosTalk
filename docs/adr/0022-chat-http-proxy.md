@@ -51,6 +51,13 @@ HTTP API принимает такой токен как пользовател�
 | POST | `/chat/attachments` | загрузка файла |
 | GET | `/chat/attachments/{id}` | чтение вложения |
 
+> Дополнено ADR 0042 и ADR 0044: к трём маршрутам добавился набор `/gifs/*`.
+> Прокси пересылает на сервер `GET /gifs/trending`, `GET /gifs/search`,
+> `GET /gifs/media/{id}`, `GET /gifs/settings`, `PUT /gifs/settings`,
+> `PUT /gifs/key` и `DELETE /gifs/key`. Действуют те же правила токена и
+> allowlist; ключ провайдера, кэш и таблица непрозрачных id живут на сервере,
+> а не в ядре. Права, лимиты и коды — в ADR 0044.
+
 Прокси открывает TLS-соединение к серверу с тем же `PinnedVerifier`, что и
 control plane: принимается ровно лист с отпечатком из активной ссылки. Токен
 сессии добавляется в `Authorization` уже на стороне ядра. Общего

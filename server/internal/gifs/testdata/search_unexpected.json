@@ -1,0 +1,48 @@
+{
+  "results": [
+    {
+      "id": "good-1",
+      "content_description": "A cat",
+      "media_formats": {
+        "gif": {
+          "url": "https://static.klipy.com/good-1.gif",
+          "dims": [200, 150],
+          "size": 5000
+        }
+      },
+      "unexpected": {"nested": true}
+    },
+    {
+      "id": 42,
+      "media_formats": {
+        "gif": {"url": "https://static.klipy.com/number-id.gif", "dims": [1, 1]}
+      }
+    },
+    {
+      "id": "no-gif-format",
+      "media_formats": {
+        "mp4": {"url": "https://static.klipy.com/video.mp4", "dims": [1, 1]}
+      }
+    },
+    {
+      "id": "bad-formats",
+      "media_formats": "not an object"
+    },
+    {
+      "id": "bad-url-type",
+      "media_formats": {
+        "gif": {"url": 7, "dims": [1, 1]}
+      }
+    },
+    "not an object",
+    {
+      "id": "good-2",
+      "media_formats": {
+        "mediumgif": {"url": "https://static.klipy.com/good-2.gif", "dims": [320, 200]},
+        "tinygif": {"url": 7}
+      }
+    }
+  ],
+  "next": null,
+  "extra": [1, 2, 3]
+}

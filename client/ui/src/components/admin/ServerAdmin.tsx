@@ -1,6 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data screens synchronise with the core through async requests */
 import {
   BadgeCheck,
+  Film,
   KeyRound,
   ListChecks,
   ScrollText,
@@ -31,6 +32,7 @@ import { AdminEmpty } from "./AdminCommon";
 import { ApiTokensPanel } from "./ApiTokensPanel";
 import { AuditPanel } from "./AuditPanel";
 import { ChannelEditor } from "./ChannelEditor";
+import { GifPanel } from "./GifPanel";
 import { InvitesPanel } from "./InvitesPanel";
 import { MembersPanel } from "./MembersPanel";
 import { RoleEditor } from "./RoleEditor";
@@ -46,6 +48,7 @@ const TAB_ICONS = {
   members: Users,
   audit: ScrollText,
   tokens: KeyRound,
+  gif: Film,
 } as const;
 
 /**
@@ -67,6 +70,7 @@ export function ServerAdmin() {
       "members",
       "audit",
       "tokens",
+      "gif",
     ];
     return allowed.includes(requested as AdminTab)
       ? (requested as AdminTab)
@@ -212,6 +216,7 @@ export function ServerAdmin() {
         {tab === "tokens" ? (
           <ApiTokensPanel roles={roles} actorHighest={actorHighest} manageServer={manageServer} />
         ) : null}
+        {tab === "gif" ? <GifPanel /> : null}
       </div>
     </div>
   );

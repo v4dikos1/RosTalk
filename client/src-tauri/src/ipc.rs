@@ -9,18 +9,20 @@
 //! audio commands drive the real stage 2.3 voice engine (devices, gate,
 //! processing, level meter and loopback check). There is one audio tract.
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event as _;
 
 use rostalk_core::{
     AudioProcessing, ChatProxyView, ChatTarget, ClientSettings, ConnectRequest, CoreError,
-    CoreErrorCode, CoreEvent, CoreHandle, CoreState, CueSettings, GateSettings, HotkeyAction,
-    IdentityInfo, LocalePreference, ParticipantSettings, ServerProbeView, VoiceStatePatch,
-    VoiceToggle,
+    CoreErrorCode, CoreEvent, CoreHandle, CoreState, CueSettings, CustomSound, GateSettings,
+    HotkeyAction, IdentityInfo, LocalePreference, ParticipantSettings, ServerProbeView,
+    VoiceStatePatch, VoiceToggle,
 };
+use rostalk_voice::custom_sound::{self, CustomSoundError};
 use rostalk_voice::loopback::StreamAudioSupport;
 use rostalk_voice::stream_audio::{stream_gain, StreamAudioState};
 use rostalk_voice::{
@@ -86,10 +88,13 @@ impl IdentityPathState {
 
 /// Health check kept from stage 2.1; the about pane uses it to prove the IPC
 /// round trip and to show the real client version.
+///
+/// The version is the shell crate's (`client/src-tauri/Cargo.toml`), the one
+/// the release bumps; `CoreHandle` reports the same value (P34).
 #[tauri::command]
 #[specta::specta]
 pub fn ping() -> rostalk_core::PingReply {
-    rostalk_core::ping()
+    rostalk_core::ping(env!("CARGO_PKG_VERSION"))
 }
 
 /// Writes one interface error into the local diagnostics log.
@@ -415,15 +420,12 @@ pub fn set_voice_sounds(
     current.voice.sounds = CueSettings {
         enabled: settings.enabled,
         volume: settings.volume.clamp(0.0, 100.0).round() as u8,
-        set: match settings.set {
-            rostalk_voice::CueSoundSet::Soft => rostalk_core::SoundSet::Soft,
-            rostalk_voice::CueSoundSet::Bright => rostalk_core::SoundSet::Bright,
-        },
         channel: settings.channel,
         microphone: settings.microphone,
         sound: settings.sound,
         streams: settings.streams,
         messages: settings.messages,
+        mentions: settings.mentions,
         connection: settings.connection,
         push_to_talk: settings.push_to_talk,
     };
@@ -451,6 +453,187 @@ pub fn preview_voice_sound(
     voice
         .preview_sound(sound)
         .map_err(|error| CoreError::internal(error.user_message()))
+}
+
+/// One import or reset at a time (P36). A second call while a dialog is open
+/// returns `Busy` instead of opening a second dialog or racing the write.
+struct CustomSoundGuard;
+
+static CUSTOM_SOUND_IMPORTING: OnceLock<AtomicBool> = OnceLock::new();
+
+fn custom_sound_guard() -> Option<CustomSoundGuard> {
+    let flag = CUSTOM_SOUND_IMPORTING.get_or_init(|| AtomicBool::new(false));
+    flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .ok()
+        .map(|_| CustomSoundGuard)
+}
+
+impl Drop for CustomSoundGuard {
+    fn drop(&mut self) {
+        if let Some(flag) = CUSTOM_SOUND_IMPORTING.get() {
+            flag.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// `<app data>/sounds/custom`, created on demand. Every file name there comes
+/// from `custom_sound::file_name`, never from the chosen path.
+fn custom_sounds_dir(app: &AppHandle) -> Result<std::path::PathBuf, CustomSoundError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| CustomSoundError::Unreadable)?
+        .join("sounds")
+        .join("custom");
+    std::fs::create_dir_all(&dir).map_err(|_| CustomSoundError::Unreadable)?;
+    Ok(dir)
+}
+
+/// Opens the native picker and imports the chosen file as one cue (P36).
+///
+/// The dialog, the read, the decode and the atomic write run on a blocking
+/// task. Only the basename and the duration reach the settings and the UI.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_custom_sound(
+    app: AppHandle,
+    core: State<'_, Arc<CoreHandle>>,
+    voice: State<'_, VoiceHandle>,
+    event: EventSound,
+) -> Result<Option<CustomSound>, CustomSoundError> {
+    let _guard = custom_sound_guard().ok_or(CustomSoundError::Busy)?;
+    let dir = custom_sounds_dir(&app)?;
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("Audio", &["wav", "mp3", "ogg"])
+            .pick_file()
+    })
+    .await
+    .map_err(|_| CustomSoundError::Unreadable)?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let import_dir = dir.clone();
+    let imported = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(String, custom_sound::ImportedSound), CustomSoundError> {
+            let name = custom_sound::display_name(&path).ok_or(CustomSoundError::Unreadable)?;
+            let imported = custom_sound::import(&path)?;
+            custom_sound::store(
+                &import_dir.join(custom_sound::file_name(event)),
+                &imported.clip,
+            )?;
+            Ok((name, imported))
+        },
+    )
+    .await
+    .map_err(|_| CustomSoundError::Unreadable)??;
+    let (name, imported) = imported;
+    let sound = CustomSound {
+        event: crate::core_event(event),
+        name,
+        duration_ms: imported.duration_ms,
+    };
+    if let Err(error) = core.set_custom_sound(sound.clone()) {
+        log::warn!(
+            "custom sound {} could not be saved: {}",
+            sound.event.id(),
+            error.message
+        );
+        let _ = std::fs::remove_file(dir.join(custom_sound::file_name(event)));
+        return Err(CustomSoundError::Unreadable);
+    }
+    let clip = std::sync::Arc::from(imported.clip);
+    if let Err(error) = voice.set_custom_sound(event, Some(clip)) {
+        log::warn!(
+            "custom sound {} did not reach the engine: {}",
+            sound.event.id(),
+            error.user_message()
+        );
+    }
+    Ok(Some(sound))
+}
+
+/// Restores the embedded cue: removes the file and its settings entry (P36).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_custom_sound(
+    app: AppHandle,
+    core: State<'_, Arc<CoreHandle>>,
+    voice: State<'_, VoiceHandle>,
+    event: EventSound,
+) -> Result<Vec<CustomSound>, CustomSoundError> {
+    let _guard = custom_sound_guard().ok_or(CustomSoundError::Busy)?;
+    let dir = custom_sounds_dir(&app)?;
+    remove_custom_file(&dir, event).await;
+    let saved = core
+        .remove_custom_sound(crate::core_event(event))
+        .map_err(|error| {
+            log::warn!(
+                "custom sound {} could not be dropped: {}",
+                event.id(),
+                error.message
+            );
+            CustomSoundError::Unreadable
+        })?;
+    if let Err(error) = voice.set_custom_sound(event, None) {
+        log::warn!(
+            "custom sound {} did not reach the engine: {}",
+            event.id(),
+            error.user_message()
+        );
+    }
+    Ok(saved)
+}
+
+/// Restores every embedded cue and deletes all custom files (P36).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_all_custom_sounds(
+    app: AppHandle,
+    core: State<'_, Arc<CoreHandle>>,
+    voice: State<'_, VoiceHandle>,
+) -> Result<Vec<CustomSound>, CustomSoundError> {
+    let _guard = custom_sound_guard().ok_or(CustomSoundError::Busy)?;
+    let dir = custom_sounds_dir(&app)?;
+    let remove_dir = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for event in EventSound::ALL {
+            remove_custom_file_blocking(&remove_dir, event);
+        }
+    })
+    .await
+    .map_err(|_| CustomSoundError::Unreadable)?;
+    let saved = core.clear_custom_sounds().map_err(|error| {
+        log::warn!("custom sounds could not be cleared: {}", error.message);
+        CustomSoundError::Unreadable
+    })?;
+    for event in EventSound::ALL {
+        if let Err(error) = voice.set_custom_sound(event, None) {
+            log::warn!(
+                "custom sound {} did not reach the engine: {}",
+                event.id(),
+                error.user_message()
+            );
+        }
+    }
+    Ok(saved)
+}
+
+async fn remove_custom_file(dir: &std::path::Path, event: EventSound) {
+    let dir = dir.to_path_buf();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        remove_custom_file_blocking(&dir, event);
+    })
+    .await;
+}
+
+fn remove_custom_file_blocking(dir: &std::path::Path, event: EventSound) {
+    let path = dir.join(custom_sound::file_name(event));
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => log::warn!("custom sound {} could not be removed", event.id()),
+    }
 }
 
 /// Per-participant playback volume, 0..200 %.
@@ -755,15 +938,47 @@ pub fn update_settings(
 }
 
 /// Stores local volume and mute for one user (`server_id:user_id`).
+///
+/// The whole map of the current server is pushed to the engine after the save,
+/// so the preference works right away; an unmute also removes the user from the
+/// temporary mute-all overlay (P36).
 #[tauri::command]
 #[specta::specta]
 pub fn set_participant_preference(
     core: State<'_, Arc<CoreHandle>>,
+    voice: State<'_, VoiceHandle>,
     key: String,
     volume: u8,
     muted: bool,
 ) -> Result<Vec<ParticipantSettings>, CoreError> {
-    core.set_participant_preference(&key, volume, muted)
+    let saved = core.set_participant_preference(&key, volume, muted)?;
+    if !muted {
+        let state = core.state();
+        let server_id = state.server.as_ref().map(|server| server.id.as_str());
+        // Only the current server's key may change the current overlay: a
+        // stale write for another server must not unmute a different person
+        // with the same user id.
+        if let Some(user_id) = crate::participants::current_server_user_id(&key, server_id) {
+            crate::participants::forget_channel_member(&voice, user_id);
+        }
+    }
+    crate::participants::sync_participants(core.inner(), &voice, &core.settings());
+    Ok(saved)
+}
+
+/// Turns "mute everyone in my channel" on or off for the local mixer (P36).
+///
+/// The same path serves the pane button and the global hotkey: the overlay is
+/// kept in Rust so it works while the window is destroyed by economy mode. The
+/// server state of every participant is untouched. `false` means the channel
+/// had nobody to mute.
+#[tauri::command]
+#[specta::specta]
+pub fn toggle_channel_mute(
+    core: State<'_, Arc<CoreHandle>>,
+    voice: State<'_, VoiceHandle>,
+) -> Result<bool, CoreError> {
+    crate::participants::toggle_channel_mute(core.inner(), &voice)
 }
 
 /// Finishes the first-run wizard and remembers the nickname.
@@ -801,6 +1016,21 @@ pub async fn check_for_update(
     core: State<'_, Arc<CoreHandle>>,
 ) -> Result<crate::updates::UpdateCheck, CoreError> {
     crate::updates::check_for_update(&app, &core.settings()).await
+}
+
+/// The automatic update check (P34).
+///
+/// At most once per 24 hours: the attempt is stamped in the settings before the
+/// request, so an offline start does not retry. Returns the newer release, if
+/// any; the startup path swallows errors and the UI stays silent. The manual
+/// [`check_for_update`] command below is not throttled.
+#[tauri::command]
+#[specta::specta]
+pub async fn maybe_check_for_update(
+    app: tauri::AppHandle,
+    core: State<'_, Arc<CoreHandle>>,
+) -> Result<Option<crate::updates::UpdateInfo>, CoreError> {
+    crate::updates::maybe_check_for_update(&app, core.inner()).await
 }
 
 /// Downloads, verifies and installs the announced update (stage 6.2).
@@ -946,6 +1176,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_sound_event_maps_between_the_settings_and_the_engine() {
+        // The two enums are duplicates because `rostalk-core` cannot depend on
+        // the voice crate; an exhaustive match keeps them in step.
+        for event in EventSound::ALL {
+            assert_eq!(crate::engine_event(crate::core_event(event)), event);
+        }
+        for event in rostalk_core::SoundEvent::ALL {
+            assert_eq!(crate::core_event(crate::engine_event(event)), event);
+        }
+        // The file name comes from the closed list, never from a chosen path.
+        assert_eq!(
+            custom_sound::file_name(EventSound::UserJoin),
+            "userJoin.wav"
+        );
+    }
+
+    #[test]
     fn only_the_dialog_path_is_accepted() {
         let state = IdentityPathState::default();
         assert!(!state.approves("/tmp/me.rostalkkey"));
@@ -975,5 +1222,14 @@ mod tests {
         assert_eq!(clip("абвгд", 2), "аб");
         assert_eq!(clip("abc", 10), "abc");
         assert_eq!(clip("", 4), "");
+    }
+
+    #[test]
+    fn ping_reports_the_shell_version() {
+        let reply = ping();
+        // The release bumps `client/src-tauri/Cargo.toml`; `rostalk-core` keeps
+        // its own 0.1.0 and no longer has any say (P34).
+        assert_eq!(reply.client_version, env!("CARGO_PKG_VERSION"));
+        eprintln!("client_version = {}", reply.client_version);
     }
 }

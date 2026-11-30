@@ -47,6 +47,15 @@ pub struct HelloParams<'a> {
     pub nickname: &'a str,
     /// Server password for password-login servers, empty otherwise.
     pub password: &'a str,
+    /// Desktop shell version, injected into the core (P34).
+    pub client_version: &'a str,
+}
+
+/// `Hello.client_version`: the product name and the shell version, as the
+/// server records it. The `rostalk-core` crate version is not used (P34).
+#[must_use]
+pub fn hello_client_version(client_version: &str) -> String {
+    format!("rostalk-desktop/{client_version}")
 }
 
 /// An open authenticated control-plane connection.
@@ -244,7 +253,7 @@ pub async fn connect(
             request_id: 1,
             payload: Some(proto::client_frame::Payload::Hello(proto::Hello {
                 protocol_version: PROTOCOL_VERSION,
-                client_version: format!("rostalk-desktop/{}", env!("CARGO_PKG_VERSION")),
+                client_version: hello_client_version(params.client_version),
                 public_key: identity.public_key().to_vec(),
                 nickname: params.nickname.to_owned(),
                 invite: link.invite.clone(),
@@ -475,4 +484,16 @@ fn transport_error(err: &tokio_tungstenite::tungstenite::Error) -> CoreError {
         format!("connection error: {err}"),
     )
     .retryable(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_carries_the_injected_client_version() {
+        assert_eq!(hello_client_version("1.2.3"), "rostalk-desktop/1.2.3");
+        // Nothing from the core crate's own version is involved (P34).
+        assert_eq!(hello_client_version("0.4.1"), "rostalk-desktop/0.4.1");
+    }
 }

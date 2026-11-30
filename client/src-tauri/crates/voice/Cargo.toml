@@ -59,6 +59,19 @@ nnnoiseless = { version = "=0.5.2", default-features = false }
 # allocation-free `process`, the model is embedded (5.0 MiB). One direct
 # dependency (`realfft`); no ONNX runtime, no native libraries.
 dfn3_rs = "=0.1.2"
+# MP3 and Ogg Vorbis custom event sounds (P36, B2b). Pure Rust, MPL-2.0 (see
+# THIRD_PARTY_NOTICES.md): no native decoder, nothing to ship or load at run
+# time. Only the enabled features are compiled in; WAV stays on `hound` for the
+# input path, while `wav`/`pcm` cover the canonical file if it is ever probed
+# here. `default-features = false` keeps AAC, FLAC, MP4 and the SIMD/FFT code
+# out of the graph.
+symphonia = { version = "=0.5.5", default-features = false, features = [
+    "mp3",
+    "ogg",
+    "vorbis",
+    "wav",
+    "pcm",
+] }
 
 # MMCSS and the 1 ms system timer for the audio threads (stage 2.3.1). Pinned to
 # the version already resolved in the workspace by Tauri. The first three

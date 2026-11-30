@@ -30,7 +30,7 @@ test("an avatar opened during the lazy import keeps focus until it closes", asyn
   await page.addScriptTag({ type: "module", url: "/e2e/new-year-shell.fixture.tsx" });
   await requested;
   await page.getByTestId("member-pane-2").click();
-  const avatar = page.getByTestId("avatar-viewer");
+  const avatar = page.getByTestId("member-profile");
   await expect(avatar).toBeVisible();
   await expect(avatar.locator(":focus")).toHaveCount(1);
   release();

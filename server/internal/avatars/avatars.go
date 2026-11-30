@@ -268,9 +268,16 @@ func ValidHash(value string) bool {
 	return true
 }
 
-// removeUnreferenced deletes the file of a replaced hash when no user points
-// at it anymore.
+// removeUnreferenced deletes the file of a replaced hash when neither a user
+// nor the server icon points at it anymore. The caller holds writeMu.
 func (s *Service) removeUnreferenced(ctx context.Context, avatarHash string) {
+	s.removeIfUnreferenced(ctx, avatarHash)
+}
+
+// removeIfUnreferenced is shared by the user and server icon paths: a file
+// survives while any user avatar or the server icon references its hash, which
+// is why the settings row is checked here and not only in the icon handler.
+func (s *Service) removeIfUnreferenced(ctx context.Context, avatarHash string) {
 	if !ValidHash(avatarHash) {
 		return
 	}
@@ -280,6 +287,14 @@ func (s *Service) removeUnreferenced(ctx context.Context, avatarHash string) {
 		return
 	}
 	if count > 0 {
+		return
+	}
+	settings, err := s.store.Settings(ctx)
+	if err != nil {
+		s.logger.Warn("could not read the server icon reference", "error", err)
+		return
+	}
+	if settings.ServerIconHash == avatarHash {
 		return
 	}
 	if err := os.Remove(filepath.Join(s.dir, avatarHash)); err != nil && !errors.Is(err, os.ErrNotExist) {

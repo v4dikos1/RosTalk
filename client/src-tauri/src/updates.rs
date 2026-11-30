@@ -26,7 +26,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use rostalk_core::{ClientSettings, CoreError, CoreErrorCode};
+use rostalk_core::{ClientSettings, CoreError, CoreErrorCode, CoreHandle};
 #[cfg(test)]
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -194,6 +194,53 @@ fn plain_path(path: PathBuf) -> PathBuf {
         return PathBuf::from(rest);
     }
     path
+}
+
+/// How often the client checks for updates on its own (P34, ADR 0019).
+pub const CHECK_INTERVAL_SECONDS: u64 = 24 * 60 * 60;
+
+/// True when the automatic check may run: no stamp at all, a broken stamp (one
+/// in the future, from a clock that moved back) or one older than a day.
+#[must_use]
+pub fn needs_check(now: u64, last: Option<u64>) -> bool {
+    match last {
+        Some(last) if last <= now => now - last >= CHECK_INTERVAL_SECONDS,
+        _ => true,
+    }
+}
+
+/// Unix seconds now, 0 when the clock is before the epoch.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// The automatic check at startup (P34, ADR 0019).
+///
+/// Runs at most once per [`CHECK_INTERVAL_SECONDS`]. The attempt is stamped in
+/// the settings **before** the request, so an offline start or a missing
+/// manifest is not retried on every launch. Failures come back as errors for
+/// the log; the startup path stays silent. The manual [`check_for_update`] is
+/// not throttled and does not touch the stamp.
+pub async fn maybe_check_for_update(
+    app: &AppHandle,
+    core: &CoreHandle,
+) -> Result<Option<UpdateInfo>, CoreError> {
+    let settings = core.settings();
+    let now = unix_now();
+    if !needs_check(now, settings.last_update_check) {
+        return Ok(None);
+    }
+
+    // The attempt is stamped before the request, on its own path: an offline
+    // start, a missing manifest or a bad signature must not turn every launch
+    // into a retry. A failed write only loses the throttle for this run.
+    if let Err(error) = core.remember_update_check(now) {
+        log::warn!("could not remember the update check time: {error}");
+    }
+
+    Ok(check_for_update(app, &core.settings()).await?.available)
 }
 
 /// Checks the configured source for a newer release.
@@ -602,6 +649,36 @@ mod tests {
             .expect("BOM is tolerated");
         assert_eq!(manifest["version"], "0.1.1");
         assert!(parse_manifest("{ not json").is_err());
+    }
+
+    #[test]
+    fn the_automatic_check_runs_at_most_once_a_day() {
+        let now = 1_800_000_000;
+        // No record at all: never checked.
+        assert!(needs_check(now, None));
+        // A stamp in the future is broken (the clock moved back).
+        assert!(needs_check(now, Some(now + 60)));
+        // Fresh: skip.
+        assert!(!needs_check(now, Some(now)));
+        assert!(!needs_check(now, Some(now - CHECK_INTERVAL_SECONDS + 1)));
+        // A day old or older: check again.
+        assert!(needs_check(now, Some(now - CHECK_INTERVAL_SECONDS)));
+        assert!(needs_check(now, Some(now - CHECK_INTERVAL_SECONDS - 60)));
+    }
+
+    #[test]
+    fn a_bad_signature_reports_that_nothing_was_installed() {
+        let error = updater_error(UpdaterError::SignedVersionMismatch {
+            signed: "0.4.0".to_owned(),
+            announced: "0.5.0".to_owned(),
+        });
+        // The manifest announced a different version than the package was
+        // signed for; the installer never ran (ADR 0019).
+        assert_eq!(
+            error.message,
+            "the update signature is invalid; nothing was installed"
+        );
+        assert!(!error.retryable);
     }
 
     #[test]

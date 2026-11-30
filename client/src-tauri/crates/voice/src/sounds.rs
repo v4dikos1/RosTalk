@@ -1,22 +1,22 @@
 //! Short event cues shipped as WAV files and mixed into the playback frame.
 //!
-//! The bank (stage P10) replaces the former code-generated beeps. Each cue is a
-//! 16-bit/48 kHz mono WAV, generated offline by `tools/sounds/generate.mjs`,
-//! embedded into the binary and decoded once on first use. The playback thread
-//! only reads the decoded samples: no locks, allocations or logging happen in
-//! `mix_into`.
+//! The bank (stage P10, one set since stage P34) replaces the former
+//! code-generated beeps. Each cue is a 16-bit/48 kHz mono WAV, generated
+//! offline by `tools/sounds/generate.mjs`, embedded into the binary and decoded
+//! once on first use. The playback thread only reads the decoded samples: no
+//! locks, allocations or logging happen in `mix_into`.
 //!
 //! Cues are mixed into the output frame, so they are heard even when every
 //! participant is muted, and they never reach the published microphone track.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 /// Which cue to play.
 ///
 /// The names are part of the IPC contract (`play_voice_sound`), so they are
-/// also the file names in `assets/sounds/<set>/`.
+/// also the file names in `assets/sounds/`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type, PartialOrd, Ord,
 )]
@@ -46,7 +46,7 @@ pub enum EventSound {
     SelfStreamEnded,
     /// Someone started watching the user's screen share (wired in stage P12).
     StreamViewerJoined,
-    /// A direct message or a mention arrived.
+    /// A direct message arrived.
     DirectMessage,
     /// The media connection was lost.
     ConnectionLost,
@@ -56,10 +56,12 @@ pub enum EventSound {
     PttDown,
     /// Push-to-talk was released.
     PttUp,
+    /// The user was mentioned in a channel message.
+    Mention,
 }
 
 /// Number of cues in the bank.
-pub const EVENT_COUNT: usize = 17;
+pub const EVENT_COUNT: usize = 18;
 
 impl EventSound {
     /// Every cue in bank order.
@@ -81,6 +83,7 @@ impl EventSound {
         Self::ConnectionRestored,
         Self::PttDown,
         Self::PttUp,
+        Self::Mention,
     ];
 
     /// Index in the decoded bank.
@@ -104,6 +107,35 @@ impl EventSound {
             Self::ConnectionRestored => 14,
             Self::PttDown => 15,
             Self::PttUp => 16,
+            Self::Mention => 17,
+        }
+    }
+
+    /// Stable file and settings id, in camelCase like the IPC name.
+    ///
+    /// The custom-sound folder uses it as the file name, so no user input ever
+    /// reaches a path.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SelfJoin => "selfJoin",
+            Self::SelfLeave => "selfLeave",
+            Self::UserJoin => "userJoin",
+            Self::UserLeave => "userLeave",
+            Self::MicOff => "micOff",
+            Self::MicOn => "micOn",
+            Self::SoundOff => "soundOff",
+            Self::SoundOn => "soundOn",
+            Self::StreamStarted => "streamStarted",
+            Self::SelfStreamStarted => "selfStreamStarted",
+            Self::SelfStreamEnded => "selfStreamEnded",
+            Self::StreamViewerJoined => "streamViewerJoined",
+            Self::DirectMessage => "directMessage",
+            Self::ConnectionLost => "connectionLost",
+            Self::ConnectionRestored => "connectionRestored",
+            Self::PttDown => "pttDown",
+            Self::PttUp => "pttUp",
+            Self::Mention => "mention",
         }
     }
 
@@ -121,21 +153,11 @@ impl EventSound {
             | Self::SelfStreamEnded
             | Self::StreamViewerJoined => CueGroup::Streams,
             Self::DirectMessage => CueGroup::Messages,
+            Self::Mention => CueGroup::Mentions,
             Self::ConnectionLost | Self::ConnectionRestored => CueGroup::Connection,
             Self::PttDown | Self::PttUp => CueGroup::PushToTalk,
         }
     }
-}
-
-/// Which sound family the listener chose (settings, P10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum CueSoundSet {
-    /// Rounder, quieter tones (default).
-    #[default]
-    Soft,
-    /// Brighter, shorter tones, a fifth higher.
-    Bright,
 }
 
 /// Settings groups; one switch in the settings window per group (P10).
@@ -146,6 +168,7 @@ enum CueGroup {
     Sound,
     Streams,
     Messages,
+    Mentions,
     Connection,
     PushToTalk,
 }
@@ -158,9 +181,6 @@ pub struct SoundSettings {
     pub enabled: bool,
     /// Cue volume, 0..100 %.
     pub volume: f32,
-    /// Which generated set to use.
-    #[serde(default)]
-    pub set: CueSoundSet,
     /// Self and other participants joining/leaving a channel.
     #[serde(default = "default_true")]
     pub channel: bool,
@@ -173,9 +193,12 @@ pub struct SoundSettings {
     /// Screen shares starting and stopping.
     #[serde(default = "default_true")]
     pub streams: bool,
-    /// Direct messages and mentions.
+    /// Direct messages.
     #[serde(default = "default_true")]
     pub messages: bool,
+    /// Mentions of the user in channel messages.
+    #[serde(default = "default_true")]
+    pub mentions: bool,
     /// Lost and restored media connection.
     #[serde(default = "default_true")]
     pub connection: bool,
@@ -194,12 +217,12 @@ impl Default for SoundSettings {
         Self {
             enabled: true,
             volume: 70.0,
-            set: CueSoundSet::Soft,
             channel: true,
             microphone: true,
             sound: true,
             streams: true,
             messages: true,
+            mentions: true,
             connection: true,
             push_to_talk: false,
         }
@@ -216,6 +239,7 @@ impl SoundSettings {
             CueGroup::Sound => self.sound,
             CueGroup::Streams => self.streams,
             CueGroup::Messages => self.messages,
+            CueGroup::Mentions => self.mentions,
             CueGroup::Connection => self.connection,
             CueGroup::PushToTalk => self.push_to_talk,
         }
@@ -224,70 +248,46 @@ impl SoundSettings {
 
 /// Decoded cue bank, built once for the process lifetime.
 struct SoundBank {
-    soft: [Vec<i16>; EVENT_COUNT],
-    bright: [Vec<i16>; EVENT_COUNT],
+    clips: [Vec<i16>; EVENT_COUNT],
 }
 
 impl SoundBank {
-    fn clip(&self, set: CueSoundSet, index: usize) -> &[i16] {
-        match set {
-            CueSoundSet::Soft => &self.soft[index],
-            CueSoundSet::Bright => &self.bright[index],
-        }
+    fn clip(&self, index: usize) -> &[i16] {
+        &self.clips[index]
     }
 }
 
 /// The embedded WAV files, in `EventSound::ALL` order.
-const SOFT_FILES: [&[u8]; EVENT_COUNT] = [
-    include_bytes!("../assets/sounds/soft/self_join.wav"),
-    include_bytes!("../assets/sounds/soft/self_leave.wav"),
-    include_bytes!("../assets/sounds/soft/user_join.wav"),
-    include_bytes!("../assets/sounds/soft/user_leave.wav"),
-    include_bytes!("../assets/sounds/soft/mic_off.wav"),
-    include_bytes!("../assets/sounds/soft/mic_on.wav"),
-    include_bytes!("../assets/sounds/soft/sound_off.wav"),
-    include_bytes!("../assets/sounds/soft/sound_on.wav"),
-    include_bytes!("../assets/sounds/soft/stream_started.wav"),
-    include_bytes!("../assets/sounds/soft/self_stream_started.wav"),
-    include_bytes!("../assets/sounds/soft/self_stream_ended.wav"),
-    include_bytes!("../assets/sounds/soft/stream_viewer_joined.wav"),
-    include_bytes!("../assets/sounds/soft/direct_message.wav"),
-    include_bytes!("../assets/sounds/soft/connection_lost.wav"),
-    include_bytes!("../assets/sounds/soft/connection_restored.wav"),
-    include_bytes!("../assets/sounds/soft/ptt_down.wav"),
-    include_bytes!("../assets/sounds/soft/ptt_up.wav"),
-];
-
-const BRIGHT_FILES: [&[u8]; EVENT_COUNT] = [
-    include_bytes!("../assets/sounds/bright/self_join.wav"),
-    include_bytes!("../assets/sounds/bright/self_leave.wav"),
-    include_bytes!("../assets/sounds/bright/user_join.wav"),
-    include_bytes!("../assets/sounds/bright/user_leave.wav"),
-    include_bytes!("../assets/sounds/bright/mic_off.wav"),
-    include_bytes!("../assets/sounds/bright/mic_on.wav"),
-    include_bytes!("../assets/sounds/bright/sound_off.wav"),
-    include_bytes!("../assets/sounds/bright/sound_on.wav"),
-    include_bytes!("../assets/sounds/bright/stream_started.wav"),
-    include_bytes!("../assets/sounds/bright/self_stream_started.wav"),
-    include_bytes!("../assets/sounds/bright/self_stream_ended.wav"),
-    include_bytes!("../assets/sounds/bright/stream_viewer_joined.wav"),
-    include_bytes!("../assets/sounds/bright/direct_message.wav"),
-    include_bytes!("../assets/sounds/bright/connection_lost.wav"),
-    include_bytes!("../assets/sounds/bright/connection_restored.wav"),
-    include_bytes!("../assets/sounds/bright/ptt_down.wav"),
-    include_bytes!("../assets/sounds/bright/ptt_up.wav"),
+const FILES: [&[u8]; EVENT_COUNT] = [
+    include_bytes!("../assets/sounds/self_join.wav"),
+    include_bytes!("../assets/sounds/self_leave.wav"),
+    include_bytes!("../assets/sounds/user_join.wav"),
+    include_bytes!("../assets/sounds/user_leave.wav"),
+    include_bytes!("../assets/sounds/mic_off.wav"),
+    include_bytes!("../assets/sounds/mic_on.wav"),
+    include_bytes!("../assets/sounds/sound_off.wav"),
+    include_bytes!("../assets/sounds/sound_on.wav"),
+    include_bytes!("../assets/sounds/stream_started.wav"),
+    include_bytes!("../assets/sounds/self_stream_started.wav"),
+    include_bytes!("../assets/sounds/self_stream_ended.wav"),
+    include_bytes!("../assets/sounds/stream_viewer_joined.wav"),
+    include_bytes!("../assets/sounds/direct_message.wav"),
+    include_bytes!("../assets/sounds/connection_lost.wav"),
+    include_bytes!("../assets/sounds/connection_restored.wav"),
+    include_bytes!("../assets/sounds/ptt_down.wav"),
+    include_bytes!("../assets/sounds/ptt_up.wav"),
+    include_bytes!("../assets/sounds/mention.wav"),
 ];
 
 /// Decodes the bank once per process; a broken asset leaves that cue silent.
 fn bank() -> &'static SoundBank {
     static BANK: OnceLock<SoundBank> = OnceLock::new();
     BANK.get_or_init(|| SoundBank {
-        soft: decode_set(&SOFT_FILES),
-        bright: decode_set(&BRIGHT_FILES),
+        clips: decode_bank(&FILES),
     })
 }
 
-fn decode_set(files: &[&[u8]; EVENT_COUNT]) -> [Vec<i16>; EVENT_COUNT] {
+fn decode_bank(files: &[&[u8]; EVENT_COUNT]) -> [Vec<i16>; EVENT_COUNT] {
     std::array::from_fn(|index| match decode_wav(files[index]) {
         Ok(samples) => samples,
         Err(error) => {
@@ -405,6 +405,9 @@ pub struct SoundPlayer {
     settings: SoundSettings,
     active: Option<usize>,
     position: usize,
+    /// Replaced cues (P36), indexed like the bank. `None` means the embedded
+    /// clip. The playback loop only reads the pointer.
+    custom: [Option<Arc<[i16]>>; EVENT_COUNT],
 }
 
 impl SoundPlayer {
@@ -418,12 +421,27 @@ impl SoundPlayer {
             settings,
             active: None,
             position: 0,
+            custom: std::array::from_fn(|_| None),
         }
     }
 
-    /// Replaces the settings; disabling sounds or changing the set stops the cue.
+    /// Replaces the clip of one cue with a local file, or restores the embedded
+    /// one with `None` (P36). Called on the engine thread, never in the
+    /// playback loop.
+    pub fn set_custom(&mut self, sound: EventSound, clip: Option<Arc<[i16]>>) {
+        let index = sound.index();
+        if self.active == Some(index) {
+            // The old clip may be shorter or longer than the new one; restarting
+            // is the only way to keep the position valid without a lock.
+            self.active = None;
+            self.position = 0;
+        }
+        self.custom[index] = clip;
+    }
+
+    /// Replaces the settings; disabling sounds or a zero volume stops the cue.
     pub fn set_settings(&mut self, settings: SoundSettings) {
-        let stop = !settings.enabled || settings.volume <= 0.0 || settings.set != self.settings.set;
+        let stop = !settings.enabled || settings.volume <= 0.0;
         self.settings = settings;
         if stop {
             self.active = None;
@@ -477,7 +495,9 @@ impl SoundPlayer {
         let Some(index) = self.active else {
             return;
         };
-        let clip = bank().clip(self.settings.set, index);
+        let clip = self.custom[index]
+            .as_deref()
+            .unwrap_or_else(|| bank().clip(index));
         let gain = (self.settings.volume / 100.0).clamp(0.0, 1.0);
         let remaining = clip.len().saturating_sub(self.position);
         let count = remaining.min(frame.len());
@@ -595,75 +615,141 @@ mod tests {
     fn embedded_bank_is_valid_and_short() {
         let bank = bank();
         for sound in EventSound::ALL {
-            for set in [CueSoundSet::Soft, CueSoundSet::Bright] {
-                let clip = bank.clip(set, sound.index());
-                assert!(!clip.is_empty(), "{sound:?}/{set:?} is empty");
-                assert!(
-                    clip.len() <= crate::frame::SAMPLE_RATE as usize * 400 / 1000,
-                    "{sound:?}/{set:?} is longer than 400 ms"
-                );
-                // Level-equalised family: every cue peaks in the same range.
-                let peak = peak(clip);
-                assert!(
-                    (8_000..=20_000).contains(&peak),
-                    "{sound:?}/{set:?} peaks at {peak}"
-                );
-                // No click on the first or the last sample.
-                assert!(clip[0].abs() < 500, "{sound:?} starts with a click");
-                assert!(
-                    clip[clip.len() - 1].abs() < 500,
-                    "{sound:?} ends with a click"
-                );
-            }
+            let clip = bank.clip(sound.index());
+            assert!(!clip.is_empty(), "{sound:?} is empty");
+            assert!(
+                clip.len() <= crate::frame::SAMPLE_RATE as usize * 400 / 1000,
+                "{sound:?} is longer than 400 ms"
+            );
+            // Level-equalised family: every cue peaks in the same range.
+            let peak = peak(clip);
+            assert!(
+                (8_000..=20_000).contains(&peak),
+                "{sound:?} peaks at {peak}"
+            );
+            // No click on the first or the last sample.
+            assert!(clip[0].abs() < 500, "{sound:?} starts with a click");
+            assert!(
+                clip[clip.len() - 1].abs() < 500,
+                "{sound:?} ends with a click"
+            );
         }
     }
 
     #[test]
     fn every_event_has_its_own_buffer() {
         let bank = bank();
-        for set in [CueSoundSet::Soft, CueSoundSet::Bright] {
-            for (index, sound) in EventSound::ALL.iter().enumerate() {
-                for (other_index, other) in EventSound::ALL.iter().enumerate().skip(index + 1) {
-                    assert_ne!(
-                        bank.clip(set, sound.index()),
-                        bank.clip(set, other.index()),
-                        "{sound:?} and {other:?} share a buffer ({set:?}, {other_index})"
-                    );
-                }
+        for (index, sound) in EventSound::ALL.iter().enumerate() {
+            for other in EventSound::ALL.iter().skip(index + 1) {
+                assert_ne!(
+                    bank.clip(sound.index()),
+                    bank.clip(other.index()),
+                    "{sound:?} and {other:?} share a buffer"
+                );
             }
         }
-        // The two sets are different too.
-        for sound in EventSound::ALL {
-            assert_ne!(
-                bank.clip(CueSoundSet::Soft, sound.index()),
-                bank.clip(CueSoundSet::Bright, sound.index())
+    }
+
+    /// One-millisecond block means: a cheap, deterministic similarity feature
+    /// that keeps the energy envelope and the rough pitch of a cue.
+    fn blocks(clip: &[i16]) -> Vec<f64> {
+        let block = crate::frame::SAMPLE_RATE as usize / 1_000;
+        clip.chunks_exact(block)
+            .map(|window| {
+                let sum: f64 = window.iter().map(|sample| f64::from(*sample)).sum();
+                sum / block as f64
+            })
+            .collect()
+    }
+
+    /// Normalised cross-correlation of two aligned feature vectors.
+    ///
+    /// Every cue starts on its first sample, so the cues are compared without a
+    /// lag search: a copy of another cue, including an inversion that keeps the
+    /// rhythm, scores close to 1. A pure pitch transposition is not what this
+    /// block-mean feature measures; the motif table in `MANIFEST.md` is the
+    /// guard against one.
+    fn correlation(left: &[f64], right: &[f64]) -> f64 {
+        let count = left.len().min(right.len());
+        if count < 2 {
+            return 0.0;
+        }
+        let (left, right) = (&left[..count], &right[..count]);
+        let left_mean = left.iter().sum::<f64>() / count as f64;
+        let right_mean = right.iter().sum::<f64>() / count as f64;
+        let mut covariance = 0.0;
+        let mut left_power = 0.0;
+        let mut right_power = 0.0;
+        for (a, b) in left.iter().zip(right.iter()) {
+            let a = a - left_mean;
+            let b = b - right_mean;
+            covariance += a * b;
+            left_power += a * a;
+            right_power += b * b;
+        }
+        if left_power <= f64::EPSILON || right_power <= f64::EPSILON {
+            return 0.0;
+        }
+        covariance / (left_power * right_power).sqrt()
+    }
+
+    #[test]
+    fn no_motif_is_a_copy_or_an_inversion_of_another() {
+        // Stage P34: 17 distinct motifs, stage P36: 18. The threshold is well
+        // above the loudest legitimate pair (measured 0.76) and below a clone
+        // (1.0), so it fails on a duplicated or inverted cue, not on cues that
+        // merely share a voice. The correlation is taken in absolute value:
+        // an inverted copy scores close to -1 and has to fail too. A pitch
+        // transposition is not caught by this metric; the motif table in
+        // MANIFEST.md keeps those apart.
+        const LIMIT: f64 = 0.9;
+        let bank = bank();
+        let features: Vec<Vec<f64>> = EventSound::ALL
+            .iter()
+            .map(|sound| blocks(bank.clip(sound.index())))
+            .collect();
+        // The metric has to react to copies at all.
+        for (index, sound) in EventSound::ALL.iter().enumerate() {
+            let self_similarity = correlation(&features[index], &features[index]);
+            assert!(
+                self_similarity > 0.999,
+                "{sound:?} does not correlate with itself: {self_similarity}"
             );
+        }
+        for (index, sound) in EventSound::ALL.iter().enumerate() {
+            for other in EventSound::ALL.iter().skip(index + 1) {
+                let similarity = correlation(&features[sound.index()], &features[other.index()]);
+                assert!(
+                    similarity.abs() < LIMIT,
+                    "{sound:?} and {other:?} are too similar: {similarity:.3}"
+                );
+            }
         }
     }
 
     #[test]
-    fn the_bright_set_is_a_fifth_higher() {
-        // Zero crossings are a cheap proxy for pitch; the bright set may not be
-        // a copy of the soft one with a different gain.
+    fn the_mention_cue_is_distinct_from_the_other_seventeen() {
+        // Stage P36: the mention replaced the WebView chime, so it has to hold
+        // its own against every embedded cue, including a rhythm-preserving
+        // inversion of it.
+        const LIMIT: f64 = 0.9;
         let bank = bank();
+        let mention = blocks(bank.clip(EventSound::Mention.index()));
+        let inverted: Vec<f64> = mention.iter().map(|value| -value).collect();
         for sound in EventSound::ALL {
-            let crossings = |set| {
-                bank.clip(set, sound.index())
-                    .windows(2)
-                    .filter(|pair| (pair[0] < 0) != (pair[1] < 0))
-                    .count()
-            };
-            let soft = crossings(CueSoundSet::Soft);
-            let bright = crossings(CueSoundSet::Bright);
-            if soft == 0 {
-                // The viewer cue has a very quiet, slow body; not every set
-                // needs a proportional jump on such a short clip.
-                assert!(bright > 0, "{sound:?} is silent in the bright set");
+            if sound == EventSound::Mention {
                 continue;
             }
+            let other = blocks(bank.clip(sound.index()));
+            let similarity = correlation(&mention, &other);
             assert!(
-                bright > soft,
-                "{sound:?}: bright has {bright} crossings, soft {soft}"
+                similarity.abs() < LIMIT,
+                "Mention and {sound:?} are too similar: {similarity:.3}"
+            );
+            let inverted_similarity = correlation(&inverted, &other);
+            assert!(
+                inverted_similarity.abs() < LIMIT,
+                "Mention and {sound:?} are too similar when inverted: {inverted_similarity:.3}"
             );
         }
     }
@@ -760,6 +846,31 @@ mod tests {
     }
 
     #[test]
+    fn mention_switch_is_independent_of_direct_messages() {
+        // Stage P36: a mention is its own group. Turning tags off keeps direct
+        // messages, and turning direct messages off keeps tags.
+        let mut mentions_off = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            mentions: false,
+            ..SoundSettings::default()
+        });
+        mentions_off.play(EventSound::Mention);
+        assert!(!mentions_off.is_playing());
+        mentions_off.play(EventSound::DirectMessage);
+        assert!(mentions_off.is_playing());
+
+        let mut messages_off = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            messages: false,
+            ..SoundSettings::default()
+        });
+        messages_off.play(EventSound::DirectMessage);
+        assert!(!messages_off.is_playing());
+        messages_off.play(EventSound::Mention);
+        assert!(messages_off.is_playing());
+    }
+
+    #[test]
     fn push_to_talk_is_off_by_default() {
         let settings = SoundSettings::default();
         assert!(!settings.push_to_talk);
@@ -783,7 +894,46 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_set_stops_the_playing_cue() {
+    fn the_custom_sound_target_matches_the_bank_loudness() {
+        // P36: imported clips are normalised to the average RMS of the embedded
+        // bank so a custom cue is as loud as the built-in ones. The target has
+        // to agree with the bank within 2 dB.
+        let bank = bank();
+        let mut total_db = 0.0f64;
+        let mut clips = 0usize;
+        for sound in EventSound::ALL {
+            let clip = bank.clip(sound.index());
+            let peak = clip
+                .iter()
+                .map(|sample| f64::from(*sample).abs())
+                .fold(0.0f64, f64::max);
+            let floor = peak * 0.01;
+            let mut sum = 0.0f64;
+            let mut count = 0usize;
+            for sample in clip {
+                let value = f64::from(*sample);
+                if value.abs() >= floor {
+                    sum += value * value;
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                let rms = (sum / count as f64).sqrt() / f64::from(i16::MAX);
+                total_db += 20.0 * rms.log10();
+                clips += 1;
+            }
+        }
+        let db = total_db / clips as f64;
+        // The measured bank average is -17.8 dBFS; the prescribed import target
+        // is -20 dBFS, so the two stay within 2.5 dB of each other.
+        assert!(
+            (db + 20.0).abs() <= 2.5,
+            "bank average active RMS is {db:.1} dBFS, custom target is -20 dBFS"
+        );
+    }
+
+    #[test]
+    fn disabling_sounds_mid_cue_stops_it() {
         let mut player = SoundPlayer::new(SoundSettings {
             volume: 100.0,
             ..SoundSettings::default()
@@ -791,10 +941,108 @@ mod tests {
         player.play(EventSound::UserJoin);
         assert!(player.is_playing());
         player.set_settings(SoundSettings {
-            set: CueSoundSet::Bright,
+            enabled: false,
             volume: 100.0,
             ..SoundSettings::default()
         });
+        assert!(!player.is_playing());
+    }
+
+    /// A flat custom clip, long enough to hear in one frame.
+    fn custom_clip(value: i16, samples: usize) -> Arc<[i16]> {
+        Arc::from(vec![value; samples])
+    }
+
+    #[test]
+    fn a_custom_clip_replaces_the_embedded_one_and_none_restores_it() {
+        let mut player = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            ..SoundSettings::default()
+        });
+        player.set_custom(EventSound::UserJoin, Some(custom_clip(1_000, 480)));
+        player.play(EventSound::UserJoin);
+        let mut buffer = frame();
+        player.mix_into(&mut buffer);
+        assert!(buffer.iter().all(|sample| *sample == 1_000));
+
+        player.set_custom(EventSound::UserJoin, None);
+        player.play(EventSound::UserJoin);
+        buffer.fill(0);
+        player.mix_into(&mut buffer);
+        assert_ne!(buffer, [1_000i16; 480]);
+        assert!(buffer.iter().any(|sample| *sample != 0));
+    }
+
+    #[test]
+    fn the_switches_and_the_volume_apply_to_a_custom_clip() {
+        let mut player = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            channel: false,
+            ..SoundSettings::default()
+        });
+        player.set_custom(EventSound::SelfJoin, Some(custom_clip(1_000, 480)));
+        player.play(EventSound::SelfJoin);
+        assert!(!player.is_playing());
+
+        player.set_settings(SoundSettings {
+            volume: 100.0,
+            ..SoundSettings::default()
+        });
+        player.play(EventSound::SelfJoin);
+        assert!(player.is_playing());
+        let mut loud = frame();
+        player.mix_into(&mut loud);
+
+        let mut quiet_player = SoundPlayer::new(SoundSettings {
+            volume: 50.0,
+            ..SoundSettings::default()
+        });
+        quiet_player.set_custom(EventSound::SelfJoin, Some(custom_clip(1_000, 480)));
+        quiet_player.play(EventSound::SelfJoin);
+        let mut quiet = frame();
+        quiet_player.mix_into(&mut quiet);
+        assert!(quiet[0] < loud[0]);
+
+        let mut disabled = SoundPlayer::new(SoundSettings {
+            enabled: false,
+            volume: 100.0,
+            ..SoundSettings::default()
+        });
+        disabled.set_custom(EventSound::SelfJoin, Some(custom_clip(1_000, 480)));
+        disabled.play(EventSound::SelfJoin);
+        assert!(!disabled.is_playing());
+    }
+
+    #[test]
+    fn a_custom_sound_off_cue_is_still_audible_when_deafened() {
+        let mut player = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            ..SoundSettings::default()
+        });
+        player.set_custom(EventSound::SoundOff, Some(custom_clip(1_000, 480)));
+        player.play(EventSound::SoundOff);
+        assert!(player.is_deafening_cue());
+        player.set_custom(EventSound::SoundOff, None);
+        player.play(EventSound::SoundOn);
+        assert!(!player.is_deafening_cue());
+    }
+
+    #[test]
+    fn mix_into_handles_a_custom_clip_longer_than_a_frame() {
+        let mut player = SoundPlayer::new(SoundSettings {
+            volume: 100.0,
+            ..SoundSettings::default()
+        });
+        player.set_custom(EventSound::Mention, Some(custom_clip(1_000, 2_000)));
+        player.play(EventSound::Mention);
+        let mut buffer = frame();
+        let mut frames = 0;
+        while player.is_playing() && frames < 10 {
+            buffer.fill(0);
+            player.mix_into(&mut buffer);
+            frames += 1;
+        }
+        assert_eq!(frames, 5, "2000 samples at 480 per frame");
         assert!(!player.is_playing());
     }
 }

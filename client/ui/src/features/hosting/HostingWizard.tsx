@@ -589,9 +589,6 @@ export function HostingWizard({ api }: { api: HostingApi }) {
                   <Fingerprint className="size-3.5" aria-hidden />
                   {probing ? t("hosting.server.checking") : t("hosting.server.check")}
                 </Button>
-                <span className="text-[11px] text-faint">
-                  {t("hosting.server.checkHint")}
-                </span>
               </div>
 
               {hostKey ? (

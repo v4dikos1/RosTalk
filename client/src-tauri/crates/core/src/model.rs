@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::link::ServerMode;
 use crate::proto;
-use crate::settings::ProfileView;
+use crate::settings::{ParticipantSettings, ProfileView};
 
 /// Connection phase shown in the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -100,6 +100,13 @@ pub struct ServerView {
     /// Largest file the server accepts as one attachment, in bytes. The
     /// composer checks it before starting an upload (stage P3).
     pub max_attachment_bytes: u64,
+    /// SHA-256 hex of the 256x256 server icon, empty when none (stage P35).
+    /// The bytes are served by the avatar route and cached by their hash.
+    pub icon_hash: String,
+    /// True when the server has the GIF catalogue on and configured (P37).
+    /// The picker reads the catalogue through the loopback proxy; this field
+    /// only decides whether the button is drawn at all.
+    pub gif_enabled: bool,
 }
 
 /// One node of the channel tree.
@@ -157,6 +164,24 @@ pub struct UserView {
     pub connected_at_unix_ms: i64,
     /// SHA-256 hex of the 256x256 avatar, empty when the user has none (P11).
     pub avatar_hash: String,
+}
+
+/// One non-banned user known to the server, online or offline (stage P35).
+///
+/// The member directory is separate from presence: `online` on the UI side is
+/// `id` being present in `CoreState.users`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberView {
+    pub id: u64,
+    pub nickname: String,
+    pub role_ids: Vec<u64>,
+    /// Display colour of the highest coloured role, `#rrggbb`.
+    pub color: Option<String>,
+    /// SHA-256 hex of the 256x256 avatar, empty when the member has none.
+    pub avatar_hash: String,
+    /// Disconnect time; for an online member, the last login.
+    pub last_seen_at_unix_ms: i64,
 }
 
 /// Effective permissions of the caller. Advisory: the server checks again.
@@ -325,6 +350,9 @@ pub struct CoreState {
     pub roles: Vec<RoleView>,
     pub channels: Vec<ChannelView>,
     pub users: Vec<UserView>,
+    /// Every non-banned member, online or offline, most recently seen first.
+    /// Presence is `users`; a member is online when its id is in that list.
+    pub members: Vec<MemberView>,
     /// Id of the caller in `users`, 0 when not connected.
     pub self_user_id: u64,
     /// Own current nickname, empty when not connected.
@@ -346,8 +374,12 @@ pub struct CoreState {
 
 impl CoreState {
     /// Empty state at startup, before any connection.
+    ///
+    /// `client_version` is the desktop shell version injected by
+    /// `CoreHandle::new`; the `rostalk-core` crate version plays no part in
+    /// what the client reports (P34).
     #[must_use]
-    pub fn disconnected() -> Self {
+    pub fn disconnected(client_version: impl Into<String>) -> Self {
         Self {
             connection: ConnectionPhase::Disconnected,
             reconnect: None,
@@ -355,6 +387,7 @@ impl CoreState {
             roles: Vec::new(),
             channels: Vec::new(),
             users: Vec::new(),
+            members: Vec::new(),
             self_user_id: 0,
             nickname: String::new(),
             profile: ProfileView::default(),
@@ -364,7 +397,7 @@ impl CoreState {
             active_server_id: None,
             error: None,
             protocol_version: crate::PROTOCOL_VERSION,
-            client_version: env!("CARGO_PKG_VERSION").to_owned(),
+            client_version: client_version.into(),
         }
     }
 }
@@ -392,6 +425,13 @@ pub struct UserMovedDelta {
     pub user_id: u64,
     pub from_channel_id: u64,
     pub to_channel_id: u64,
+}
+
+/// A member left the directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberRemovedDelta {
+    pub user_id: u64,
 }
 
 /// A channel disappeared.
@@ -440,6 +480,10 @@ pub enum StateDelta {
     UserLeft(UserLeftDelta),
     UserMoved(UserMovedDelta),
     UserUpdated(UserView),
+    /// A member directory entry was added or changed.
+    MemberUpdated(MemberView),
+    /// A member left the directory (a ban hides them from every viewer).
+    MemberRemoved(MemberRemovedDelta),
     ChannelCreated(ChannelView),
     ChannelUpdated(ChannelView),
     ChannelDeleted(ChannelDeletedDelta),
@@ -470,6 +514,13 @@ pub enum CoreEvent {
     Snapshot(Box<CoreState>),
     /// A single change to apply to the current snapshot.
     Delta(StateDelta),
+    /// The saved local participant preferences changed outside the settings
+    /// screen: the context menu, a window key or a global participant key
+    /// (P36).
+    ///
+    /// The whole stored list is carried, so the UI mirror replaces its
+    /// `participants` and cannot apply a partial or stale update.
+    Participants(Vec<ParticipantSettings>),
 }
 
 /// Converts a server info block.
@@ -495,6 +546,8 @@ pub fn server_view(info: &proto::ServerInfo) -> ServerView {
         } else {
             crate::proxy::default_max_upload()
         },
+        icon_hash: info.icon_hash.clone(),
+        gif_enabled: info.gif_enabled,
     }
 }
 
@@ -559,6 +612,28 @@ pub fn user_view(user: &proto::User, roles: &HashMap<u64, &proto::Role>) -> User
         watching_user_ids: user.watching_user_ids.clone(),
         connected_at_unix_ms: user.connected_at_unix_ms,
         avatar_hash: user.avatar_hash.clone(),
+    }
+}
+
+/// Converts one member of the directory, resolving its colour through the
+/// role list. Member state carries no presence: that stays in `users`.
+#[must_use]
+pub fn member_view(member: &proto::Member, roles: &HashMap<u64, &proto::Role>) -> MemberView {
+    let color = member
+        .role_ids
+        .iter()
+        .filter_map(|id| roles.get(id).copied())
+        .filter(|role| role.color != 0)
+        .max_by_key(|role| role.position)
+        .map(|role| format!("#{:06x}", role.color & 0x00ff_ffff));
+
+    MemberView {
+        id: member.id,
+        nickname: member.nickname.clone(),
+        role_ids: member.role_ids.clone(),
+        color,
+        avatar_hash: member.avatar_hash.clone(),
+        last_seen_at_unix_ms: member.last_seen_at_unix_ms,
     }
 }
 
@@ -717,9 +792,29 @@ pub fn sort_users(users: &mut [UserView]) {
     });
 }
 
+/// Sorts the member directory by last seen, most recent first, then id.
+///
+/// The server sends the snapshot in this order; keeping it in the mirror makes
+/// an upsert land in the same place as a reconnect would put it.
+pub fn sort_members(members: &mut [MemberView]) {
+    members.sort_by(|a, b| {
+        b.last_seen_at_unix_ms
+            .cmp(&a.last_seen_at_unix_ms)
+            .then(a.id.cmp(&b.id))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_disconnected_state_carries_the_injected_client_version() {
+        let state = CoreState::disconnected("1.2.3");
+        assert_eq!(state.client_version, "1.2.3");
+        assert_eq!(state.connection, ConnectionPhase::Disconnected);
+        assert_eq!(state.protocol_version, crate::PROTOCOL_VERSION);
+    }
 
     #[test]
     fn channel_kind_defaults_to_voice() {
@@ -760,6 +855,52 @@ mod tests {
         };
         let view = user_view(&user, &roles);
         assert_eq!(view.color.as_deref(), Some("#ff0000"));
+    }
+
+    #[test]
+    fn members_keep_their_fields_and_sort_by_last_seen() {
+        let role = proto::Role {
+            id: 1,
+            color: 0x00ff00,
+            position: 10,
+            ..Default::default()
+        };
+        let roles = HashMap::from([(1, &role)]);
+        let member = proto::Member {
+            id: 7,
+            nickname: "bob".to_owned(),
+            role_ids: vec![1],
+            avatar_hash: "hash".to_owned(),
+            last_seen_at_unix_ms: 500,
+        };
+        let view = member_view(&member, &roles);
+        assert_eq!(view.nickname, "bob");
+        assert_eq!(view.avatar_hash, "hash");
+        assert_eq!(view.last_seen_at_unix_ms, 500);
+        assert_eq!(view.color.as_deref(), Some("#00ff00"));
+
+        let mut members = vec![
+            MemberView {
+                id: 1,
+                last_seen_at_unix_ms: 100,
+                ..view.clone()
+            },
+            MemberView {
+                id: 2,
+                last_seen_at_unix_ms: 900,
+                ..view.clone()
+            },
+            MemberView {
+                id: 3,
+                last_seen_at_unix_ms: 100,
+                ..view
+            },
+        ];
+        sort_members(&mut members);
+        assert_eq!(
+            members.iter().map(|item| item.id).collect::<Vec<_>>(),
+            vec![2, 1, 3]
+        );
     }
 
     #[test]
@@ -927,6 +1068,18 @@ mod tests {
         assert_eq!(
             profile(proto::VoiceProfile::Unspecified),
             VoiceProfileView::Voice
+        );
+    }
+
+    #[test]
+    fn the_gif_catalogue_flag_comes_from_the_server_info() {
+        assert!(!server_view(&proto::ServerInfo::default()).gif_enabled);
+        assert!(
+            server_view(&proto::ServerInfo {
+                gif_enabled: true,
+                ..Default::default()
+            })
+            .gif_enabled
         );
     }
 

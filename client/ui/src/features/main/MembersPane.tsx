@@ -1,23 +1,30 @@
-import { Hash, Volume2, X } from "lucide-react";
+import { Hash, Volume2, VolumeX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { UserStateIcons } from "@/components/channels/UserStateIcons";
 import { PresenceDot } from "@/components/common/PresenceDot";
 import { UserAvatar } from "@/components/common/UserAvatar";
-import { AvatarViewerDialog } from "@/components/profile/AvatarViewerDialog";
+import { MemberProfileDialog } from "@/components/profile/MemberProfileDialog";
+import { coreApi } from "@/core";
 import { useAppStore } from "@/store/appStore";
+import { useChatStore } from "@/store/chatStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useVoiceStore } from "@/store/voiceStore";
 import { StreamViewerCount } from "@/components/streams/StreamViewers";
-import type { ChannelView, RoleView, UserView } from "@/core/api";
+import type { ChannelView, MemberView, RoleView, UserView } from "@/core/api";
 import { roleName, roleNameStyle } from "@/lib/roles";
+import { participantKey } from "@/lib/settings";
 import { streamViewers } from "@/lib/streamViewers";
+import { formatRelative } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 export interface MembersPaneProps {
   /** The open channel; its voice members come first. */
   channel: ChannelView;
   users: UserView[];
+  /** The whole directory, online and offline (stage P35). */
+  members: MemberView[];
   channels: ChannelView[];
   roles: RoleView[];
   selfUserId: number;
@@ -40,16 +47,18 @@ export interface MembersPaneProps {
  *
  * Above: the people in the open voice channel with speaking, microphone,
  * sound, stream and role state. Below: everyone else online on the server,
- * grouped by channel.
+ * grouped by channel, then the offline members of the directory with their
+ * last-seen time (stage P35).
  *
  * Stage P27: the primary click (or Enter) on another participant opens a
- * read-only avatar viewer, while the context action and Shift+F10/ContextMenu
- * keep the user menu. Your own row opens the profile instead, which is where
- * the avatar editor lives now.
+ * read-only profile (stage P36), while the context action and
+ * Shift+F10/ContextMenu keep the user menu. Your own row opens the profile
+ * instead, which is where the avatar editor lives now.
  */
 export function MembersPane({
   channel,
   users,
+  members,
   channels,
   roles,
   selfUserId,
@@ -66,25 +75,32 @@ export function MembersPane({
   const gamePhase = useAppStore((s) => s.newYearPhase);
   const gameOpen = gameEnabled && (gamePhase === "active" || gamePhase === "gallery");
   const { t } = useTranslation();
-  // The open viewer remembers its server and the participant's join: the
-  // target is resolved from the current users every render, so a new hash
-  // arrives in place. A server switch or a departed participant makes the
-  // viewer close; clearing the request during render means a later return of
-  // the same id or server needs a new click. The row that opened it lives in
-  // a ref and receives focus only while it is still in the document.
-  const [avatarView, setAvatarView] = useState<{
+  const locale = useSettingsStore((store) => store.settings?.locale ?? "ru");
+  // Manual mutes are saved per `server_id:user_id`; the overlay is the engine's
+  // temporary mute-all of this channel (P36). The pane shows the union.
+  const participants = useSettingsStore((store) => store.settings?.participants);
+  const channelMute = useVoiceStore((store) => store.state?.channelMute);
+  // The open profile remembers its server and, for an online participant, the
+  // join: the target is resolved from the current users every render, so a new
+  // picture arrives in place. A server switch or a departed participant makes
+  // the dialog close; an offline row is gone when it leaves the directory.
+  // Clearing the request during render means a later return of the same id or
+  // server needs a new click. The row that opened it lives in a ref and
+  // receives focus only while it is still in the document.
+  const [profileView, setProfileView] = useState<{
     userId: number;
     serverId: string | null;
-    connectedAt: number;
+    /** The join of an online participant; `null` for an offline directory row. */
+    connectedAt: number | null;
     attempt: number;
     open: boolean;
   } | null>(null);
   // Strictly increasing across openings, so a failure from an earlier open
   // can never match a later one even after the request state was cleared.
-  const avatarAttempt = useRef(0);
+  const profileAttempt = useRef(0);
   // Focus target for a close that was not requested by the page (a departed
   // participant or a server switch). It is written only in event handlers.
-  const avatarRestore = useRef<HTMLElement | null>(null);
+  const profileRestore = useRef<HTMLElement | null>(null);
   const treeRestore = useRef<HTMLElement | null>(null);
 
   const byName = useMemo(
@@ -148,8 +164,55 @@ export function MembersPane({
     return groups;
   }, [channels, users, channel.id, byName, t]);
 
+  // Presence is `users`; the directory adds offline rows below. A member is
+  // offline exactly when its id is not in the live user list.
+  const offline = useMemo(() => {
+    const onlineIds = new Set(users.map((user) => user.id));
+    return members
+      .filter((member) => !onlineIds.has(member.id))
+      .slice()
+      .sort(
+        (a, b) =>
+          b.lastSeenAtUnixMs - a.lastSeenAtUnixMs || a.id - b.id,
+      );
+  }, [members, users]);
+
   const onlineCount =
     channel.kind === "voice" ? inChannel.length : users.length;
+
+  const mutedAll = (channelMute?.length ?? 0) > 0;
+  // The button is only offered where the snapshot has somebody to take: the
+  // open voice channel must contain at least one other member.
+  const canMuteAll =
+    channel.kind === "voice" &&
+    inChannel.some((user) => user.id !== selfUserId);
+  const locallyMuted = (user: UserView): boolean => {
+    if (user.id === selfUserId) {
+      return false;
+    }
+    const manual =
+      participants?.find(
+        (entry) => entry.key === participantKey(serverId, user.id),
+      )?.muted ?? false;
+    return manual || (channelMute?.includes(user.id) ?? false);
+  };
+
+  async function toggleMuteAll() {
+    try {
+      const applied = await coreApi.toggleChannelMute();
+      if (!applied) {
+        useChatStore.getState().pushNotice({
+          key: null,
+          title: t("members.muteAllNobody"),
+          body: "",
+          mention: false,
+          voice: true,
+        });
+      }
+    } catch {
+      // The next engine snapshot is the source of truth; no dialog for this.
+    }
+  }
 
   function openMenu(
     user: UserView,
@@ -163,47 +226,71 @@ export function MembersPane({
       onOpenProfile();
       return;
     }
-    avatarAttempt.current += 1;
-    avatarRestore.current = row;
+    profileAttempt.current += 1;
+    profileRestore.current = row;
     useAppStore.getState().setAvatarViewerOpen(true);
-    setAvatarView({
+    setProfileView({
       userId: user.id,
       serverId,
       connectedAt: user.connectedAtUnixMs,
-      attempt: avatarAttempt.current,
+      attempt: profileAttempt.current,
       open: true,
     });
   }
 
-  const avatarCandidate =
-    avatarView === null
-      ? null
-      : (users.find((user) => user.id === avatarView.userId) ?? null);
-  // A departed participant or a server switch finishes the request for good:
-  // clearing it during render (the supported "adjust state on prop change"
-  // path) means a later return of the same id or server needs a new click.
-  const avatarTargetGone =
-    avatarView !== null &&
-    (avatarView.serverId !== serverId ||
-      avatarCandidate === null ||
-      avatarCandidate.connectedAtUnixMs !== avatarView.connectedAt);
-  if (avatarTargetGone) {
-    setAvatarView(null);
+  /** An offline row keeps no voice state: its id only lives in the directory. */
+  function openOffline(member: MemberView, row: HTMLElement) {
+    profileAttempt.current += 1;
+    profileRestore.current = row;
+    useAppStore.getState().setAvatarViewerOpen(true);
+    setProfileView({
+      userId: member.id,
+      serverId,
+      connectedAt: null,
+      attempt: profileAttempt.current,
+      open: true,
+    });
   }
-  const avatarUser =
-    avatarTargetGone || avatarCandidate === null ? null : avatarCandidate;
-  const avatarOpen = avatarView?.open === true && avatarUser !== null;
+
+  const onlineCandidate =
+    profileView === null
+      ? null
+      : (users.find((user) => user.id === profileView.userId) ?? null);
+  const memberCandidate =
+    profileView === null
+      ? null
+      : (members.find((member) => member.id === profileView.userId) ?? null);
+  // A departed participant, a vanished directory row or a server switch
+  // finishes the request for good: clearing it during render (the supported
+  // "adjust state on prop change" path) means a later return of the same id or
+  // server needs a new click. An offline member who comes online keeps the
+  // dialog: the same id stays in the directory.
+  const profileTargetGone =
+    profileView !== null &&
+    (profileView.serverId !== serverId ||
+      (profileView.connectedAt !== null
+        ? onlineCandidate === null ||
+          onlineCandidate.connectedAtUnixMs !== profileView.connectedAt
+        : memberCandidate === null));
+  if (profileTargetGone) {
+    setProfileView(null);
+  }
+  const profileUser = profileTargetGone ? null : onlineCandidate;
+  const profileMember = profileTargetGone ? null : memberCandidate;
+  const profileOpen =
+    profileView?.open === true &&
+    (profileUser !== null || profileMember !== null);
   useEffect(() => {
-    if (!avatarOpen) useAppStore.getState().setAvatarViewerOpen(false);
-  }, [avatarOpen]);
+    if (!profileOpen) useAppStore.getState().setAvatarViewerOpen(false);
+  }, [profileOpen]);
   useEffect(() => () => { useAppStore.getState().setAvatarViewerOpen(false); }, []);
 
   // Focus belongs to the close, not to a row that may already be gone.
   useEffect(() => {
-    if (avatarView === null && avatarRestore.current?.isConnected) {
-      avatarRestore.current.focus();
+    if (profileView === null && profileRestore.current?.isConnected) {
+      profileRestore.current.focus();
     }
-  }, [avatarView]);
+  }, [profileView]);
 
   useEffect(() => {
     if (gameTarget !== null || treeRestore.current === null) return;
@@ -231,6 +318,26 @@ export function MembersPane({
         <span className="shrink-0 text-[11px] tabular-nums text-faint">
           {onlineCount}
         </span>
+        {canMuteAll ? (
+          <button
+            type="button"
+            aria-pressed={mutedAll}
+            aria-label={
+              mutedAll ? t("members.unmuteAll") : t("members.muteAll")
+            }
+            title={mutedAll ? t("members.unmuteAll") : t("members.muteAll")}
+            onClick={() => void toggleMuteAll()}
+            data-testid="members-mute-all"
+            className={cn(
+              "inline-flex size-7 shrink-0 items-center justify-center rounded-sm transition-colors duration-150",
+              mutedAll
+                ? "bg-danger/15 text-danger"
+                : "text-faint hover:bg-hover hover:text-foreground",
+            )}
+          >
+            <VolumeX className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
         <button
           type="button"
           aria-label={t("members.hide")}
@@ -267,6 +374,7 @@ export function MembersPane({
                       serverId={serverId}
                       speaking={speakingUserIds.has(user.id)}
                       online={connected}
+                      localMuted={locallyMuted(user)}
                       viewers={
                         user.streaming ? streamViewers(users, user.id) : []
                       }
@@ -312,6 +420,7 @@ export function MembersPane({
                           serverId={serverId}
                           speaking={speakingUserIds.has(user.id)}
                           online={connected}
+                          localMuted={locallyMuted(user)}
                           compact
                           viewers={
                             user.streaming ? streamViewers(users, user.id) : []
@@ -327,19 +436,48 @@ export function MembersPane({
             })}
           </section>
         ) : null}
+
+        {offline.length > 0 ? (
+          <section
+            className="mt-5"
+            aria-label={t("members.offlineTitle")}
+            data-testid="members-offline"
+          >
+            <p className="px-2 pb-1 text-[12px] font-medium text-faint">
+              {t("members.offlineTitle")}
+            </p>
+            <ul className="space-y-px">
+              {offline.map((member) => (
+                <li key={member.id}>
+                  <OfflineMemberRow
+                    member={member}
+                    roles={roles}
+                    serverId={serverId}
+                    locale={locale}
+                    onPrimary={(row) => openOffline(member, row)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
-      <AvatarViewerDialog
-        user={avatarUser}
-        open={avatarOpen}
-        attempt={avatarView?.attempt ?? 0}
+      <MemberProfileDialog
+        open={profileOpen}
+        user={profileUser}
+        member={profileMember}
+        attempt={profileView?.attempt ?? 0}
         onOpenChange={(next) => {
           if (!next) {
             useAppStore.getState().setAvatarViewerOpen(false);
-            setAvatarView(null);
+            setProfileView(null);
           }
         }}
         serverId={serverId}
-        onOpenTree={avatarUser && connected && gameOpen ? () => { treeRestore.current = avatarRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: avatarUser.id, nickname: avatarUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setAvatarView(null); } : undefined}
+        roles={roles}
+        channels={channels}
+        locale={locale}
+        onOpenTree={profileUser && connected && gameOpen ? () => { treeRestore.current = profileRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: profileUser.id, nickname: profileUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setProfileView(null); } : undefined}
       />
     </aside>
   );
@@ -352,6 +490,7 @@ function MemberRow({
   serverId,
   speaking,
   online,
+  localMuted,
   viewers = [],
   compact = false,
   onPrimary,
@@ -363,6 +502,8 @@ function MemberRow({
   serverId: string | null;
   speaking: boolean;
   online: boolean;
+  /** Manually muted or covered by the mute-all overlay (P36). */
+  localMuted: boolean;
   viewers?: UserView[];
   compact?: boolean;
   onPrimary: (row: HTMLButtonElement) => void;
@@ -402,7 +543,7 @@ function MemberRow({
       title={
         isSelf
           ? t("members.openProfile")
-          : t("members.openAvatar", { name: user.nickname })
+          : t("members.openMember", { name: user.nickname })
       }
       data-testid={`member-pane-${user.id}`}
       className={cn(
@@ -439,6 +580,17 @@ function MemberRow({
           </span>
         ) : null}
       </span>
+      {localMuted ? (
+        <span
+          role="img"
+          aria-label={t("users.localMuted")}
+          title={t("users.localMuted")}
+          data-testid={`member-local-muted-${user.id}`}
+          className="inline-flex shrink-0 text-danger"
+        >
+          <VolumeX className="size-3.5" aria-hidden />
+        </span>
+      ) : null}
       <UserStateIcons
         voice={user.voice}
         streaming={user.streaming}
@@ -450,6 +602,67 @@ function MemberRow({
           testId={`member-viewers-${user.id}`}
         />
       ) : null}
+    </button>
+  );
+}
+
+/**
+ * One offline directory row: dimmed, with the last-seen time instead of the
+ * voice state. It opens the same read-only profile as an online row; the
+ * dialog shows only the directory data it has.
+ */
+function OfflineMemberRow({
+  member,
+  roles,
+  serverId,
+  locale,
+  onPrimary,
+}: {
+  member: MemberView;
+  roles: RoleView[];
+  serverId: string | null;
+  locale: "ru" | "en";
+  onPrimary: (row: HTMLButtonElement) => void;
+}) {
+  const { t } = useTranslation();
+  const highestRole = roles
+    .filter((role) => member.roleIds.includes(role.id))
+    .sort((a, b) => b.position - a.position)[0];
+  const roleLabel = roleName(highestRole, t);
+
+  return (
+    <button
+      type="button"
+      onClick={(event) => onPrimary(event.currentTarget)}
+      title={t("members.openMember", { name: member.nickname })}
+      data-testid={`member-pane-offline-${member.id}`}
+      className="flex h-10 w-full items-center gap-2.5 rounded-md px-2 text-left opacity-60 transition-opacity duration-150 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+    >
+      <UserAvatar
+        name={member.nickname}
+        color={member.color}
+        role={
+          highestRole !== undefined && highestRole.position > 1
+            ? roleLabel
+            : undefined
+        }
+        serverId={serverId}
+        userId={member.id}
+        avatarHash={member.avatarHash}
+      />
+      <span className="min-w-0 flex-1">
+        <span
+          className="block truncate text-[13px] text-muted"
+          style={roleNameStyle(member.color)}
+        >
+          {member.nickname}
+        </span>
+        <span className="block truncate text-[11px] leading-tight text-faint">
+          {t("members.lastSeen", {
+            time: formatRelative(member.lastSeenAtUnixMs, locale),
+          })}
+        </span>
+      </span>
     </button>
   );
 }

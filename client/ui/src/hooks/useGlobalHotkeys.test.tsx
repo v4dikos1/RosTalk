@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { coreApi } from "@/core";
@@ -30,6 +30,15 @@ function bind(action: string, accelerator: string | null) {
   useSettingsStore.setState({ settings, loaded: true, error: null });
 }
 
+/** Replaces the participant keys with one assignment. */
+function bindUser(participant: string, accelerator: string) {
+  const settings = structuredClone(fixtureSettings);
+  settings.voice.userHotkeys = [
+    { key: participant, accelerator, name: "Anya" },
+  ];
+  useSettingsStore.setState({ settings, loaded: true, error: null });
+}
+
 function voiceWithHook(
   hook: VoiceState["pushToTalk"]["hook"],
   global?: Partial<VoiceState["globalInput"]>,
@@ -52,8 +61,10 @@ function voiceWithHook(
         pushToTalk: registered,
         toggleMute: registered,
         toggleDeafen: registered,
+        muteChannel: registered,
         ...global,
       },
+      channelMute: [],
       inputDevice: null,
       outputDevice: null,
       error: null,
@@ -79,6 +90,14 @@ describe("useGlobalHotkeys", () => {
       paletteOpen: false,
       settingsOpen: false,
       wizardOpen: false,
+      userMenu: null,
+      connectOpen: false,
+      hostingOpen: false,
+      serverSettingsOpen: false,
+      serverListOpen: false,
+      inviteOpen: false,
+      avatarViewerOpen: false,
+      channelPasswordId: null,
     });
     vi.restoreAllMocks();
   });
@@ -127,6 +146,7 @@ describe("useGlobalHotkeys", () => {
       registered: true,
       toggleMute: false,
       toggleDeafen: false,
+      muteChannel: false,
     });
     render(<Harness />);
 
@@ -164,6 +184,7 @@ describe("useGlobalHotkeys", () => {
       pushToTalk: false,
       toggleMute: true,
       toggleDeafen: true,
+      muteChannel: false,
     });
     render(<Harness />);
 
@@ -217,6 +238,7 @@ describe("useGlobalHotkeys", () => {
       registered: true,
       toggleMute: false,
       toggleDeafen: false,
+      muteChannel: false,
     });
     render(<Harness />);
 
@@ -237,5 +259,239 @@ describe("useGlobalHotkeys", () => {
 
     expect(toggleVoiceState).toHaveBeenCalledTimes(1);
     expect(toggleVoiceState).toHaveBeenCalledWith("deafen");
+  });
+
+  it("toggles the channel mute once per window press", () => {
+    const toggleChannelMute = vi
+      .spyOn(coreApi, "toggleChannelMute")
+      .mockResolvedValue(true);
+    bind("muteChannel", "Ctrl+F9");
+    voiceWithHook("active", {
+      registered: true,
+      muteChannel: false,
+    });
+    render(<Harness />);
+
+    press({ code: "F9", key: "F9", ctrlKey: true });
+    press({ code: "F9", key: "F9", ctrlKey: true, repeat: true });
+    press({ code: "F9", key: "F9", ctrlKey: true, repeat: true });
+
+    expect(toggleChannelMute).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run the channel mute while typing in a field", () => {
+    const toggleChannelMute = vi
+      .spyOn(coreApi, "toggleChannelMute")
+      .mockResolvedValue(true);
+    bind("muteChannel", "Ctrl+F9");
+    voiceWithHook("active", {
+      registered: true,
+      muteChannel: false,
+    });
+    render(
+      <>
+        <Harness />
+        <input data-testid="typing" />
+      </>,
+    );
+
+    fireEvent.keyDown(screen.getByTestId("typing"), {
+      code: "F9",
+      key: "F9",
+      ctrlKey: true,
+    });
+
+    expect(toggleChannelMute).not.toHaveBeenCalled();
+  });
+
+  it("leaves the channel mute to Raw Input when it is delivered globally", () => {
+    const toggleChannelMute = vi
+      .spyOn(coreApi, "toggleChannelMute")
+      .mockResolvedValue(true);
+    bind("muteChannel", "F9");
+    voiceWithHook("active");
+    render(<Harness />);
+
+    press({ code: "F9", key: "F9" });
+
+    expect(toggleChannelMute).not.toHaveBeenCalled();
+  });
+
+  it("toggles one participant's manual mute once per press", async () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    const setMuted = vi
+      .spyOn(coreApi, "setVoiceParticipantMuted")
+      .mockResolvedValue(undefined);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    // Raw Input is not running here, so the focused window keeps the key, as
+    // it does for the fixed toggles (P36). The repeat cases below belong to
+    // this handler.
+    voiceWithHook("unavailable");
+    render(<Harness />);
+
+    press({ code: "F7", key: "F7", ctrlKey: true });
+    press({ code: "F7", key: "F7", ctrlKey: true, repeat: true });
+    press({ code: "F7", key: "F7", ctrlKey: true, repeat: true });
+
+    await waitFor(() => expect(setPreference).toHaveBeenCalledTimes(1));
+    // User 2 is stored at 130 % and unmuted in the fixture.
+    expect(setPreference).toHaveBeenCalledWith("fixture-server:2", 130, true);
+    expect(setMuted).toHaveBeenCalledWith("2:voice", true);
+  });
+
+  it("leaves a globally delivered participant key to the Raw Input layer", () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    // Capture on and Raw Input registered: the router toggles it in the
+    // background; a second local toggle would undo the press.
+    voiceWithHook("active", { keyboardCaptured: true });
+    render(<Harness />);
+
+    press({ code: "F7", key: "F7", ctrlKey: true });
+
+    expect(setPreference).not.toHaveBeenCalled();
+  });
+
+  it("keeps a participant key window-only when the master switch is off", async () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    voiceWithHook("active", { keyboardCaptured: true });
+    const settings = useSettingsStore.getState().settings;
+    if (settings) {
+      useSettingsStore.setState({
+        settings: {
+          ...settings,
+          voice: { ...settings.voice, backgroundKeyboard: false },
+        },
+      });
+    }
+    render(<Harness />);
+
+    press({ code: "F7", key: "F7", ctrlKey: true });
+
+    await waitFor(() => expect(setPreference).toHaveBeenCalledTimes(1));
+  });
+
+  it("does nothing for an offline participant, the local user or another server", () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    voiceWithHook("unavailable");
+    render(<Harness />);
+    for (const key of [
+      // Марина is in the directory but not online.
+      "fixture-server:11",
+      // The local user.
+      "fixture-server:1",
+      // The same user id on another server must not inherit the key.
+      "other-server:2",
+    ]) {
+      bindUser(key, "Ctrl+F7");
+      press({ code: "F7", key: "F7", ctrlKey: true });
+    }
+    expect(setPreference).not.toHaveBeenCalled();
+  });
+
+  it("does not run a participant key while typing in a field", () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    voiceWithHook("unavailable");
+    render(
+      <>
+        <Harness />
+        <input data-testid="typing" />
+      </>,
+    );
+
+    fireEvent.keyDown(screen.getByTestId("typing"), {
+      code: "F7",
+      key: "F7",
+      ctrlKey: true,
+    });
+
+    expect(setPreference).not.toHaveBeenCalled();
+  });
+
+  it("does not run a participant key while a dialog or its own menu is open", () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    voiceWithHook("unavailable");
+    render(<Harness />);
+
+    useAppStore.setState({ settingsOpen: true });
+    press({ code: "F7", key: "F7", ctrlKey: true });
+    fireEvent.keyUp(window, { code: "F7", key: "F7" });
+
+    useAppStore.setState({
+      settingsOpen: false,
+      userMenu: { userId: 2, x: 120, y: 80 },
+    });
+    press({ code: "F7", key: "F7", ctrlKey: true });
+
+    expect(setPreference).not.toHaveBeenCalled();
+  });
+
+  it("does not run a participant key behind an open dialog", () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Ctrl+F7");
+    voiceWithHook("unavailable");
+    render(<Harness />);
+
+    const closed = {
+      paletteOpen: false,
+      settingsOpen: false,
+      wizardOpen: false,
+      connectOpen: false,
+      hostingOpen: false,
+      serverSettingsOpen: false,
+      serverListOpen: false,
+      inviteOpen: false,
+      avatarViewerOpen: false,
+      channelPasswordId: null,
+      userMenu: null,
+    };
+    // A member profile (P36 A) sets `avatarViewerOpen`; the other dialogs use
+    // their own flags. None of them may let a participant key through.
+    for (const open of [
+      { avatarViewerOpen: true },
+      { connectOpen: true },
+      { hostingOpen: true },
+      { serverSettingsOpen: true },
+      { serverListOpen: true },
+      { inviteOpen: true },
+      { channelPasswordId: 3 },
+    ]) {
+      useAppStore.setState({ ...closed, ...open });
+      press({ code: "F7", key: "F7", ctrlKey: true });
+      fireEvent.keyUp(window, { code: "F7", key: "F7" });
+    }
+
+    expect(setPreference).not.toHaveBeenCalled();
+  });
+
+  it("matches a participant key on a mouse side button", async () => {
+    const setPreference = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    bindUser("fixture-server:2", "Mouse4");
+    voiceWithHook("unavailable");
+    render(<Harness />);
+
+    fireEvent.mouseDown(window, { button: 3 });
+
+    await waitFor(() => expect(setPreference).toHaveBeenCalledTimes(1));
+    expect(setPreference).toHaveBeenCalledWith("fixture-server:2", 130, true);
   });
 });

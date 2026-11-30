@@ -199,8 +199,8 @@ pub struct PttStatus {
 pub struct GlobalInputStatus {
     /// True while the Raw Input registration is running.
     pub registered: bool,
-    /// True when the registration captures the keyboard (an explicit key or
-    /// the explicit background-combination opt-in); mouse-only stays false.
+    /// True when the registration captures the keyboard (background keyboard
+    /// capture, on by default since P34); mouse-only stays false.
     pub keyboard_captured: bool,
     /// Push-to-talk reached the router.
     pub push_to_talk: bool,
@@ -208,6 +208,8 @@ pub struct GlobalInputStatus {
     pub toggle_mute: bool,
     /// Deafen reached the router.
     pub toggle_deafen: bool,
+    /// Mute-all of the current channel reached the router (P36).
+    pub mute_channel: bool,
 }
 
 /// Voice engine state reported to the UI.
@@ -234,6 +236,9 @@ pub struct VoiceState {
     pub push_to_talk: PttStatus,
     /// Which actions the global registration delivers.
     pub global_input: GlobalInputStatus,
+    /// User ids under the temporary mute-all overlay (P36). Empty when the
+    /// channel has no overlay; the overlay is never persisted.
+    pub channel_mute: Vec<u64>,
     /// Opened input device id.
     pub input_device: Option<String>,
     /// Opened output device id.
@@ -255,6 +260,7 @@ impl Default for VoiceState {
             gate: GateMode::default(),
             push_to_talk: PttStatus::default(),
             global_input: GlobalInputStatus::default(),
+            channel_mute: Vec::new(),
             input_device: None,
             output_device: None,
             error: None,
@@ -357,12 +363,27 @@ enum Command {
         identity: String,
         muted: bool,
     },
+    /// Replaces both per-participant maps atomically (P36). Identities that
+    /// left the maps return to 100 % and their manual mute is dropped; the
+    /// mute-all overlay is kept.
+    ReplaceParticipantPrefs {
+        volumes: Vec<(String, f32)>,
+        muted: Vec<String>,
+    },
+    /// Temporary mute-all overlay for the current channel (P36). Empty clears
+    /// it; the manual mutes stay untouched.
+    SetChannelMute(Vec<String>),
     SetPushToTalk(PttEvent),
     SetMicTest(bool),
     SetSounds(SoundSettings),
     PlaySound {
         sound: EventSound,
         preview: bool,
+    },
+    /// Replace one cue with a local clip, or restore the embedded one (P36).
+    SetCustomSound {
+        sound: EventSound,
+        clip: Option<Arc<[i16]>>,
     },
     SetPttStatus(PttStatus),
     SetGlobalInputStatus(GlobalInputStatus),
@@ -546,6 +567,25 @@ impl VoiceHandle {
         self.send(Command::SetParticipantMuted { identity, muted })
     }
 
+    /// Replaces the whole local volume and mute maps at once (P36).
+    ///
+    /// The shell sends the saved preferences of the current server after a
+    /// restart, a server switch or a reconnect, so a stale identity from the
+    /// previous server is reset instead of muting a different person with the
+    /// same user id.
+    pub fn replace_participant_prefs(
+        &self,
+        volumes: Vec<(String, f32)>,
+        muted: Vec<String>,
+    ) -> Result<(), VoiceError> {
+        self.send(Command::ReplaceParticipantPrefs { volumes, muted })
+    }
+
+    /// Replaces the temporary mute-all overlay of the current channel (P36).
+    pub fn set_channel_mute(&self, identities: Vec<String>) -> Result<(), VoiceError> {
+        self.send(Command::SetChannelMute(identities))
+    }
+
     /// Push-to-talk key or mouse button state from `rostalk-platform`.
     pub fn set_push_to_talk(&self, active: bool) -> Result<(), VoiceError> {
         // Record before sending: a rebuild may be awaiting the device and must
@@ -580,6 +620,16 @@ impl VoiceHandle {
             sound,
             preview: true,
         })
+    }
+
+    /// Replaces one cue with samples decoded by the shell, or restores the
+    /// embedded cue with `None` (P36).
+    pub fn set_custom_sound(
+        &self,
+        sound: EventSound,
+        clip: Option<Arc<[i16]>>,
+    ) -> Result<(), VoiceError> {
+        self.send(Command::SetCustomSound { sound, clip })
     }
 
     /// Reports the push-to-talk binding and whether its input is running.
@@ -712,6 +762,7 @@ pub fn start(
         tracks: HashMap::new(),
         volumes: HashMap::new(),
         mutes: HashSet::new(),
+        channel_mute: HashSet::new(),
         publisher: None,
         stats: StatsCollector::default(),
         last_counters: AudioCounters::default(),
@@ -731,6 +782,7 @@ pub fn start(
         connection_lost: false,
         last_ptt_down: false,
         ptt_request,
+        custom_sounds: std::array::from_fn(|_| None),
     };
 
     let spawned = std::thread::Builder::new()
@@ -860,6 +912,9 @@ struct Engine {
     tracks: HashMap<String, TrackEntry>,
     volumes: HashMap<String, f32>,
     mutes: HashSet<String>,
+    /// Temporary mute-all overlay of the current channel (P36), by identity.
+    /// Never persisted; cleared by the shell on a session change.
+    channel_mute: HashSet<String>,
     publisher: Option<mpsc::UnboundedSender<PublisherCommand>>,
     stats: StatsCollector,
     /// Last counters reported, for logging only changes.
@@ -893,6 +948,9 @@ struct Engine {
     last_ptt_down: bool,
     /// Latest press/release, recorded by the handle before the command queue.
     ptt_request: PttRequest,
+    /// Local replacements of event cues (P36). Kept outside the playback thread
+    /// so a rebuilt audio tract gets the same clips before the first cue.
+    custom_sounds: [Option<Arc<[i16]>>; crate::sounds::EVENT_COUNT],
 }
 
 impl Engine {
@@ -984,6 +1042,16 @@ impl Engine {
                 .read()
                 .map(|s| s.global_input)
                 .unwrap_or_default(),
+            channel_mute: {
+                let mut ids: Vec<u64> = self
+                    .channel_mute
+                    .iter()
+                    .filter_map(|identity| identity_user_id(identity))
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            },
             input_device: audio
                 .and_then(|a| a.capture_device().map(str::to_owned))
                 .or_else(|| self.config.input_device.clone()),
@@ -1031,7 +1099,7 @@ impl Engine {
                     volume: *volume,
                 });
             }
-            for identity in &self.mutes {
+            for identity in self.mutes.iter().chain(self.channel_mute.iter()) {
                 audio.update(MixerUpdate::Muted {
                     identity: identity.clone(),
                     muted: true,
@@ -1044,7 +1112,8 @@ impl Engine {
     /// track. `Mixer::insert_track` starts every track at 100 % / unmuted, and
     /// a channel switch or reconnect subscribes the same participants again.
     fn apply_track_settings(&self, identity: &str) {
-        let (volume, muted) = replay_settings(&self.volumes, &self.mutes, identity);
+        let (volume, muted) =
+            replay_settings(&self.volumes, &self.mutes, &self.channel_mute, identity);
         if let Some(volume) = volume {
             self.update_audio(MixerUpdate::Volume {
                 identity: identity.to_owned(),
@@ -1132,7 +1201,58 @@ impl Engine {
                 } else {
                     self.mutes.remove(&identity);
                 }
+                // The overlay is stronger: an unmute that the temporary
+                // mute-all still covers must not make the track audible.
+                let muted = effective_muted(&self.mutes, &self.channel_mute, &identity);
                 self.update_audio(MixerUpdate::Muted { identity, muted });
+            }
+            Command::ReplaceParticipantPrefs { volumes, muted } => {
+                let next_volumes: HashMap<String, f32> = volumes
+                    .into_iter()
+                    .map(|(identity, volume)| (identity, volume.clamp(0.0, 2.0)))
+                    .collect();
+                let next_mutes: HashSet<String> = muted.into_iter().collect();
+                for change in replace_prefs(
+                    &self.volumes,
+                    &self.mutes,
+                    &next_volumes,
+                    &next_mutes,
+                    &self.channel_mute,
+                ) {
+                    if let Some(volume) = change.volume {
+                        self.update_audio(MixerUpdate::Volume {
+                            identity: change.identity.clone(),
+                            volume,
+                        });
+                    }
+                    if let Some(muted) = change.muted {
+                        self.update_audio(MixerUpdate::Muted {
+                            identity: change.identity,
+                            muted,
+                        });
+                    }
+                }
+                self.volumes = next_volumes;
+                self.mutes = next_mutes;
+            }
+            Command::SetChannelMute(identities) => {
+                let next: HashSet<String> = identities.into_iter().collect();
+                for change in replace_overlay(&self.mutes, &self.channel_mute, &next) {
+                    if let Some(muted) = change.muted {
+                        self.update_audio(MixerUpdate::Muted {
+                            identity: change.identity,
+                            muted,
+                        });
+                    }
+                }
+                let mut ids: Vec<u64> = next
+                    .iter()
+                    .filter_map(|identity| identity_user_id(identity))
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                self.channel_mute = next;
+                self.mutate_state(|state| state.channel_mute = ids);
             }
             Command::SetPushToTalk(event) => self.handle_push_to_talk(event),
             Command::SetMicTest(enabled) => {
@@ -1145,6 +1265,10 @@ impl Engine {
             }
             Command::PlaySound { sound, preview } => {
                 self.update_audio(MixerUpdate::Sound { sound, preview });
+            }
+            Command::SetCustomSound { sound, clip } => {
+                self.custom_sounds[sound.index()] = clip.clone();
+                self.update_audio(MixerUpdate::CustomSound { sound, clip });
             }
             Command::SetPttStatus(status) => {
                 self.mutate_state(|state| state.push_to_talk = status);
@@ -1953,6 +2077,16 @@ impl Engine {
                 // press (stage P25 rework).
                 self.apply_latest_push_to_talk();
                 self.audio = Some(audio);
+                // A rebuilt tract starts with embedded cues; the local files
+                // (P36) go back before the first event can be played.
+                for (sound, clip) in EventSound::ALL.iter().zip(self.custom_sounds.iter()) {
+                    if let Some(clip) = clip {
+                        self.update_audio(MixerUpdate::CustomSound {
+                            sound: *sound,
+                            clip: Some(clip.clone()),
+                        });
+                    }
+                }
                 self.start_publisher();
                 // Re-add the per-user settings; the tracks themselves come back
                 // with the new room subscription.
@@ -2614,9 +2748,116 @@ fn publish_retry_due(retry_at: Option<Instant>, now: Instant) -> bool {
 fn replay_settings(
     volumes: &HashMap<String, f32>,
     mutes: &HashSet<String>,
+    overlay: &HashSet<String>,
     identity: &str,
 ) -> (Option<f32>, bool) {
-    (volumes.get(identity).copied(), mutes.contains(identity))
+    (
+        volumes.get(identity).copied(),
+        effective_muted(mutes, overlay, identity),
+    )
+}
+
+/// Effective local mute of one identity: a manual mute or the temporary
+/// mute-all overlay (P36).
+fn effective_muted(mutes: &HashSet<String>, overlay: &HashSet<String>, identity: &str) -> bool {
+    mutes.contains(identity) || overlay.contains(identity)
+}
+
+/// User id of a voice identity such as `7:voice`.
+///
+/// A screen-share identity (`7:voice#screen_share_audio`) keeps its own gain
+/// and is deliberately not parsed here: the overlay never touches it.
+fn identity_user_id(identity: &str) -> Option<u64> {
+    identity.strip_suffix(":voice")?.parse().ok()
+}
+
+/// One mixer change of a preference replacement or of the overlay.
+#[derive(Debug, Clone, PartialEq)]
+struct PrefChange {
+    identity: String,
+    volume: Option<f32>,
+    muted: Option<bool>,
+}
+
+/// Changes that turn the old volume/mute maps into the new ones.
+///
+/// Every identity in either map is reconciled: one that left the maps is reset
+/// to 100 % and unmuted (unless the overlay still holds it), so a preference
+/// from another server cannot leak onto a track with the same user id. The
+/// overlay is applied on top of both maps.
+fn replace_prefs(
+    old_volumes: &HashMap<String, f32>,
+    old_mutes: &HashSet<String>,
+    next_volumes: &HashMap<String, f32>,
+    next_mutes: &HashSet<String>,
+    overlay: &HashSet<String>,
+) -> Vec<PrefChange> {
+    let mut identities: Vec<&str> = old_volumes
+        .keys()
+        .chain(next_volumes.keys())
+        .chain(old_mutes.iter())
+        .chain(next_mutes.iter())
+        .chain(overlay.iter())
+        .map(String::as_str)
+        .collect();
+    identities.sort_unstable();
+    identities.dedup();
+    let mut changes = Vec::new();
+    for identity in identities {
+        let desired_volume = next_volumes.get(identity).copied().unwrap_or(1.0);
+        let volume = if next_volumes.contains_key(identity) {
+            (old_volumes.get(identity).copied() != Some(desired_volume)).then_some(desired_volume)
+        } else if old_volumes.contains_key(identity) {
+            // The identity left the map: back to 100 %.
+            Some(1.0)
+        } else {
+            None
+        };
+        let desired_muted = effective_muted(next_mutes, overlay, identity);
+        let was_manual = old_mutes.contains(identity);
+        let is_manual = next_mutes.contains(identity);
+        let muted = (desired_muted != effective_muted(old_mutes, overlay, identity)
+            || was_manual != is_manual)
+            .then_some(desired_muted);
+        if volume.is_some() || muted.is_some() {
+            changes.push(PrefChange {
+                identity: identity.to_owned(),
+                volume,
+                muted,
+            });
+        }
+    }
+    changes
+}
+
+/// Changes that replace the mute-all overlay.
+///
+/// Only the affected identities are touched: everybody else keeps whatever
+/// manual state the user set. Removing the overlay restores a manual mute that
+/// existed before it.
+fn replace_overlay(
+    mutes: &HashSet<String>,
+    before: &HashSet<String>,
+    next: &HashSet<String>,
+) -> Vec<PrefChange> {
+    let mut identities: Vec<&str> = before
+        .iter()
+        .chain(next.iter())
+        .map(String::as_str)
+        .collect();
+    identities.sort_unstable();
+    identities.dedup();
+    identities
+        .into_iter()
+        .filter_map(|identity| {
+            let muted = effective_muted(mutes, next, identity);
+            (effective_muted(mutes, before, identity) != muted).then(|| PrefChange {
+                identity: identity.to_owned(),
+                volume: None,
+                muted: Some(muted),
+            })
+        })
+        .collect()
 }
 
 async fn next_room_event(
@@ -2786,6 +3027,154 @@ mod tests {
 
     use super::*;
 
+    use crate::mixer::Mixer;
+
+    /// Applies the changes the engine would send to the mixer, so the tests
+    /// cover both the change plan and its audible result.
+    fn apply_changes(mixer: &mut Mixer, changes: &[PrefChange]) {
+        for change in changes {
+            if let Some(volume) = change.volume {
+                mixer.set_volume(&change.identity, volume);
+            }
+            if let Some(muted) = change.muted {
+                mixer.set_muted(&change.identity, muted);
+            }
+        }
+    }
+
+    /// Pushes three frames and mixes one, returning the played sample.
+    fn played(mixer: &mut Mixer, tracks: &mut [&mut TrackPublisher]) -> i16 {
+        for track in tracks.iter_mut() {
+            for _ in 0..3 {
+                track.push(&[10_000; FRAME_SAMPLES]);
+            }
+        }
+        let mut out = [0i16; FRAME_SAMPLES];
+        mixer.mix(&mut out);
+        out[0]
+    }
+
+    #[test]
+    fn replacing_the_prefs_applies_the_maps_and_resets_the_old_identity() {
+        let mut old_volumes = HashMap::new();
+        old_volumes.insert("alice".to_owned(), 0.5);
+        old_volumes.insert("7:voice".to_owned(), 0.25);
+        let mut old_mutes = HashSet::new();
+        old_mutes.insert("bob".to_owned());
+        old_mutes.insert("7:voice".to_owned());
+        let mut next_volumes = HashMap::new();
+        next_volumes.insert("alice".to_owned(), 0.5);
+        let mut next_mutes = HashSet::new();
+        next_mutes.insert("bob".to_owned());
+        let changes = replace_prefs(
+            &old_volumes,
+            &old_mutes,
+            &next_volumes,
+            &next_mutes,
+            &HashSet::new(),
+        );
+
+        // One mixer per identity: the sum of three tracks would hide which
+        // setting changed. Each starts with the old maps applied, like a track
+        // that was already subscribed when the shell replaced the settings.
+        let no_volumes = HashMap::new();
+        let no_mutes = HashSet::new();
+        let initial = replace_prefs(
+            &no_volumes,
+            &no_mutes,
+            &old_volumes,
+            &old_mutes,
+            &HashSet::new(),
+        );
+        for (identity, expected) in [("alice", 5_000), ("bob", 0), ("7:voice", 10_000)] {
+            let mut mixer = Mixer::new();
+            let (mut track, _) = mixer.add_track(identity);
+            apply_changes(&mut mixer, &initial);
+            apply_changes(&mut mixer, &changes);
+            assert_eq!(
+                played(&mut mixer, &mut [&mut track]),
+                expected,
+                "{identity} kept the wrong volume or mute after the replacement"
+            );
+        }
+    }
+
+    #[test]
+    fn the_overlay_unions_with_manual_mutes_and_clearing_restores_them() {
+        let mut mutes = HashSet::new();
+        mutes.insert("bob".to_owned());
+        let mut overlay = HashSet::new();
+        overlay.insert("alice".to_owned());
+        overlay.insert("bob".to_owned());
+
+        let mut alice = Mixer::new();
+        let (mut alice_track, _) = alice.add_track("alice");
+        let changes = replace_overlay(&mutes, &HashSet::new(), &overlay);
+        apply_changes(&mut alice, &changes);
+        assert_eq!(
+            played(&mut alice, &mut [&mut alice_track]),
+            0,
+            "the overlay mutes everybody in it"
+        );
+        let changes = replace_overlay(&mutes, &overlay, &HashSet::new());
+        apply_changes(&mut alice, &changes);
+        assert_eq!(
+            played(&mut alice, &mut [&mut alice_track]),
+            10_000,
+            "clearing the overlay returns Alice to her manual state"
+        );
+
+        // Bob was muted by hand before the overlay: clearing it keeps that.
+        let mut bob = Mixer::new();
+        let (mut bob_track, _) = bob.add_track("bob");
+        bob.set_muted("bob", true);
+        let changes = replace_overlay(&mutes, &overlay, &HashSet::new());
+        apply_changes(&mut bob, &changes);
+        assert_eq!(played(&mut bob, &mut [&mut bob_track]), 0);
+    }
+
+    #[test]
+    fn an_unmute_that_the_overlay_still_covers_stays_silent() {
+        let mutes = HashSet::new();
+        let mut overlay = HashSet::new();
+        overlay.insert("alice".to_owned());
+        assert!(effective_muted(&mutes, &overlay, "alice"));
+        // The shell removes the id from the overlay when the user unmutes by
+        // hand; until then the union keeps the track muted.
+        assert!(!effective_muted(&mutes, &HashSet::new(), "alice"));
+    }
+
+    #[test]
+    fn the_overlay_never_touches_the_stream_audio_track() {
+        let mutes = HashSet::new();
+        let mut overlay = HashSet::new();
+        overlay.insert("7:voice".to_owned());
+        let changes = replace_overlay(&mutes, &HashSet::new(), &overlay);
+
+        let mut voice = Mixer::new();
+        let (mut voice_track, _) = voice.add_track("7:voice");
+        apply_changes(&mut voice, &changes);
+        assert_eq!(
+            played(&mut voice, &mut [&mut voice_track]),
+            0,
+            "the voice track is muted"
+        );
+
+        // The screen-share audio of the same user keeps its gain: it is a
+        // different identity and the overlay only lists `7:voice` (Q6).
+        let mut stream = Mixer::new();
+        let (mut stream_track, _) = stream.add_stream_track("7:voice#screen_share_audio");
+        apply_changes(&mut stream, &changes);
+        assert_eq!(played(&mut stream, &mut [&mut stream_track]), 10_000);
+    }
+
+    #[test]
+    fn the_identity_of_a_voice_track_parses_but_the_stream_one_does_not() {
+        assert_eq!(identity_user_id("7:voice"), Some(7));
+        assert_eq!(identity_user_id("7:voice#screen_share_audio"), None);
+        assert_eq!(identity_user_id("not-an-id"), None);
+    }
+
     #[test]
     fn default_state_is_idle() {
         let state = VoiceState::default();
@@ -2826,6 +3215,7 @@ mod tests {
             tracks: HashMap::new(),
             volumes: HashMap::new(),
             mutes: HashSet::new(),
+            channel_mute: HashSet::new(),
             publisher: None,
             stats: StatsCollector::default(),
             last_counters: AudioCounters::default(),
@@ -2845,6 +3235,7 @@ mod tests {
             connection_lost: false,
             last_ptt_down: false,
             ptt_request: PttRequest::default(),
+            custom_sounds: std::array::from_fn(|_| None),
         }
     }
 
@@ -3137,12 +3528,25 @@ mod tests {
         volumes.insert("alice".to_owned(), 0.5);
         let mut mutes = HashSet::new();
         mutes.insert("bob".to_owned());
+        let mut overlay = HashSet::new();
+        overlay.insert("carol".to_owned());
         assert_eq!(
-            replay_settings(&volumes, &mutes, "alice"),
+            replay_settings(&volumes, &mutes, &overlay, "alice"),
             (Some(0.5), false)
         );
-        assert_eq!(replay_settings(&volumes, &mutes, "bob"), (None, true));
-        assert_eq!(replay_settings(&volumes, &mutes, "carol"), (None, false));
+        assert_eq!(
+            replay_settings(&volumes, &mutes, &overlay, "bob"),
+            (None, true)
+        );
+        // The mute-all overlay is effective like a manual mute.
+        assert_eq!(
+            replay_settings(&volumes, &mutes, &overlay, "carol"),
+            (None, true)
+        );
+        assert_eq!(
+            replay_settings(&volumes, &mutes, &overlay, "dave"),
+            (None, false)
+        );
     }
 
     /// Regression: channel switch and reconnect create a fresh mixer track at
@@ -3155,12 +3559,13 @@ mod tests {
         volumes.insert("alice".to_owned(), 0.5);
         let mut mutes = HashSet::new();
         mutes.insert("bob".to_owned());
+        let overlay = HashSet::new();
 
         let mut mixer = Mixer::new();
         let (mut alice, _) = mixer.add_track("alice");
         let (mut bob, _) = mixer.add_track("bob");
         for (identity, track) in [("alice", &mut alice), ("bob", &mut bob)] {
-            let (volume, muted) = replay_settings(&volumes, &mutes, identity);
+            let (volume, muted) = replay_settings(&volumes, &mutes, &overlay, identity);
             if let Some(volume) = volume {
                 mixer.set_volume(identity, volume);
             }
@@ -3186,7 +3591,7 @@ mod tests {
         let (mut alice, _) = mixer.add_track("alice");
         let (mut bob, _) = mixer.add_track("bob");
         for (identity, track) in [("alice", &mut alice), ("bob", &mut bob)] {
-            let (volume, muted) = replay_settings(&volumes, &mutes, identity);
+            let (volume, muted) = replay_settings(&volumes, &mutes, &overlay, identity);
             if let Some(volume) = volume {
                 mixer.set_volume(identity, volume);
             }

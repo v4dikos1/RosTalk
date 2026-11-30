@@ -375,7 +375,7 @@ export function RoleEditor({
             </AdminCard>
           </>
         ) : (
-          <AdminCard title={t("admin.roles.pickTitle")} hint={t("admin.roles.pickHint")}>
+          <AdminCard title={t("admin.roles.pickTitle")}>
             <AdminEmpty>{t("admin.roles.pickEmpty")}</AdminEmpty>
           </AdminCard>
         )}

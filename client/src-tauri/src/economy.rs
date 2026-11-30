@@ -129,6 +129,7 @@ mod tests {
             roles: Vec::new(),
             channels: Vec::new(),
             users,
+            members: Vec::new(),
             self_user_id: self_id,
             nickname: String::new(),
             profile: Default::default(),

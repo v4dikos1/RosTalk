@@ -6,10 +6,9 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
   STREAM_PRESETS,
@@ -195,7 +194,7 @@ export function StreamStartDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(420px,92vw)] p-5">
+      <DialogContent className="w-[min(420px,92vw)] p-5" aria-describedby={undefined}>
         <div className="flex items-center gap-2">
           <span className="flex size-8 items-center justify-center rounded-md bg-accent/15 text-accent">
             <MonitorUp className="size-4" aria-hidden />
@@ -204,9 +203,6 @@ export function StreamStartDialog({
             <DialogTitle className="text-[14px] font-semibold text-foreground">
               {t("streams.startTitle")}
             </DialogTitle>
-            <DialogDescription className="text-[12px] text-muted">
-              {t("streams.startHint")}
-            </DialogDescription>
           </div>
         </div>
 
@@ -215,18 +211,16 @@ export function StreamStartDialog({
             <span className="text-[12px] text-muted">{t("streams.preset")}</span>
             <Select
               value={preset}
-              onChange={(event) =>
-                setPreset(event.target.value as StreamPresetName)
-              }
+              onValueChange={(value) => setPreset(value as StreamPresetName)}
               aria-label={t("streams.preset")}
               data-testid="stream-preset"
             >
               {presetChoices.map((name) => (
-                <option key={name} value={name}>
+                <SelectItem key={name} value={name}>
                   {name === "source"
                     ? t("streams.presetSource")
                     : STREAM_PRESETS[name].label}
-                </option>
+                </SelectItem>
               ))}
             </Select>
           </label>

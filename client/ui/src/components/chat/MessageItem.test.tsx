@@ -388,6 +388,45 @@ describe("MessageItem picture copy", () => {
 
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   });
+
+  it("keeps copy and close in one flow panel, copy first, with no overlap by construction", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(bodyResponse(new Uint8Array([5]))));
+    const write = installSuccessClipboard();
+
+    renderMessage([picture(11)]);
+    fireEvent.click(screen.getByTestId("attachment-image"));
+    const copy = await screen.findByTestId("attachment-image-copy-full");
+    const close = screen.getByTestId("attachment-image-close-full");
+    const panel = screen.getByTestId("attachment-image-panel");
+
+    // One normal-flow row holds both actions, so neither can float over the
+    // other at any interface scale (the pixel check lives in the e2e test).
+    expect(panel).toContainElement(copy);
+    expect(panel).toContainElement(close);
+    expect(panel.className).toContain("flex");
+    expect(panel.className).toContain("gap-1");
+    for (const button of [copy, close]) {
+      expect(button.className).toContain("size-7");
+      expect(button.className).not.toContain("absolute");
+      expect(button.className).not.toContain("fixed");
+    }
+    expect(panel.firstElementChild).toBeInstanceOf(HTMLElement);
+    expect(copy.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // The keyboard walks copy, then close.
+    copy.focus();
+    expect(copy).toHaveFocus();
+    await userEvent.tab();
+    expect(close).toHaveFocus();
+
+    // Neither button shares the other's handler: one press, one copy.
+    copy.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+
+    // The file name keeps the panel accessible.
+    expect(close).toHaveAccessibleName(i18n.t("common.close"));
+  });
 });
 
 describe("MessageItem author menu", () => {

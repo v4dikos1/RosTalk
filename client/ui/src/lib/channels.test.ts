@@ -74,16 +74,16 @@ describe("joinVoiceChannel", () => {
     expect(join).toHaveBeenCalledWith(3, null);
   });
 
-  it("joins another channel and remembers it as the default", async () => {
+  it("joins another channel without remembering it", async () => {
+    // Entering a channel is manual only; nothing is persisted for a reconnect
+    // (P34 decision 8).
     const join = vi.spyOn(coreApi, "joinChannel").mockResolvedValue();
     const update = vi.spyOn(coreApi, "updateSettings");
 
     await expect(joinVoiceChannel(4)).resolves.toBe(true);
 
     expect(join).toHaveBeenCalledWith(4, null);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultChannelId: 4 }),
-    );
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("still asks for a password when the server rejects the join", async () => {

@@ -75,6 +75,27 @@ describe("appearance", () => {
     ).toBe("none");
   });
 
+  it("keeps the P36 presets and derives their theme", () => {
+    expect(presetTheme("midnight")).toBe("dark");
+    expect(presetTheme("newyear")).toBe("dark");
+    expect(presetTheme("frost")).toBe("light");
+
+    for (const preset of ["midnight", "frost", "newyear"] as const) {
+      const appearance = normalizeAppearance({ ...DEFAULT_APPEARANCE, preset });
+      expect(appearance.preset).toBe(preset);
+      const clamped = clampSettings(settingsWith(appearance));
+      expect(clamped.theme).toBe(presetTheme(preset));
+    }
+
+    // A name from a newer build is dropped, not rendered.
+    expect(
+      normalizeAppearance({
+        ...DEFAULT_APPEARANCE,
+        preset: "solar" as never,
+      }).preset,
+    ).toBe("rostalk");
+  });
+
   it("derives theme and compact in clampSettings", () => {
     const clamped = clampSettings(
       settingsWith(

@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/chat"
 	"github.com/v4dikos1/RosTalk/server/internal/control"
 	"github.com/v4dikos1/RosTalk/server/internal/gateway"
+	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/httpapi"
 	"github.com/v4dikos1/RosTalk/server/internal/identity"
 	"github.com/v4dikos1/RosTalk/server/internal/legacy"
@@ -129,6 +131,17 @@ type Config struct {
 	// Go tests. There is no runtime setting or endpoint for either.
 	NewYearNow  func() time.Time
 	NewYearDraw func(bound int) (int, error)
+	// GIFAPIKey is ROSTALK_GIF_API_KEY: the KLIPY key read once at startup. It
+	// wins over <data>/gif-api-key and is never logged or stored in settings.
+	GIFAPIKey string
+	// GIFBaseURL, GIFAllowedHosts, GIFRootCAs, GIFAllowPrivate and
+	// GIFAllowNonStandardPort point the GIF catalogue at a mock provider in
+	// tests. Production leaves them empty for the release provider.
+	GIFBaseURL              string
+	GIFAllowedHosts         []string
+	GIFRootCAs              *x509.CertPool
+	GIFAllowPrivate         bool
+	GIFAllowNonStandardPort bool
 }
 
 // App is a fully wired server instance.
@@ -157,6 +170,8 @@ type App struct {
 	Tokens *sessionauth.Registry
 	// NewYear is the seasonal event, nil when disabled or misconfigured.
 	NewYear *newyear.Service
+	// GIFs is the server KLIPY catalogue; it exists even without a key.
+	GIFs *gifs.Service
 	// NAT is the router port-forward session, nil with --nat=off or when the
 	// router refused.
 	NAT *nat.Session
@@ -307,6 +322,26 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The catalogue exists from the first start; without a key or with the
+	// switch off nothing leaves the server. The caches are on by default and a
+	// zero TTL would disable them if KLIPY refuses server-side caching.
+	a.GIFs, err = gifs.New(gifs.Config{
+		DataDir:              a.cfg.DataDir,
+		EnvKey:               a.cfg.GIFAPIKey,
+		Version:              a.cfg.Version,
+		CustomerSecret:       []byte(settings.MediaSecret),
+		Logger:               a.logger,
+		PageTTL:              gifs.DefaultPageTTL,
+		MediaTTL:             gifs.DefaultMediaTTL,
+		BaseURL:              a.cfg.GIFBaseURL,
+		AllowedHosts:         a.cfg.GIFAllowedHosts,
+		RootCAs:              a.cfg.GIFRootCAs,
+		AllowPrivate:         a.cfg.GIFAllowPrivate,
+		AllowNonStandardPort: a.cfg.GIFAllowNonStandardPort,
+	})
+	if err != nil {
+		return fmt.Errorf("open the gif catalogue: %w", err)
+	}
 	if a.ACME != nil {
 		material, acmeErr := a.ACME.Start(ctx)
 		if acmeErr != nil {
@@ -414,6 +449,9 @@ func (a *App) Start(ctx context.Context) error {
 		Media:    a.Media,
 		MediaURL: a.mediaURL,
 		Chat:     a.Chat,
+		// GIFConfigured is the key half of ServerInfo.gif_enabled; the
+		// administrator's switch is stored in settings.
+		GIFConfigured: a.GIFs.Configured,
 		InviteURL: func(token string) string {
 			return JoinLink(a.linkHost(), a.TLS.FingerprintHex, token)
 		},
@@ -469,6 +507,7 @@ func (a *App) Start(ctx context.Context) error {
 		Sessions: a.Tokens,
 		Logger:   a.logger,
 		NewYear:  a.NewYear,
+		GIFs:     a.GIFs,
 		NewYearVisible: func(viewer, target int64) bool {
 			presence, ok := a.Hub.Presence(target)
 			return ok && a.Roles.CanView(viewer, presence.ChannelID)

@@ -58,8 +58,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 			fixes = append(fixes, fmt.Sprintf("%s: %s", check.Name, check.Fix))
 		}
 	}
-	_, _ = fmt.Fprintf(stdout, "\n%d ok, %d warning(s), %d problem(s), %d note(s)\n",
-		counts[doctor.StatusOK], counts[doctor.StatusWarn], counts[doctor.StatusFail], counts[doctor.StatusInfo])
+	_, _ = fmt.Fprintf(stdout, "\n%s, %s, %s, %s\n",
+		counted(counts[doctor.StatusOK], "ok", "ok"),
+		counted(counts[doctor.StatusWarn], "warning", "warnings"),
+		counted(counts[doctor.StatusFail], "problem", "problems"),
+		counted(counts[doctor.StatusInfo], "note", "notes"))
 	if len(fixes) > 0 {
 		_, _ = fmt.Fprintln(stdout, "\nWhat to fix:")
 		for _, fix := range fixes {
@@ -67,7 +70,16 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	if counts[doctor.StatusFail] > 0 {
-		return fmt.Errorf("doctor found %d problem(s)", counts[doctor.StatusFail])
+		return fmt.Errorf("doctor found %s", counted(counts[doctor.StatusFail], "problem", "problems"))
 	}
 	return nil
+}
+
+// counted formats a count with the right noun form: "1 problem", "2 problems".
+// The text audit in P34 removed the bureaucratic "(s)" and left "1 problems".
+func counted(count int, singular, plural string) string {
+	if count == 1 {
+		return fmt.Sprintf("%d %s", count, singular)
+	}
+	return fmt.Sprintf("%d %s", count, plural)
 }

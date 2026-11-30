@@ -103,6 +103,54 @@ func TestOpenAppliesMigrationsAndDefaults(t *testing.T) {
 	}
 }
 
+func TestSettingsGifEnabledDefaultsOffAndRoundTrips(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+
+	settings, err := st.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings: %v", err)
+	}
+	if settings.GifEnabled {
+		t.Fatal("gif_enabled is on for a fresh server")
+	}
+
+	if err := st.SetSetting(ctx, "gif_enabled", "true"); err != nil {
+		t.Fatalf("set gif_enabled=true: %v", err)
+	}
+	settings, err = st.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings after enable: %v", err)
+	}
+	if !settings.GifEnabled {
+		t.Fatal("gif_enabled did not round-trip as true")
+	}
+
+	// A malformed value leaves the catalogue off instead of failing the whole
+	// settings read.
+	if err := st.SetSetting(ctx, "gif_enabled", "yes"); err != nil {
+		t.Fatalf("set gif_enabled=yes: %v", err)
+	}
+	settings, err = st.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings after a malformed value: %v", err)
+	}
+	if settings.GifEnabled {
+		t.Fatal("a malformed gif_enabled value enabled the catalogue")
+	}
+
+	if err := st.SetSetting(ctx, "gif_enabled", "false"); err != nil {
+		t.Fatalf("set gif_enabled=false: %v", err)
+	}
+	settings, err = st.Settings(ctx)
+	if err != nil {
+		t.Fatalf("Settings after disable: %v", err)
+	}
+	if settings.GifEnabled {
+		t.Fatal("gif_enabled did not round-trip as false")
+	}
+}
+
 func TestMigrationAddsIdleFlagToAnExistingDatabase(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rostalk.db")

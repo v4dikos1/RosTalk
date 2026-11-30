@@ -15,7 +15,6 @@ import type { CoreError } from "@/core/api";
 import { asCoreError, coreErrorText } from "@/lib/coreError";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore } from "@/store/coreStore";
-import { useSettingsStore } from "@/store/settingsStore";
 
 /**
  * Password prompt for a protected channel. The client does not decide whether
@@ -34,7 +33,6 @@ function ChannelPasswordContent({ channelId }: { channelId: number }) {
   const { t } = useTranslation();
   const close = useAppStore((state) => state.closeChannelPassword);
   const state = useCoreStore((store) => store.state);
-  const updateSettings = useSettingsStore((store) => store.update);
   const channel = state?.channels.find((item) => item.id === channelId);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<CoreError | null>(null);
@@ -49,7 +47,6 @@ function ChannelPasswordContent({ channelId }: { channelId: number }) {
     setError(null);
     try {
       await coreApi.joinChannel(channelId, password);
-      await updateSettings({ defaultChannelId: channelId });
       close();
     } catch (reason) {
       setError(asCoreError(reason));

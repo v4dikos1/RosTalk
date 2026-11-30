@@ -12,12 +12,13 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { BrandMark } from "@/components/common/BrandMark";
 import { ConnectionBanner } from "@/components/common/ConnectionBanner";
+import { UpdateBanner } from "@/components/common/UpdateBanner";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { CoreErrorNotice } from "@/components/common/CoreErrorNotice";
@@ -40,10 +41,7 @@ import {
   COMPACT_LAYOUT_MAX_WIDTH,
   useWindowWidth,
 } from "@/hooks/useWindowWidth";
-import {
-  defaultVoiceChannel,
-  joinVoiceChannel,
-} from "@/lib/channels";
+import { joinVoiceChannel } from "@/lib/channels";
 import { conversationKey } from "@/lib/chat";
 import { coreErrorText } from "@/lib/coreError";
 import { watchStreamInChannel } from "@/lib/streams";
@@ -394,7 +392,6 @@ export function MainScreen() {
   });
   const windowWidth = useWindowWidth();
   const compactLayout = windowWidth < COMPACT_LAYOUT_MAX_WIDTH;
-  const autojoin = useRef<string | null>(null);
 
   const channel = state ? pickChannel(state, selectedChannelId) : undefined;
   const peer = state?.users.find((user) => user.id === dmPeerId);
@@ -478,28 +475,6 @@ export function MainScreen() {
     void updateSettings({ membersPaneOpen: !membersOpen });
   };
 
-  // Enter the remembered channel once per session after a fresh connect.
-  useEffect(() => {
-    if (!state || state.connection !== "connected" || !settings) {
-      return;
-    }
-    const serverKey = state.server?.id ?? state.activeServerId ?? "unknown";
-    if (autojoin.current === serverKey) {
-      return;
-    }
-    if (self && self.channelId !== 0) {
-      autojoin.current = serverKey;
-      return;
-    }
-    const target = defaultVoiceChannel(state, settings.defaultChannelId);
-    if (!target) {
-      autojoin.current = serverKey;
-      return;
-    }
-    autojoin.current = serverKey;
-    void joinVoiceChannel(target.id);
-  }, [state, settings, self]);
-
   // The stream engine belongs to the user's voice channel. Leaving the
   // channel ends both publishing and watching.
   useEffect(() => {
@@ -526,6 +501,7 @@ export function MainScreen() {
       className="flex h-full min-h-0 flex-col bg-chrome"
     >
       <ConnectionBanner />
+      <UpdateBanner />
 
       <div className="sheet-row relative flex min-h-0 flex-1">
         <Sidebar />
@@ -643,6 +619,7 @@ export function MainScreen() {
           <MembersPane
             channel={channel}
             users={state.users}
+            members={state.members}
             channels={state.channels}
             roles={state.roles}
             selfUserId={state.selfUserId}

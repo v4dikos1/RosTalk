@@ -56,7 +56,7 @@
   ${Else}
     ; The box was not checked (for example the raw uninstall.exe was run).
     ; Ask once; the silent default and the default button remove the data.
-    MessageBox MB_YESNO|MB_ICONQUESTION "Keep your RosTalk identity and settings?$\r$\nОставить личность и настройки RosTalk?$\r$\n$\r$\nYes / Да — keep them.$\r$\nNo / Нет — remove them (default)." /SD IDNO IDYES rostalk_keep_user_data
+    MessageBox MB_YESNO|MB_ICONQUESTION "Keep your RosTalk identity and settings?$\r$\nОставить личность и настройки RosTalk?$\r$\n$\r$\nYes / Да — keep them.$\r$\nNo / Нет — remove them (default). Without a backup the identity key cannot be restored.$\r$\nБез копии ключ личности не восстановить." /SD IDNO IDYES rostalk_keep_user_data
     !insertmacro ROSTALK_PURGE_USER_DATA
     rostalk_keep_user_data:
   ${EndIf}

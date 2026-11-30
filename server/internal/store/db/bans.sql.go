@@ -115,6 +115,39 @@ func (q *Queries) GetActiveBanByPublicKey(ctx context.Context, arg GetActiveBanB
 	return i, err
 }
 
+const listActiveBanKeysAndIPs = `-- name: ListActiveBanKeysAndIPs :many
+SELECT public_key, ip FROM bans
+WHERE expires_at IS NULL OR expires_at > ?
+`
+
+type ListActiveBanKeysAndIPsRow struct {
+	PublicKey []byte
+	Ip        sql.NullString
+}
+
+func (q *Queries) ListActiveBanKeysAndIPs(ctx context.Context, expiresAt sql.NullInt64) ([]ListActiveBanKeysAndIPsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveBanKeysAndIPs, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveBanKeysAndIPsRow{}
+	for rows.Next() {
+		var i ListActiveBanKeysAndIPsRow
+		if err := rows.Scan(&i.PublicKey, &i.Ip); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBans = `-- name: ListBans :many
 SELECT id, public_key, ip, reason, created_by, created_at, expires_at FROM bans ORDER BY id DESC
 `

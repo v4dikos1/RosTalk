@@ -6,6 +6,7 @@ import { UserAvatar } from "@/components/common/UserAvatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -558,10 +559,10 @@ function ImageAttachment({
       </p>
     ) : null;
 
-  const copyButton = (testId: string) => (
+  const copyButton = (testId: string, size = "size-6") => (
     <Button
       size="icon-sm"
-      className="size-6"
+      className={size}
       variant="ghost"
       aria-label={t("chat.copyImage")}
       title={t("chat.copyImage")}
@@ -614,12 +615,24 @@ function ImageAttachment({
         <DialogContent
           className="h-[calc(92vh/var(--fixed-scale))] w-[calc(96vw/var(--fixed-scale))] max-h-none max-w-none bg-background p-2"
           closeLabel={t("common.close")}
+          showClose={false}
         >
-          <div className="flex items-center gap-2 pr-9">
-            <DialogTitle className="min-w-0 flex-1 truncate px-1 pb-1 text-[12px] text-muted">
+          {/* File name and both actions are one flow row. Nothing here is
+              absolutely positioned, so the buttons cannot overlap at any
+              interface scale (stage P36). */}
+          <div className="flex items-center gap-1" data-testid="attachment-image-panel">
+            <DialogTitle className="min-w-0 flex-1 truncate px-1 text-[12px] text-muted">
               {attachment.fileName}
             </DialogTitle>
-            {copyButton("attachment-image-copy-full")}
+            {copyButton("attachment-image-copy-full", "size-7")}
+            <DialogClose
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              data-testid="attachment-image-close-full"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            >
+              <X className="size-4" aria-hidden />
+            </DialogClose>
           </div>
           <DialogDescription className="sr-only">
             {t("chat.imagePreview")}

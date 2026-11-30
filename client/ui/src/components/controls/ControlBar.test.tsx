@@ -28,7 +28,9 @@ function voiceState(pushToTalk: PttStatus): VoiceState {
       pushToTalk: true,
       toggleMute: false,
       toggleDeafen: false,
+      muteChannel: false,
     },
+    channelMute: [],
     inputDevice: "fixture-mic",
     outputDevice: "fixture-headphones",
     error: null,
@@ -105,7 +107,7 @@ describe("ControlBar push-to-talk status", () => {
     });
 
     const status = screen.getByTestId("ptt-status");
-    expect(status).toHaveTextContent("PTT недоступен");
+    expect(status).toHaveTextContent("Push-to-talk недоступен");
     expect(status).toHaveAttribute("title", "RegisterRawInputDevices failed");
   });
 
@@ -113,7 +115,7 @@ describe("ControlBar push-to-talk status", () => {
     renderBar({ hook: "unsupported", binding: "X1/X2", error: null });
 
     expect(screen.getByTestId("ptt-status")).toHaveTextContent(
-      "PTT недоступен",
+      "Push-to-talk недоступен",
     );
   });
 });

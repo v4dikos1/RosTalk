@@ -2,7 +2,6 @@ import { Copy, Minus, Search, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { BrandMark } from "@/components/common/BrandMark";
 import { windowChrome } from "@/core";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
@@ -12,10 +11,12 @@ import { useAppStore } from "@/store/appStore";
  * ADR 0038).
  *
  * `decorations: false` in `tauri.conf.json` removes the system caption; this
- * component draws the brand mark, the command-palette field and the
- * minimize/maximize/close buttons. The active server and its online count live
- * in the sidebar header only, because the game playtest saw both places as a
- * duplicate. Dragging is `data-tauri-drag-region`, which asks tao to post
+ * component draws the command-palette field and the minimize/maximize/close
+ * buttons. The decorative brand mark was removed in P34 (owner decision): the
+ * title bar is a control strip, not a place for identity. The active server and
+ * its online count live in the sidebar header only, because the game playtest
+ * saw both places as a duplicate. Dragging is `data-tauri-drag-region`, which
+ * asks tao to post
  * `WM_NCLBUTTONDOWN` with `HTCAPTION` to this window only; Tauri's own handler
  * maximizes it on a double click.
  *
@@ -65,16 +66,10 @@ export function TitleBar() {
       data-testid="title-bar"
       className="flex h-[34px] shrink-0 select-none items-stretch bg-chrome"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 pl-2.5">
-        <span
-          data-testid="title-bar-brand"
-          title={t("app.name")}
-          className="flex size-6 shrink-0 items-center justify-center"
-          aria-hidden
-        >
-          <BrandMark className="size-4" />
-        </span>
-      </div>
+      {/* Empty but full-width: it keeps the search field centred and gives the
+          drag region a grabbing area on the left (ADR 0024). The decorative
+          brand mark was removed in P34. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 pl-2.5" />
 
       <div className="flex flex-1 items-center justify-center px-3">
         <button

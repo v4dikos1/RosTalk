@@ -8,6 +8,7 @@
 //! The engine is owned by one runtime thread; audio callbacks exchange samples
 //! with it through lock-free rings (CONTRIBUTING.md, ADR 0002).
 
+pub mod custom_sound;
 pub mod deepfilter;
 pub mod denoise;
 pub mod devices;
@@ -46,7 +47,7 @@ pub use level::{LevelSmoother, SpeakingDetector};
 pub use mixing::*;
 pub use pipeline::TestAudioConfig;
 pub use processing::{NoiseModel, ProcessingSettings};
-pub use sounds::{CueSoundSet, EventSound, SoundSettings};
+pub use sounds::{EventSound, SoundSettings};
 pub use stats::{StatsCollector, VoiceStats};
 
 /// Mixer and resampler types, re-exported for tests and the shell.

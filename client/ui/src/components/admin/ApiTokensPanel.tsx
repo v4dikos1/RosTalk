@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import {
   resultToken,
   resultTokens,
@@ -124,21 +124,21 @@ export function ApiTokensPanel({
           </label>
           <label className="space-y-1">
             <span className="text-[11px] text-muted">{t("admin.tokens.role")}</span>
-            <Select value={roleId} onChange={(event) => setRoleId(Number(event.target.value))} data-testid="token-role">
+            <Select value={roleId} onValueChange={(value) => setRoleId(Number(value))} data-testid="token-role">
               {availableRoles.map((role) => (
-                <option key={role.id} value={role.id}>
+                <SelectItem key={role.id} value={role.id}>
                   {roleName(role, t)}
-                </option>
+                </SelectItem>
               ))}
             </Select>
           </label>
           <label className="space-y-1">
             <span className="text-[11px] text-muted">{t("admin.tokens.expiry")}</span>
-            <Select value={expiry} onChange={(event) => setExpiry(Number(event.target.value))}>
+            <Select value={expiry} onValueChange={(value) => setExpiry(Number(value))}>
               {EXPIRY.map((item) => (
-                <option key={item.value} value={item.value}>
+                <SelectItem key={item.value} value={item.value}>
                   {t(`admin.tokens.expiryOption.${item.key}`)}
-                </option>
+                </SelectItem>
               ))}
             </Select>
           </label>

@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/v4dikos1/RosTalk/server/internal/avatars"
+	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
 )
 
@@ -101,6 +102,8 @@ func writeAvatarError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_image", "the picture could not be decoded")
 	case errors.Is(err, avatars.ErrRateLimited):
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "you are changing the avatar too often")
+	case errors.Is(err, roles.ErrPermissionDenied):
+		writeError(w, http.StatusForbidden, "permission_denied", "the role may not change the server icon")
 	case errors.Is(err, avatars.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "the avatar does not exist")
 	default:

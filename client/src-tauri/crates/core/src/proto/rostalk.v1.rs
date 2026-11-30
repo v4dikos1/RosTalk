@@ -243,6 +243,11 @@ pub struct ServerSnapshot {
     /// Unread and mention counters of the caller (stage 4.1).
     #[prost(message, optional, tag="6")]
     pub unread: ::core::option::Option<UnreadState>,
+    /// Every non-banned member, including online ones, ordered by
+    /// last_seen_at_unix_ms descending. Online status is derived by the client
+    /// from `users`; members carries no presence of its own (stage P35).
+    #[prost(message, repeated, tag="7")]
+    pub members: ::prost::alloc::vec::Vec<Member>,
 }
 /// ServerInfo describes the server itself.
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -280,6 +285,16 @@ pub struct ServerInfo {
     /// The client checks this before uploading instead of hard-coding a limit.
     #[prost(uint64, tag="9")]
     pub max_attachment_bytes: u64,
+    /// SHA-256 (lowercase hex) of the 256x256 server icon, empty when none
+    /// (stage P35). Served by GET /api/v1/avatars/{hash} like user avatars.
+    #[prost(string, tag="10")]
+    pub icon_hash: ::prost::alloc::string::String,
+    /// True when the server offers its GIF catalogue (stage P37): the
+    /// administrator enabled it and the server has a working API key. The key
+    /// itself never leaves the server. When false clients must not show the GIF
+    /// picker.
+    #[prost(bool, tag="11")]
+    pub gif_enabled: bool,
 }
 /// Role is a named set of permissions. A user may hold several roles; effective
 /// permissions are the union of their roles, modulated by channel overrides
@@ -399,6 +414,30 @@ pub struct User {
     /// list of the streamer and never write it for anyone but themselves.
     #[prost(uint64, repeated, tag="9")]
     pub watching_user_ids: ::prost::alloc::vec::Vec<u64>,
+}
+/// Member is one non-banned user known to the server, online or offline. It is
+/// the member directory: presence still lives in User, and the client derives
+/// `online` from the ids present in ServerSnapshot.users (stage P35).
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Member {
+    /// Stable user id.
+    #[prost(uint64, tag="1")]
+    pub id: u64,
+    /// Last known display name.
+    #[prost(string, tag="2")]
+    pub nickname: ::prost::alloc::string::String,
+    /// Roles held by the member, resolved through the snapshot's roles list.
+    #[prost(uint64, repeated, tag="3")]
+    pub role_ids: ::prost::alloc::vec::Vec<u64>,
+    /// SHA-256 (lowercase hex) of the member's avatar, same rule as
+    /// User.avatar_hash, empty when the member has none.
+    #[prost(string, tag="4")]
+    pub avatar_hash: ::prost::alloc::string::String,
+    /// Disconnect time in Unix milliseconds; for an online member, the time of
+    /// the last login.
+    #[prost(int64, tag="5")]
+    pub last_seen_at_unix_ms: i64,
 }
 /// VoiceState holds the flags shown next to a user. Speaking is not part of it:
 /// the client measures audio levels itself and the control plane does not relay
@@ -1787,7 +1826,7 @@ impl ErrorCode {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
     /// The change that happened.
-    #[prost(oneof="event::Payload", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14")]
+    #[prost(oneof="event::Payload", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16")]
     pub payload: ::core::option::Option<event::Payload>,
 }
 /// Nested message and enum types in `Event`.
@@ -1841,6 +1880,12 @@ pub mod event {
         /// affected user.
         #[prost(message, tag="14")]
         UnreadUpdated(super::UnreadUpdated),
+        /// A member directory entry was added or changed (stage P35).
+        #[prost(message, tag="15")]
+        MemberUpdated(super::MemberUpdated),
+        /// A member left the directory (stage P35).
+        #[prost(message, tag="16")]
+        MemberRemoved(super::MemberRemoved),
     }
 }
 /// UserJoined announces a new online user.
@@ -1963,6 +2008,25 @@ pub struct UnreadUpdated {
     /// Full new counter; clients replace their cached value.
     #[prost(message, optional, tag="1")]
     pub counter: ::core::option::Option<UnreadCounter>,
+}
+/// MemberUpdated upserts one entry of the member directory.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MemberUpdated {
+    /// Complete member state; clients replace their cached copy.
+    #[prost(message, optional, tag="1")]
+    pub member: ::core::option::Option<Member>,
+}
+/// MemberRemoved announces that a user left the member directory: the user is
+/// banned (by key or by address), so the server hides them from every viewer.
+/// Presence is separate: `users` loses the row when the session ends, so an
+/// account that is still connected keeps its presence row until it disconnects.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MemberRemoved {
+    /// Id of the user that is no longer a member.
+    #[prost(uint64, tag="1")]
+    pub user_id: u64,
 }
 /// Hello is the first frame of a connection. The server answers with Challenge
 /// or with an Error frame (unsupported protocol version, malformed key, ban).

@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { coreApi } from "@/core";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
@@ -277,6 +278,45 @@ describe("MainScreen", () => {
     renderScreen();
     fireEvent.click(screen.getAllByTestId("quality-indicator")[0] as HTMLElement);
     expect(await screen.findByTestId("quality-host")).toHaveClass("select-text");
+  });
+
+  it("does not join a voice channel on connect or after a reconnect", async () => {
+    // P34 decision 8: joining is manual only. The screen must not pick a room
+    // for the user, not even after a reset and a fresh snapshot.
+    const join = vi.spyOn(coreApi, "joinChannel").mockResolvedValue();
+    const state = structuredClone(fixtureState);
+    state.users = state.users.map((user) =>
+      user.id === state.selfUserId ? { ...user, channelId: 0 } : user,
+    );
+    useCoreStore.setState({
+      state,
+      hydrated: true,
+      pending: [],
+      actionError: null,
+    });
+    renderScreen();
+
+    act(() => {
+      useCoreStore.getState().delta({
+        type: "reset",
+        payload: {
+          servers: fixtureState.servers,
+          activeServerId: fixtureState.activeServerId,
+          profile: fixtureState.profile,
+          error: null,
+          protocolVersion: 1,
+          clientVersion: "0.1.0",
+        },
+      });
+    });
+    act(() => {
+      useCoreStore.getState().snapshot(structuredClone(state));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("channel-3")).toBeInTheDocument(),
+    );
+    expect(join).not.toHaveBeenCalled();
   });
 
   it("shows only the messages of the conversation that is open", async () => {

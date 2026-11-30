@@ -19,8 +19,10 @@ import type { ServerBookmark } from "@/core/api";
 import { formatRelative } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
-import { runCoreAction, useCoreStore } from "@/store/coreStore";
+import { onlineCount, runCoreAction, useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+
+import { ServerIcon } from "./ServerIcon";
 
 /**
  * Current server identity and the saved-server list.
@@ -48,9 +50,7 @@ export function ServerSwitcher() {
   const servers = state?.servers ?? [];
   const serverName = state?.server?.name ?? active?.name ?? t("app.name");
   const subtitle = connected
-    ? t("main.onlineCount", {
-        count: state?.server?.onlineUsers ?? state?.users.length ?? 0,
-      })
+    ? t("main.onlineCount", { count: onlineCount(state) })
     : state?.connection === "reconnecting"
       ? t("connection.reconnecting")
       : active
@@ -99,8 +99,13 @@ export function ServerSwitcher() {
           aria-haspopup="menu"
           data-testid="server-name"
           title={`${serverName} · ${subtitle}`}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm px-0.5 py-0.5 text-left hover:bg-hover"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-0.5 py-0.5 text-left hover:bg-hover"
         >
+          <ServerIcon
+            name={serverName}
+            iconHash={state?.server?.iconHash ?? null}
+            size="sm"
+          />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-semibold text-foreground">
               {serverName}
@@ -198,6 +203,13 @@ export function ServerSwitcher() {
                         <Check className="size-3 text-accent" aria-hidden />
                       ) : null}
                     </span>
+                    <ServerIcon
+                      name={server.name}
+                      iconHash={
+                        isActive ? (state?.server?.iconHash ?? null) : null
+                      }
+                      size="sm"
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[12px] font-medium text-foreground">
                         {server.name}

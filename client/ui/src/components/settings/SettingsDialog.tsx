@@ -44,31 +44,32 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { coreApi } from "@/core";
 import type {
   CoreError,
+  CustomSound,
+  CustomSoundError,
   HotkeyAction,
   LocalePreference,
   PingReply,
   SoundEvent,
-  SoundSet,
   UpdateCheck,
   UpdateProgress,
 } from "@/core/api";
-import { asCoreError, coreErrorText } from "@/lib/coreError";
+import { useAcceleratorCapture } from "@/hooks/useAcceleratorCapture";
+import { asCoreError, coreErrorKey, coreErrorText } from "@/lib/coreError";
 import { readDebugFlags } from "@/lib/debug";
 import { defaultUpdateSource, RELEASES_URL } from "@/lib/release";
 import {
   HOTKEY_ACTIONS,
-  acceleratorFromEvent,
-  acceleratorFromMouse,
   assignHotkey,
+  assignUserHotkey,
   formatAccelerator,
   markOnboardingReset,
-  needsBackgroundOptIn,
+  withoutConflictingUserHotkeys,
 } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import {
@@ -152,9 +153,6 @@ function ProfileSection() {
             <p className="text-[12px] font-medium text-foreground">
               {t("settings.general.avatarPreview")}
             </p>
-            <p className="max-w-sm text-[11px] leading-snug text-faint">
-              {t("settings.general.avatarPreviewHint")}
-            </p>
           </div>
           <Button
             size="sm"
@@ -184,11 +182,6 @@ function ProfileSection() {
             </Button>
           </div>
         </SettingRow>
-        <p className="pb-2 text-[11px] text-faint">
-          {state?.connection === "connected"
-            ? t("settings.profile.connectedHint")
-            : t("settings.profile.offlineHint")}
-        </p>
       </div>
       <AvatarDialog open={avatarOpen} onOpenChange={setAvatarOpen} />
     </div>
@@ -200,18 +193,10 @@ function GeneralSection() {
   const settings = useSettingsStore((store) => store.settings);
   const update = useSettingsStore((store) => store.update);
   const closeSettings = useAppStore((store) => store.closeSettings);
-  const state = useCoreStore((store) => store.state);
 
   if (!settings) {
     return null;
   }
-  const voiceChannels = (state?.channels ?? [])
-    .filter((channel) => channel.kind === "voice")
-    .slice()
-    .sort(
-      (a, b) =>
-        a.position - b.position || a.name.localeCompare(b.name),
-    );
 
   return (
     <div className="divide-y divide-border">
@@ -278,34 +263,6 @@ function GeneralSection() {
       </div>
 
       <div>
-        <SectionTitle>{t("settings.general.channels")}</SectionTitle>
-        <SettingRow
-          label={t("settings.general.defaultChannel")}
-          hint={t("settings.general.defaultChannelHint")}
-        >
-          <Select
-            value={settings.defaultChannelId ?? "none"}
-            onChange={(event) =>
-              void update({
-                defaultChannelId:
-                  event.target.value === "none"
-                    ? null
-                    : Number(event.target.value),
-              })
-            }
-            data-testid="settings-default-channel"
-          >
-            <option value="none">{t("settings.general.noDefaultChannel")}</option>
-            {voiceChannels.map((channel) => (
-              <option key={channel.id} value={channel.id}>
-                {channel.name}
-              </option>
-            ))}
-          </Select>
-        </SettingRow>
-      </div>
-
-      <div>
         <SectionTitle>{t("settings.general.onboarding")}</SectionTitle>
         <div className="flex flex-wrap items-center gap-2 py-2">
           <Button
@@ -327,10 +284,6 @@ function GeneralSection() {
           </p>
         </div>
       </div>
-
-      <div className="pt-2 text-[11px] text-faint">
-        {t("settings.general.persistedHint")}
-      </div>
     </div>
   );
 }
@@ -342,6 +295,13 @@ function VoiceSection() {
   const devices = useVoiceStore((store) => store.devices);
   const voiceState = useVoiceStore((store) => store.state);
   const levelDb = useVoiceStore((store) => store.levels?.selfLevelDb ?? -100);
+  const [importingSound, setImportingSound] = useState<
+    SoundEvent | "all" | null
+  >(null);
+  const [soundError, setSoundError] = useState<{
+    event: SoundEvent | null;
+    key: string;
+  } | null>(null);
 
   useEffect(() => {
     void useVoiceStore.getState().refresh();
@@ -351,6 +311,56 @@ function VoiceSection() {
     return null;
   }
   const voice = settings.voice;
+  const customSounds = voice.customSounds;
+  const soundBusy = importingSound !== null;
+
+  const chooseSound = async (event: SoundEvent) => {
+    setSoundError(null);
+    setImportingSound(event);
+    try {
+      const entry = await coreApi.pickCustomSound(event);
+      if (!entry) {
+        return;
+      }
+      const current =
+        useSettingsStore.getState().settings?.voice.customSounds ?? [];
+      const next: CustomSound[] = [
+        ...current.filter((item) => item.event !== event),
+        entry,
+      ];
+      await updateVoice({ customSounds: next });
+    } catch (error) {
+      setSoundError({ event, key: customSoundErrorKey(error) });
+    } finally {
+      setImportingSound(null);
+    }
+  };
+
+  const resetSound = async (event: SoundEvent) => {
+    setSoundError(null);
+    setImportingSound(event);
+    try {
+      const next = await coreApi.clearCustomSound(event);
+      await updateVoice({ customSounds: next });
+    } catch (error) {
+      setSoundError({ event, key: customSoundErrorKey(error) });
+    } finally {
+      setImportingSound(null);
+    }
+  };
+
+  const resetAllSounds = async () => {
+    setSoundError(null);
+    setImportingSound("all");
+    try {
+      const next = await coreApi.clearAllCustomSounds();
+      await updateVoice({ customSounds: next });
+    } catch (error) {
+      setSoundError({ event: null, key: customSoundErrorKey(error) });
+    } finally {
+      setImportingSound(null);
+    }
+  };
   const testing = voiceState?.micTest === true;
   const available = (devices?.inputs.length ?? 0) > 0;
   const threshold =
@@ -378,38 +388,36 @@ function VoiceSection() {
         <SettingRow label={t("voice.inputDevice")}>
           <Select
             value={voice.inputDevice ?? "default"}
-            onChange={(event) =>
+            onValueChange={(value) =>
               void updateVoice({
-                inputDevice:
-                  event.target.value === "default" ? null : event.target.value,
+                inputDevice: value === "default" ? null : value,
               })
             }
             data-testid="settings-input-device"
           >
-            <option value="default">{t("voice.systemDefault")}</option>
+            <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
             {devices?.inputs.map((device) => (
-              <option key={device.id} value={device.id}>
+              <SelectItem key={device.id} value={device.id}>
                 {device.name}
-              </option>
+              </SelectItem>
             ))}
           </Select>
         </SettingRow>
         <SettingRow label={t("voice.outputDevice")}>
           <Select
             value={voice.outputDevice ?? "default"}
-            onChange={(event) =>
+            onValueChange={(value) =>
               void updateVoice({
-                outputDevice:
-                  event.target.value === "default" ? null : event.target.value,
+                outputDevice: value === "default" ? null : value,
               })
             }
             data-testid="settings-output-device"
           >
-            <option value="default">{t("voice.systemDefault")}</option>
+            <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
             {devices?.outputs.map((device) => (
-              <option key={device.id} value={device.id}>
+              <SelectItem key={device.id} value={device.id}>
                 {device.name}
-              </option>
+              </SelectItem>
             ))}
           </Select>
         </SettingRow>
@@ -538,11 +546,11 @@ function VoiceSection() {
         <SettingRow label={t("voice.noiseModel")}>
           <Select
             value={voice.processing.noiseModel}
-            onChange={(event) =>
+            onValueChange={(value) =>
               void updateVoice({
                 processing: {
                   ...voice.processing,
-                  noiseModel: event.target.value as
+                  noiseModel: value as
                     | "off"
                     | "webRtc"
                     | "rnNoise"
@@ -552,9 +560,9 @@ function VoiceSection() {
             }
             data-testid="settings-noise-model"
           >
-            <option value="rnNoise">{t("voice.noise.rnNoise")}</option>
-            <option value="webRtc">{t("voice.noise.webRtc")}</option>
-            <option value="off">{t("voice.noise.off")}</option>
+            <SelectItem value="rnNoise">{t("voice.noise.rnNoise")}</SelectItem>
+            <SelectItem value="webRtc">{t("voice.noise.webRtc")}</SelectItem>
+            <SelectItem value="off">{t("voice.noise.off")}</SelectItem>
           </Select>
         </SettingRow>
         {(
@@ -614,10 +622,7 @@ function VoiceSection() {
             data-testid="settings-level-voices"
           />
         </SettingRow>
-        <SettingRow
-          label={t("voice.soundsEnabled")}
-          hint={t("voice.soundsHint")}
-        >
+        <SettingRow label={t("voice.soundsEnabled")}>
           <Switch
             checked={voice.sounds.enabled}
             onCheckedChange={(enabled) =>
@@ -652,37 +657,19 @@ function VoiceSection() {
             </span>
           </div>
         </SettingRow>
-        <SettingRow label={t("voice.soundSet.label")}>
-          <Select
-            className="w-40"
-            value={voice.sounds.set}
-            disabled={!voice.sounds.enabled}
-            onChange={(event) =>
-              void updateVoice({
-                sounds: {
-                  ...voice.sounds,
-                  set: event.target.value as SoundSet,
-                },
-              })
-            }
-            aria-label={t("voice.soundSet.label")}
-            data-testid="settings-sound-set"
-          >
-            <option value="soft">{t("voice.soundSet.soft")}</option>
-            <option value="bright">{t("voice.soundSet.bright")}</option>
-          </Select>
-        </SettingRow>
         <div className="rounded-md border border-border">
-          {SOUND_GROUPS.map(([group, events]) => (
+          {SOUND_GROUPS.map(([group, events, hint]) => (
             <div key={group} className="border-b border-border last:border-b-0">
               <div className="flex items-center justify-between gap-3 px-3 py-2">
                 <div className="min-w-0">
                   <span className="block text-[12px] font-medium text-foreground">
                     {t(`voice.soundGroups.${group}`)}
                   </span>
-                  <span className="block text-[11px] text-faint">
-                    {t(`voice.soundGroups.${group}Hint`)}
-                  </span>
+                  {hint ? (
+                    <span className="block text-[11px] text-muted">
+                      {t(hint)}
+                    </span>
+                  ) : null}
                 </div>
                 <Switch
                   checked={voice.sounds[group]}
@@ -696,34 +683,111 @@ function VoiceSection() {
                 />
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 px-3 pb-2">
-                {events.map((event) => (
-                  <div
-                    key={event}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span className="truncate text-[11px] text-muted">
-                      {t(`voice.soundEvents.${event}`)}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("voice.soundPreview", {
-                        name: t(`voice.soundEvents.${event}`),
-                      })}
-                      title={t("voice.soundPreview", {
-                        name: t(`voice.soundEvents.${event}`),
-                      })}
-                      data-testid={`settings-sound-preview-${event}`}
-                      onClick={() => void coreApi.previewVoiceSound(event)}
+                {events.map((event) => {
+                  const custom = customSounds.find(
+                    (item) => item.event === event,
+                  );
+                  const error =
+                    soundError?.event === event ? soundError.key : null;
+                  return (
+                    <div
+                      key={event}
+                      className="flex min-w-0 flex-col gap-0.5 py-0.5"
                     >
-                      <Play aria-hidden />
-                    </Button>
-                  </div>
-                ))}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] text-muted">
+                          {t(`voice.soundEvents.${event}`)}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {custom ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={soundBusy}
+                              aria-busy={importingSound === event}
+                              data-testid={`settings-custom-reset-${event}`}
+                              onClick={() => void resetSound(event)}
+                            >
+                              {t("voice.customSound.reset")}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={soundBusy}
+                              aria-busy={importingSound === event}
+                              data-testid={`settings-custom-choose-${event}`}
+                              onClick={() => void chooseSound(event)}
+                            >
+                              {importingSound === event ? (
+                                <Loader2 className="animate-spin" aria-hidden />
+                              ) : null}
+                              {t("voice.customSound.choose")}
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("voice.soundPreview", {
+                              name: t(`voice.soundEvents.${event}`),
+                            })}
+                            title={t("voice.soundPreview", {
+                              name: t(`voice.soundEvents.${event}`),
+                            })}
+                            data-testid={`settings-sound-preview-${event}`}
+                            onClick={() => void coreApi.previewVoiceSound(event)}
+                          >
+                            <Play aria-hidden />
+                          </Button>
+                        </div>
+                      </div>
+                      {custom ? (
+                        <span
+                          className="truncate text-[10px] text-faint"
+                          title={custom.name}
+                        >
+                          {t("voice.customSound.file", {
+                            name: custom.name,
+                            seconds: (custom.durationMs / 1000).toFixed(1),
+                          })}
+                        </span>
+                      ) : null}
+                      {error ? (
+                        <span
+                          role="alert"
+                          className="text-[10px] text-danger"
+                        >
+                          {t(error)}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ))}
         </div>
+        {customSounds.length > 0 || soundError?.event === null ? (
+          <div className="flex flex-col items-end gap-1">
+            {customSounds.length > 0 ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={soundBusy}
+                aria-busy={soundBusy}
+                data-testid="settings-custom-sounds-reset-all"
+                onClick={() => void resetAllSounds()}
+              >
+                {t("voice.customSound.resetAll")}
+              </Button>
+            ) : null}
+            {soundError?.event === null ? (
+              <span role="alert" className="text-[10px] text-danger">
+                {t(soundError.key)}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -735,10 +799,14 @@ type SoundGroupKey =
   | "sound"
   | "streams"
   | "messages"
+  | "mentions"
   | "connection"
   | "pushToTalk";
 
-const SOUND_GROUPS: [SoundGroupKey, SoundEvent[]][] = [
+/** One group switch, its events, and an optional clarifying line. */
+type SoundGroup = [SoundGroupKey, SoundEvent[], string?];
+
+const SOUND_GROUPS: SoundGroup[] = [
   ["channel", ["selfJoin", "selfLeave", "userJoin", "userLeave"]],
   ["microphone", ["micOff", "micOn"]],
   ["sound", ["soundOff", "soundOn"]],
@@ -746,15 +814,41 @@ const SOUND_GROUPS: [SoundGroupKey, SoundEvent[]][] = [
     "streams",
     ["streamStarted", "selfStreamStarted", "selfStreamEnded", "streamViewerJoined"],
   ],
-  ["messages", ["directMessage"]],
+  ["messages", ["directMessage"], "voice.soundGroups.messagesHint"],
+  ["mentions", ["mention"], "voice.soundGroups.mentionsHint"],
   ["connection", ["connectionLost", "connectionRestored"]],
   ["pushToTalk", ["pttDown", "pttUp"]],
 ];
+
+/** Every import rejection reason the core can return. */
+const CUSTOM_SOUND_ERRORS: ReadonlySet<CustomSoundError> = new Set([
+  "tooLarge",
+  "unsupportedFormat",
+  "tooLong",
+  "silent",
+  "unreadable",
+  "busy",
+]);
+
+/**
+ * i18n key for a refused import. The shell rejects with the bare code; any
+ * other failure falls back to the ordinary core error text.
+ */
+function customSoundErrorKey(error: unknown): string {
+  if (
+    typeof error === "string" &&
+    CUSTOM_SOUND_ERRORS.has(error as CustomSoundError)
+  ) {
+    return `voice.customSound.errors.${error}`;
+  }
+  return coreErrorKey(asCoreError(error));
+}
 
 const hotkeyLabelKey: Record<HotkeyAction, string> = {
   pushToTalk: "voice.hotkeys.pushToTalk",
   toggleMute: "voice.hotkeys.toggleMute",
   toggleDeafen: "voice.hotkeys.toggleDeafen",
+  muteChannel: "voice.hotkeys.muteChannel",
   commandPalette: "voice.hotkeys.commandPalette",
   openSettings: "voice.hotkeys.openSettings",
   leaveChannel: "voice.hotkeys.leaveChannel",
@@ -799,64 +893,77 @@ function HotkeysSection() {
   const settings = useSettingsStore((store) => store.settings);
   const updateVoice = useSettingsStore((store) => store.updateVoice);
   const voice = useVoiceStore((store) => store.state);
-  const [capturing, setCapturing] = useState<HotkeyAction | null>(null);
-  const captureRef = useRef<HotkeyAction | null>(null);
+  // One capture slot for both lists: `action:<id>` and `user:<key>`.
+  const [capturing, setCapturing] = useState<string | null>(null);
+  const capturingAction = capturing?.startsWith("action:")
+    ? (capturing.slice("action:".length) as HotkeyAction)
+    : null;
+  const capturingUser = capturing?.startsWith("user:")
+    ? capturing.slice("user:".length)
+    : null;
 
-  useEffect(() => {
-    captureRef.current = capturing;
-  }, [capturing]);
-
-  useEffect(() => {
-    if (!capturing) {
+  /**
+   * Saves a captured binding. Both lists share "last edit wins": an action
+   * takes the input from participants, a participant takes it from the
+   * actions and from other participants.
+   */
+  function save(accelerator: string | null) {
+    if (!settings) {
       return;
     }
-    function assign(action: HotkeyAction, accelerator: string | null) {
-      if (!settings) {
-        return;
-      }
+    if (capturingAction) {
       void updateVoice({
-        hotkeys: assignHotkey(settings.voice.hotkeys, action, accelerator),
+        hotkeys: assignHotkey(
+          settings.voice.hotkeys,
+          capturingAction,
+          accelerator,
+        ),
+        userHotkeys: withoutConflictingUserHotkeys(
+          settings.voice.userHotkeys,
+          accelerator,
+        ),
       });
-      setCapturing(null);
+    } else if (capturingUser) {
+      const entry = settings.voice.userHotkeys.find(
+        (item) => item.key === capturingUser,
+      );
+      const next = assignUserHotkey(
+        settings.voice,
+        capturingUser,
+        entry?.name ?? "",
+        accelerator,
+      );
+      void updateVoice({
+        hotkeys: next.hotkeys,
+        userHotkeys: next.userHotkeys,
+      });
     }
-    function onKey(event: KeyboardEvent) {
-      const action = captureRef.current;
-      if (!action) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        setCapturing(null);
-        return;
-      }
-      if (event.key === "Backspace" || event.key === "Delete") {
-        assign(action, null);
-        return;
-      }
-      const accelerator = acceleratorFromEvent(event);
-      if (accelerator) {
-        assign(action, accelerator);
-      }
+    setCapturing(null);
+  }
+
+  useAcceleratorCapture(capturing, {
+    onAssign: save,
+    onClear: () => save(null),
+    onCancel: () => setCapturing(null),
+  });
+
+  function removeUserHotkey(key: string) {
+    if (!settings) {
+      return;
     }
-    function onMouse(event: MouseEvent) {
-      const action = captureRef.current;
-      if (!action) {
-        return;
-      }
-      const accelerator = acceleratorFromMouse(event.button);
-      if (accelerator) {
-        event.preventDefault();
-        assign(action, accelerator);
-      }
-    }
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("mousedown", onMouse, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("mousedown", onMouse, true);
-    };
-  }, [capturing, settings, updateVoice]);
+    const entry = settings.voice.userHotkeys.find((item) => item.key === key);
+    const next = assignUserHotkey(
+      settings.voice,
+      key,
+      entry?.name ?? "",
+      null,
+    );
+    void updateVoice({
+      hotkeys: next.hotkeys,
+      userHotkeys: next.userHotkeys,
+    });
+    setCapturing(null);
+  }
 
   if (!settings) {
     return null;
@@ -871,6 +978,7 @@ function HotkeysSection() {
       action,
       accelerator,
       globalInput: voice?.globalInput,
+      backgroundKeyboard: settings.voice.backgroundKeyboard,
     });
     let reason: string | undefined;
     if (scope === "unavailable") {
@@ -894,11 +1002,15 @@ function HotkeysSection() {
   const pttUnavailable = scoped.some(
     (item) => item.action === "pushToTalk" && item.scope === "unavailable",
   );
-  // One click, never automatic: a chord is only installed after the user
-  // deliberately allows background capture (ADR 0012).
-  const showEnableBackground =
-    !settings.voice.backgroundHotkeys &&
-    scoped.some((item) => needsBackgroundOptIn(item.accelerator));
+  // Participant keys ride the same registration as the actions above (P36):
+  // with background keyboard capture on they work in the background, with the
+  // master switch off they are window-only like the fixed toggles.
+  const userKeysScope: HotkeyScope =
+    settings.voice.backgroundKeyboard === false
+      ? "window"
+      : voice?.globalInput.registered === true
+        ? "global"
+        : "window";
 
   return (
     <div>
@@ -912,31 +1024,16 @@ function HotkeysSection() {
         hint={t("voice.hotkeys.backgroundHint")}
       >
         <Switch
-          checked={settings.voice.backgroundHotkeys}
-          onCheckedChange={(backgroundHotkeys) =>
-            void updateVoice({ backgroundHotkeys })
+          // The owner's wording is the master switch: checked means "do not
+          // capture the keyboard in the background".
+          checked={!settings.voice.backgroundKeyboard}
+          onCheckedChange={(blocked) =>
+            void updateVoice({ backgroundKeyboard: !blocked })
           }
           aria-label={t("voice.hotkeys.background")}
-          data-testid="settings-background-hotkeys"
+          data-testid="settings-background-keyboard"
         />
       </SettingRow>
-      {showEnableBackground ? (
-        <div
-          data-testid="hotkeys-background-callout"
-          className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-accent/40 bg-accent/10 p-2"
-        >
-          <Button
-            size="sm"
-            data-testid="hotkeys-enable-background"
-            onClick={() => void updateVoice({ backgroundHotkeys: true })}
-          >
-            {t("voice.hotkeys.enableBackground")}
-          </Button>
-          <span className="text-[11px] text-muted">
-            {t("voice.hotkeys.enableBackgroundHint")}
-          </span>
-        </div>
-      ) : null}
       {voice?.pushToTalk.hook === "unavailable" && voice.pushToTalk.error ? (
         <p
           role="alert"
@@ -979,18 +1076,18 @@ function HotkeysSection() {
               </span>
               <button
                 type="button"
-                onClick={() => setCapturing(action)}
+                onClick={() => setCapturing(`action:${action}`)}
                 data-testid={`hotkey-${action}`}
                 className={cn(
                   "min-w-[132px] rounded-sm border px-2 py-1 text-[11px] tabular-nums",
-                  capturing === action
+                  capturingAction === action
                     ? "border-accent/60 bg-accent/15 text-accent"
                     : binding?.accelerator
                       ? "border-border bg-raised text-foreground hover:bg-hover"
                       : "border-dashed border-border text-faint hover:bg-hover",
                 )}
               >
-                {capturing === action
+                {capturingAction === action
                   ? t("voice.hotkeys.capturing")
                   : binding?.accelerator
                     ? formatAccelerator(
@@ -1026,6 +1123,7 @@ function HotkeysSection() {
                 { action: "pushToTalk", accelerator: "X1/X2" },
                 { action: "toggleMute", accelerator: "Ctrl+Shift+M" },
                 { action: "toggleDeafen", accelerator: "Ctrl+Shift+D" },
+                { action: "muteChannel", accelerator: null },
                 { action: "commandPalette", accelerator: "Ctrl+K" },
                 { action: "openSettings", accelerator: "Ctrl+Comma" },
                 { action: "leaveChannel", accelerator: "Ctrl+Shift+L" },
@@ -1035,9 +1133,77 @@ function HotkeysSection() {
         >
           {t("voice.hotkeys.reset")}
         </Button>
-        <p className="text-[11px] text-faint">
-          {t("voice.hotkeys.clearHint")}
-        </p>
+      </div>
+
+      <div className="mt-4" data-testid="user-hotkeys">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-[12px] font-medium text-foreground">
+            {t("voice.hotkeys.userKeys")}
+          </span>
+          {settings.voice.userHotkeys.length > 0 ? (
+            <Badge
+              variant="outline"
+              data-testid="user-hotkeys-scope"
+              data-scope={userKeysScope}
+              title={t(`voice.hotkeys.scope.${userKeysScope}Hint`)}
+              className={cn("shrink-0", scopeBadgeClass[userKeysScope])}
+            >
+              {t(`voice.hotkeys.scope.${userKeysScope}`)}
+            </Badge>
+          ) : null}
+        </div>
+        {settings.voice.userHotkeys.length === 0 ? (
+          <p
+            className="text-[11px] text-faint"
+            data-testid="user-hotkeys-empty"
+          >
+            {t("voice.hotkeys.userKeysEmpty")}
+          </p>
+        ) : (
+          <div className="divide-y divide-border rounded-md border border-border">
+            {settings.voice.userHotkeys.map((entry) => (
+              <div
+                key={entry.key}
+                className="flex items-center justify-between gap-3 px-3 py-2"
+              >
+                <span
+                  className="min-w-0 truncate text-[12px] text-foreground"
+                  data-testid={`user-hotkey-name-${entry.key}`}
+                >
+                  {entry.name || entry.key}
+                </span>
+                <span className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCapturing(`user:${entry.key}`)}
+                    data-testid={`user-hotkey-${entry.key}`}
+                    className={cn(
+                      "min-w-[112px] rounded-sm border px-2 py-1 text-[11px] tabular-nums",
+                      capturingUser === entry.key
+                        ? "border-accent/60 bg-accent/15 text-accent"
+                        : "border-border bg-raised text-foreground hover:bg-hover",
+                    )}
+                  >
+                    {capturingUser === entry.key
+                      ? t("voice.hotkeys.capturing")
+                      : formatAccelerator(
+                          entry.accelerator,
+                          t("controls.mouseSideButton"),
+                        )}
+                  </button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => removeUserHotkey(entry.key)}
+                    data-testid={`user-hotkey-remove-${entry.key}`}
+                  >
+                    {t("voice.hotkeys.userKeyRemove")}
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

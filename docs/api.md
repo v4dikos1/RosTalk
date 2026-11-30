@@ -193,6 +193,109 @@ curl -OJ -H "$TOKEN_HEADER" \
   "https://$HOST/api/v1/chat/export?channelId=7"
 ```
 
+## GIF catalogue
+
+The server owns one KLIPY key for the whole server; clients never talk to the
+provider. `ServerInfo.gif_enabled` (protocol field 11) is true only when an
+administrator has switched the catalogue on and a usable key is configured.
+When it is false, clients hide the picker entirely. The same flag arrives in the
+snapshot and in `ServerUpdated`.
+
+Browsing and media use the user session token from `Welcome`, like chat: an API
+token acting as a role is rejected with `403`, and the user needs `attach_files`
+because a chosen GIF becomes a normal attachment. Settings and the key accept a
+session or an API token whose role has `manage_server`, exactly like the server
+icon.
+
+| Method and path | Credential and right | Purpose |
+|---|---|---|
+| `GET /gifs/trending?cursor&locale` | session + `attach_files` | one page of trending GIFs |
+| `GET /gifs/search?q&cursor&locale` | session + `attach_files` | one page of search results |
+| `GET /gifs/media/{id}` | session + `attach_files` | preview or full GIF bytes |
+| `GET /gifs/settings` | session or token + `manage_server` | switch, key source and key health |
+| `PUT /gifs/settings` | session or token + `manage_server` | change the switch |
+| `PUT /gifs/key` | session or token + `manage_server` | validate and store a key |
+| `DELETE /gifs/key` | session or token + `manage_server` | remove the key |
+
+```sh
+# Trending page for Russian results
+curl -H "$TOKEN_HEADER" \
+  "https://$HOST/api/v1/gifs/trending?locale=ru"
+
+# Search; pass the opaque cursor from the previous reply as cursor
+curl -H "$TOKEN_HEADER" \
+  "https://$HOST/api/v1/gifs/search?q=cat&locale=en"
+
+# Bytes of a preview (32 lowercase hex characters)
+curl -H "$TOKEN_HEADER" \
+  "https://$HOST/api/v1/gifs/media/0f1e2d3c4b5a69788796a5b4c3d2e1f0" \
+  -o preview.gif
+```
+
+A page is `{"items":[{"id","previewId","width","height","title"}],"next":"..."}`
+with `next` null on the last page. `id` and `previewId` are opaque server ids,
+never provider URLs; an unknown, expired or evicted id returns
+`404 not_found`. The query is trimmed and must be 2–100 characters; `cursor` is
+at most 2048 characters; `locale` is `ru` or `en`, and any other value falls
+back to `en`. Extra query parameters are ignored.
+
+The administrator sees `{"enabled":bool,"configured":bool,"source":"none|file|env","health":"unknown|ok|key_rejected|unavailable"}`
+from `GET` and after a successful `PUT`. `enabled` is the stored switch,
+`configured` says a usable key exists, `source` says where it came from, and
+`health` is the last observed provider state. `PUT /gifs/settings` takes
+`{"enabled":true}`. `PUT /gifs/key` takes `{"key":"..."}`: the key must be 8–512
+visible ASCII characters, the server checks it with one provider request, and
+only then stores it; a rejected key is not saved. Bodies must be
+`application/json`, at most 1 KiB, with no unknown fields. `DELETE /gifs/key`
+returns `204` and removes the stored key. The key itself is never returned by
+any route.
+
+The key lives in `<data>/gif-api-key` with mode 0600, or in
+`ROSTALK_GIF_API_KEY`. When the variable is set it wins and `PUT` and `DELETE`
+answer `409 key_managed_by_environment`; the switch still works. Changing the
+key through the API clears the page cache and the id table immediately. A manual
+file edit applies after a restart. The catalogue is off by default; while it is
+off or has no key, the server makes no outbound request.
+
+Successful catalogue and settings replies carry `Cache-Control: no-store`.
+Media carries `Content-Type` from its signature (`image/gif`, or `image/webp` for
+a preview), `X-Content-Type-Options: nosniff`,
+`Content-Disposition: inline`, `Content-Security-Policy: default-src 'none'; sandbox`,
+and `Cache-Control: private, max-age=600` (zero when the media cache is off).
+
+Error codes:
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_request` | empty or short query, long cursor, bad JSON |
+| 400 | `invalid_key` | the key fails the length or character check |
+| 400 | `key_rejected` | KLIPY rejected the key during `PUT /gifs/key` |
+| 401 | `unauthenticated` | missing, expired or revoked session/token, or a banned session |
+| 403 | `permission_denied` | API token on the catalogue; no `attach_files` or `manage_server` |
+| 404 | `not_found` | unknown media id, or the route does not exist |
+| 409 | `gif_not_configured` | the catalogue is switched off or has no key |
+| 409 | `key_managed_by_environment` | `PUT` or `DELETE /gifs/key` while the key comes from the environment |
+| 429 | `rate_limited` | a user, actor, server or provider limit; `Retry-After` says when to retry |
+| 502 | `gif_unavailable` | any provider failure, including a rejected key seen by a member |
+| 502 | `gif_bad_media` | the bytes are not a GIF (or a WebP preview) by signature |
+| 504 | `gif_timeout` | a provider phase exceeded its time budget |
+
+Limits are enforced per user and per server: trending and search allow a burst
+of 10 and then one every 2 seconds per user; media allows a burst of 120 and
+then 20 per second per user; settings and key allow a burst of 5 and then one
+every 10 seconds per actor. Outbound provider requests are limited to a burst of
+30 and then one per second for the whole server, and a provider `429` pauses
+calls for `Retry-After` (60 seconds by default, at most 300). Media downloads
+from the provider are capped at eight in flight; further requests wait for a
+free slot (bounded by the request context) instead of failing, and no body
+buffer is allocated before the slot is held.
+
+Search text and result metadata pass through the server and are visible to its
+operator, though the text is not written to the log. KLIPY sees the server's IP
+address, the query and a stable pseudonymous per-user `customer_id`; it does not
+see the client's address, nickname or identity key. The page cache is shared, so
+the pseudonym is sent only when the server actually fetches a page.
+
 ## Avatars
 
 Every user carries an `avatarHash` (see `User` in the snapshot and
@@ -231,6 +334,31 @@ picture uploaded by two users is stored once. Changes are rate limited (five
 quick changes, then one every 20 s) and each change is written to the audit log
 (`avatar.update`, `avatar.clear`). Historical `member.avatar_reset` entries
 written before ADR 0035 stay readable; new ones are never written.
+
+### Server icon
+
+`ServerInfo.icon_hash` carries the content hash of the server icon, an empty
+string when the server has none. The bytes use the same store and the same
+`GET /api/v1/avatars/{hash}` route as user avatars, so nothing else is needed
+to display the icon. Changing it requires `manage_server`; a user session token
+and an API token acting as a role are both accepted and checked the same way.
+
+```sh
+# Set the server icon: PNG, JPEG, WebP or GIF up to 4 MiB
+curl -X PUT -H "$TOKEN_HEADER" -H 'Content-Type: image/png' \
+  --data-binary @server.png "https://$HOST/api/v1/server/icon"
+# {"iconHash":"9f86d0…"}
+
+# Remove it
+curl -X DELETE -H "$TOKEN_HEADER" \
+  "https://$HOST/api/v1/server/icon"
+```
+
+The server re-encodes the picture like a user avatar. A file is only deleted
+when neither a user avatar nor the server icon references its hash, so an icon
+and an avatar may share one picture. Changes are written to the audit log as
+`server.icon_update` and `server.icon_clear`; a token appears there as
+`api:<name>`.
 
 ## New Year event
 

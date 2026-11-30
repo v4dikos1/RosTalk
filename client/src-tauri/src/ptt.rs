@@ -14,9 +14,11 @@
 //! make/break reports: the router counts the scancodes of Ctrl, Shift, Alt and
 //! Meta that are currently down. It never polls `GetAsyncKeyState`.
 //!
-//! Background keyboard capture is an explicit choice (ADR 0012): a single key
-//! or mouse button is global by itself, while a combination needs
-//! `backgroundHotkeys` in the settings. That keeps a fresh install mouse-only.
+//! Background keyboard capture is a master switch, on by default (P34,
+//! ADR 0012): combinations work while another window is focused without a
+//! separate opt-in. Turning capture off drops every keyboard trigger, so
+//! push-to-talk keeps only its mouse buttons and the toggles fall back to the
+//! window handler; a push-to-talk bound to a key alone becomes unavailable.
 //! Push-to-talk, mute and deafen are independent: an invalid push-to-talk
 //! binding does not stop the valid toggles from registering.
 
@@ -34,6 +36,16 @@ pub const PUSH_TO_TALK_BINDING: &str = "X1/X2";
 pub enum GlobalAction {
     ToggleMute,
     ToggleDeafen,
+    /// Mute everyone in the own channel for me; a second press restores their
+    /// manual state (P36).
+    MuteChannel,
+    /// Toggle the manual local mute of the participant at this position in
+    /// [`GlobalConfig::user_hotkeys`] (P36).
+    ///
+    /// An index instead of the preference key keeps the action `Copy`: the
+    /// registration only reports which stored entry fired, and the worker
+    /// resolves the key against the settings and the live session.
+    MuteUser(usize),
 }
 
 /// Receives the global toggle actions on the input thread.
@@ -48,9 +60,19 @@ pub struct GlobalConfig {
     pub push_to_talk: Option<String>,
     pub toggle_mute: Option<String>,
     pub toggle_deafen: Option<String>,
-    /// The user allowed modifier combinations to be captured in the
-    /// background (ADR 0012). Off by default: a fresh install stays mouse-only.
-    pub background_hotkeys: bool,
+    /// Mute everyone in the current channel (P36). Unbound by default.
+    pub mute_channel: Option<String>,
+    /// Participant keys from the settings in their stored order: the
+    /// `server:user` preference key and its accelerator (P36).
+    ///
+    /// The same Raw Input registration carries them, so they need no second
+    /// hook. The position in this list is what [`GlobalAction::MuteUser`]
+    /// carries; an entry that cannot be registered here stays window-only.
+    pub user_hotkeys: Vec<(String, String)>,
+    /// Capture the keyboard in the background, including modifier
+    /// combinations (P34, ADR 0012). On by default; off means only the mouse
+    /// side buttons are global.
+    pub background_keyboard: bool,
 }
 
 /// What the registration delivers, for the UI.
@@ -295,15 +317,13 @@ fn split_accelerator(value: &str) -> Result<(Modifiers, &str), String> {
 
 /// Parses one accelerator into a trigger.
 ///
-/// `background` allows a combination; a single key or mouse button does not
-/// need it. A combination without the opt-in stays window-local (ADR 0012).
+/// Keyboard capture is a master switch (P34): with it on, any key or
+/// combination registers; with it off a keyboard trigger is rejected and the
+/// caller falls back to the window handler. A mouse button without modifiers
+/// stays global, while a mouse chord needs the modifier state that only a
+/// keyboard capture delivers.
 fn parse_trigger(value: &str, background: bool) -> Result<Trigger, String> {
     let (modifiers, key) = split_accelerator(value)?;
-    if modifiers.any() && !background {
-        return Err(format!(
-            "{value} is a background combination; enable it in the keys settings"
-        ));
-    }
     let physical = if let Some(button) = single_mouse(key) {
         Physical::Mouse(button)
     } else {
@@ -312,6 +332,18 @@ fn parse_trigger(value: &str, background: bool) -> Result<Trigger, String> {
             None => return Err(format!("{value} is not a supported key")),
         }
     };
+    if !background {
+        if matches!(physical, Physical::Key(_)) {
+            return Err(format!(
+                "{value} needs background keyboard capture; enable it in the keys settings"
+            ));
+        }
+        if modifiers.any() {
+            return Err(format!(
+                "{value} needs the keyboard for its modifiers; enable background keyboard capture"
+            ));
+        }
+    }
     Ok(Trigger {
         physical,
         modifiers,
@@ -369,8 +401,9 @@ impl TogglePlan {
     fn scope(self) -> ActionScope {
         match self {
             TogglePlan::Global(_) => ActionScope::Global,
-            // A combination without the opt-in, a side-button pair or a name
-            // the router cannot parse is still matched by the window handler.
+            // A keyboard toggle with background capture off, a side-button pair
+            // or a name the router cannot parse is still matched by the window
+            // handler.
             TogglePlan::LocalOnly => ActionScope::WindowOnly,
             TogglePlan::Unbound => ActionScope::Unavailable,
         }
@@ -383,6 +416,7 @@ struct ActionScopes {
     push_to_talk: ActionScope,
     toggle_mute: ActionScope,
     toggle_deafen: ActionScope,
+    mute_channel: ActionScope,
 }
 
 /// Where each action works, for the install log and status. Pure: it only
@@ -397,6 +431,7 @@ fn action_scopes(plan: &Plan) -> ActionScopes {
         },
         toggle_mute: plan.mute.scope(),
         toggle_deafen: plan.deafen.scope(),
+        mute_channel: plan.mute_channel.scope(),
     }
 }
 
@@ -406,6 +441,10 @@ fn action_scopes(plan: &Plan) -> ActionScopes {
 /// the stage 2.3 default promised. Side buttons claimed explicitly by an
 /// unmodified mute/deafen toggle are left to that action: an explicit binding
 /// wins over an implicit default.
+///
+/// Keyboard capture off (P34) drops the key: a keyboard-bound push-to-talk has
+/// no background binding left, so it reports `Unavailable` instead of silently
+/// keeping the side buttons the user did not bind.
 fn parse_ptt(
     accelerator: Option<&str>,
     background: bool,
@@ -419,13 +458,13 @@ fn parse_ptt(
         return ptt_from_inputs(&[MouseButton::X1, MouseButton::X2], None, claimed_buttons);
     }
     let (modifiers, key) = split_accelerator(&value)?;
-    if modifiers.any() && !background {
-        return Err(format!(
-            "{value} is a background combination; enable it in the keys settings"
-        ));
-    }
     // A single side button is its own binding; the pair stays the default.
     if let Some(button) = single_mouse(key) {
+        if !background && modifiers.any() {
+            return Err(format!(
+                "{value} needs the keyboard for its modifiers; enable background keyboard capture"
+            ));
+        }
         let trigger = Trigger {
             physical: Physical::Mouse(button),
             modifiers,
@@ -434,6 +473,11 @@ fn parse_ptt(
             label: trigger.key_label(),
             triggers: vec![trigger],
         });
+    }
+    if !background {
+        return Err(format!(
+            "{value} needs background keyboard capture; enable it in the keys settings"
+        ));
     }
     let scan = scan_code(key).ok_or_else(|| format!("{value} is not a supported key"))?;
     let key_trigger = Trigger {
@@ -500,18 +544,29 @@ struct Plan {
     ptt: Result<PttBinding, String>,
     mute: TogglePlan,
     deafen: TogglePlan,
+    mute_channel: TogglePlan,
+    /// One plan per `GlobalConfig::user_hotkeys` entry, in the stored order.
+    users: Vec<TogglePlan>,
     toggles: Vec<(Trigger, GlobalAction)>,
     capture_keyboard: bool,
 }
 
 fn build_plan(config: &GlobalConfig) -> Plan {
-    let background = config.background_hotkeys;
+    let background = config.background_keyboard;
     let mute = plan_toggle(config.toggle_mute.as_deref(), background);
     let deafen = plan_toggle(config.toggle_deafen.as_deref(), background);
+    let mute_channel = plan_toggle(config.mute_channel.as_deref(), background);
+    // Participant keys obey the same master switch as the fixed toggles: with
+    // keyboard capture off they are window-only and never reach the router.
+    let users: Vec<TogglePlan> = config
+        .user_hotkeys
+        .iter()
+        .map(|(_, accelerator)| plan_toggle(Some(accelerator.as_str()), background))
+        .collect();
     // Only an unmodified explicit mouse toggle reclaims a side button from the
     // implicit push-to-talk pair; a modifier chord is a different input.
     let mut claimed = Vec::new();
-    for plan in [mute, deafen] {
+    for plan in [mute, deafen, mute_channel].iter().chain(users.iter()) {
         if let TogglePlan::Global(trigger) = plan {
             if let Physical::Mouse(button) = trigger.physical {
                 if !trigger.modifiers.any() {
@@ -521,14 +576,34 @@ fn build_plan(config: &GlobalConfig) -> Plan {
         }
     }
     let ptt = parse_ptt(config.push_to_talk.as_deref(), background, &claimed);
-    let mut toggles = Vec::new();
+    // One input fires one action. A clash between a fixed toggle and a
+    // participant key, or between two participants, is impossible in a
+    // sanitized file; a hand-edited one must still not register the same input
+    // twice, so the first entry in stored order keeps it (P36).
+    let mut toggles: Vec<(Trigger, GlobalAction)> = Vec::new();
+    let mut registered: Vec<Trigger> = Vec::new();
     for (plan, action) in [
         (mute, GlobalAction::ToggleMute),
         (deafen, GlobalAction::ToggleDeafen),
+        (mute_channel, GlobalAction::MuteChannel),
     ] {
         if let TogglePlan::Global(trigger) = plan {
+            if registered.contains(&trigger) {
+                continue;
+            }
+            registered.push(trigger);
             toggles.push((trigger, action));
         }
+    }
+    for (index, plan) in users.iter().enumerate() {
+        let TogglePlan::Global(trigger) = plan else {
+            continue;
+        };
+        if registered.contains(trigger) {
+            continue;
+        }
+        registered.push(*trigger);
+        toggles.push((*trigger, GlobalAction::MuteUser(index)));
     }
     let key_trigger = ptt.as_ref().is_ok_and(|binding| {
         binding
@@ -550,6 +625,8 @@ fn build_plan(config: &GlobalConfig) -> Plan {
         ptt,
         mute,
         deafen,
+        mute_channel,
+        users,
         toggles,
         capture_keyboard: key_trigger || modifier_trigger,
     }
@@ -765,6 +842,25 @@ impl Router {
     }
 }
 
+/// Builds the state of one registration: an empty [`Router`] over the plan.
+///
+/// Split out of [`install_global_input`] so a test goes through the same
+/// constructor the install path uses. Every registration starts with empty
+/// held/pressed/modifier state on purpose: a reinstall must not inherit a
+/// chord that was held when the settings changed (ADR 0012).
+fn registration_router(
+    voice: Option<VoiceHandle>,
+    plan: &Plan,
+    on_toggle: ToggleSink,
+) -> Arc<Mutex<Router>> {
+    Arc::new(Mutex::new(Router::new(
+        voice,
+        plan.ptt.clone().ok(),
+        plan.toggles.clone(),
+        on_toggle,
+    )))
+}
+
 /// Builds the router config from the settings and installs Raw Input.
 ///
 /// A failure is not fatal: the voice engine keeps the voice-activation gate,
@@ -808,7 +904,22 @@ pub fn install_global_input(
         .toggles
         .iter()
         .any(|(_, action)| *action == GlobalAction::ToggleDeafen);
-    let any_valid = ptt_ok || mute || deafen;
+    let mute_channel = plan
+        .toggles
+        .iter()
+        .any(|(_, action)| *action == GlobalAction::MuteChannel);
+    // Participant keys share the registration; the log counts the ones that
+    // were actually registered, `any_valid` only needs one of them.
+    let user_keys = plan
+        .toggles
+        .iter()
+        .filter(|(_, action)| matches!(action, GlobalAction::MuteUser(_)))
+        .count();
+    let any_user_key = plan
+        .users
+        .iter()
+        .any(|plan| matches!(plan, TogglePlan::Global(_)));
+    let any_valid = ptt_ok || mute || deafen || mute_channel || any_user_key;
     let ptt_binding = match &plan.ptt {
         Ok(binding) => binding.label.clone(),
         Err(_) => config.push_to_talk.clone().unwrap_or_default(),
@@ -817,13 +928,15 @@ pub fn install_global_input(
     let scopes = action_scopes(&plan);
 
     if !any_valid {
-        let error = ptt_error
-            .unwrap_or_else(|| "no global push-to-talk, mute or deafen binding is usable".into());
+        let error = ptt_error.unwrap_or_else(|| {
+            "no global push-to-talk, mute, deafen or participant binding is usable".into()
+        });
         log::warn!(
-            "global input is not installed: {error} (push-to-talk {}, mute {}, deafen {})",
+            "global input is not installed: {error} (push-to-talk {}, mute {}, deafen {}, mute channel {})",
             scopes.push_to_talk.label(),
             scopes.toggle_mute.label(),
-            scopes.toggle_deafen.label()
+            scopes.toggle_deafen.label(),
+            scopes.mute_channel.label()
         );
         return InstallResult {
             ptt: PttStatus {
@@ -835,13 +948,7 @@ pub fn install_global_input(
         };
     }
 
-    let ptt_routing = plan.ptt.clone().ok();
-    let router = Arc::new(Mutex::new(Router::new(
-        Some(voice.clone()),
-        ptt_routing,
-        plan.toggles.clone(),
-        on_toggle,
-    )));
+    let router = registration_router(Some(voice.clone()), &plan, on_toggle);
     let handler: InputHandler = Arc::new(move |event| {
         if let Ok(mut router) = router.lock() {
             router.handle(event);
@@ -850,10 +957,12 @@ pub fn install_global_input(
     match rostalk_platform::install_input_hook(handler, plan.capture_keyboard) {
         Ok(hook) => {
             log::info!(
-                "global input installed: push-to-talk {} ({ptt_binding}), mute {}, deafen {}, keyboard captured: {}",
+                "global input installed: push-to-talk {} ({ptt_binding}), mute {}, deafen {}, mute channel {}, participant keys {}, keyboard captured: {}",
                 scopes.push_to_talk.label(),
                 scopes.toggle_mute.label(),
                 scopes.toggle_deafen.label(),
+                scopes.mute_channel.label(),
+                user_keys,
                 plan.capture_keyboard
             );
             if let Ok(mut slot) = active_hook().lock() {
@@ -865,6 +974,7 @@ pub fn install_global_input(
                 push_to_talk: ptt_ok,
                 toggle_mute: mute,
                 toggle_deafen: deafen,
+                mute_channel,
             };
             InstallResult {
                 ptt: PttStatus {
@@ -937,7 +1047,9 @@ mod tests {
             push_to_talk: ptt.map(str::to_owned),
             toggle_mute: mute.map(str::to_owned),
             toggle_deafen: deafen.map(str::to_owned),
-            background_hotkeys: background,
+            mute_channel: None,
+            user_hotkeys: Vec::new(),
+            background_keyboard: background,
         };
         let plan = build_plan(&config);
         let ptt = plan.ptt.expect("ptt binding");
@@ -976,22 +1088,29 @@ mod tests {
 
     #[test]
     fn a_keyboard_key_keeps_the_side_buttons_it_does_not_share() {
-        let binding = parse_ptt(Some("V"), false, &[]).expect("key");
+        let binding = parse_ptt(Some("V"), true, &[]).expect("key");
         assert_eq!(binding.label, "X1/X2 + V");
-        let binding = parse_ptt(Some("V"), false, &[MouseButton::X1]).expect("key");
+        let binding = parse_ptt(Some("V"), true, &[MouseButton::X1]).expect("key");
         assert_eq!(binding.label, "X2 + V");
     }
 
     #[test]
     fn a_cyrillic_binding_from_an_old_file_is_migrated() {
-        let binding = parse_ptt(Some("Л"), false, &[]).expect("cyrillic");
+        let binding = parse_ptt(Some("Л"), true, &[]).expect("cyrillic");
         assert_eq!(binding.label, "X1/X2 + K");
     }
 
     #[test]
-    fn combinations_need_the_explicit_background_opt_in() {
+    fn keyboard_triggers_need_the_master_switch() {
+        let error = parse_ptt(Some("C"), false, &[]).expect_err("key");
+        assert!(error.contains("background keyboard capture"), "{error}");
         let error = parse_ptt(Some("Ctrl+Shift+K"), false, &[]).expect_err("chord");
-        assert!(error.contains("background combination"), "{error}");
+        assert!(error.contains("background keyboard capture"), "{error}");
+        // The mouse side buttons are never gated by the keyboard switch.
+        assert_eq!(
+            parse_ptt(Some("X1/X2"), false, &[]).expect("pair").label,
+            "X1/X2"
+        );
         let binding = parse_ptt(Some("Ctrl+Shift+K"), true, &[]).expect("chord");
         assert_eq!(binding.label, "X1/X2 + Ctrl+Shift+K");
         let trigger = binding
@@ -1005,15 +1124,21 @@ mod tests {
     #[test]
     fn a_mouse_chord_captures_the_keyboard_for_its_modifiers() {
         let config = GlobalConfig {
+            background_keyboard: true,
             push_to_talk: Some("Ctrl+Mouse4".to_owned()),
             ..GlobalConfig::default()
         };
-        let plan = build_plan(&GlobalConfig {
-            background_hotkeys: true,
-            ..config
-        });
+        let plan = build_plan(&config);
         assert!(plan.ptt.is_ok());
         assert!(plan.capture_keyboard, "Ctrl must be tracked");
+        // With capture off the same chord cannot see Ctrl, so it is rejected
+        // rather than firing on a bare side button.
+        let plan = build_plan(&GlobalConfig {
+            background_keyboard: false,
+            ..config
+        });
+        assert!(plan.ptt.is_err());
+        assert!(!plan.capture_keyboard);
     }
 
     #[test]
@@ -1027,12 +1152,14 @@ mod tests {
             })
         );
         assert_eq!(
-            plan_toggle(Some("F8"), false),
+            plan_toggle(Some("F8"), true),
             TogglePlan::Global(Trigger {
                 physical: Physical::Key(0x42),
                 modifiers: Modifiers::default(),
             })
         );
+        // Without the master switch the same key stays window-only.
+        assert_eq!(plan_toggle(Some("F8"), false), TogglePlan::LocalOnly);
         assert_eq!(
             plan_toggle(Some("Ctrl+Shift+M"), false),
             TogglePlan::LocalOnly
@@ -1045,12 +1172,14 @@ mod tests {
             push_to_talk: Some("Ctrl+Shift+K".to_owned()),
             toggle_mute: Some("X1".to_owned()),
             toggle_deafen: Some("X2".to_owned()),
-            background_hotkeys: false,
+            mute_channel: None,
+            user_hotkeys: Vec::new(),
+            background_keyboard: false,
         };
         let plan = build_plan(&config);
         assert!(plan.ptt.is_err());
         assert_eq!(plan.toggles.len(), 2);
-        // The invalid PTT combination must not enable background keyboard
+        // The dropped PTT combination must not enable background keyboard
         // capture; only the valid mouse toggles are registered.
         assert!(!plan.capture_keyboard);
     }
@@ -1061,11 +1190,184 @@ mod tests {
         assert_eq!(scopes.push_to_talk, ActionScope::Global);
         assert_eq!(scopes.toggle_mute, ActionScope::Unavailable);
         assert_eq!(scopes.toggle_deafen, ActionScope::Unavailable);
+        // Mute-all is unbound by default: no new key is captured without the
+        // user's decision.
+        assert_eq!(scopes.mute_channel, ActionScope::Unavailable);
+    }
+
+    #[test]
+    fn mute_channel_follows_the_master_switch_like_the_other_toggles() {
+        let config = GlobalConfig {
+            mute_channel: Some("Ctrl+Shift+A".to_owned()),
+            ..GlobalConfig::default()
+        };
+        let plan = build_plan(&config);
+        assert_eq!(plan.mute_channel, plan_toggle(Some("Ctrl+Shift+A"), false));
+        assert_eq!(plan.toggles.len(), 0);
+        assert_eq!(action_scopes(&plan).mute_channel, ActionScope::WindowOnly);
+
+        let config = GlobalConfig {
+            background_keyboard: true,
+            ..config
+        };
+        let plan = build_plan(&config);
+        assert_eq!(plan.toggles.len(), 1);
+        assert_eq!(plan.toggles[0].1, GlobalAction::MuteChannel);
+        assert_eq!(action_scopes(&plan).mute_channel, ActionScope::Global);
+    }
+
+    #[test]
+    fn an_unbound_mute_channel_stays_unavailable() {
+        assert_eq!(plan_toggle(None, true), TogglePlan::Unbound);
+        assert_eq!(plan_toggle(Some("  "), true), TogglePlan::Unbound);
+    }
+
+    /// A config with participant keys and nothing else changed.
+    fn global_config(keys: &[(&str, &str)], background: bool) -> GlobalConfig {
+        GlobalConfig {
+            user_hotkeys: keys
+                .iter()
+                .map(|(key, accelerator)| ((*key).to_owned(), (*accelerator).to_owned()))
+                .collect(),
+            background_keyboard: background,
+            ..GlobalConfig::default()
+        }
+    }
+
+    fn registered_users(plan: &Plan) -> Vec<usize> {
+        plan.toggles
+            .iter()
+            .filter_map(|(_, action)| match action {
+                GlobalAction::MuteUser(index) => Some(*index),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thirty_two_participant_keys_share_one_registration() {
+        // The settings cap is 32 (`MAX_USER_HOTKEYS`); every one of them must
+        // reach the same Raw Input registration.
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let keys: Vec<(String, String)> = (0..32)
+            .map(|index| {
+                let letter = letters.as_bytes()[index % 26] as char;
+                let modifiers = if index < 26 { "Ctrl+Alt" } else { "Ctrl+Shift" };
+                (format!("srv:{index}"), format!("{modifiers}+{letter}"))
+            })
+            .collect();
+        let config = GlobalConfig {
+            user_hotkeys: keys,
+            background_keyboard: true,
+            ..GlobalConfig::default()
+        };
+        let plan = build_plan(&config);
+        assert_eq!(plan.users.len(), 32);
+        assert!(plan
+            .users
+            .iter()
+            .all(|entry| matches!(entry, TogglePlan::Global(_))));
+        let users = registered_users(&plan);
+        assert_eq!(users.len(), 32);
+        assert_eq!(users[0], 0);
+        assert_eq!(users[31], 31);
+        assert!(plan.capture_keyboard);
+    }
+
+    #[test]
+    fn a_conflict_between_two_participants_is_registered_once() {
+        let config = global_config(
+            &[
+                ("srv:7", "Ctrl+Alt+1"),
+                ("srv:9", "Ctrl+Alt+1"),
+                ("srv:11", "Ctrl+Alt+2"),
+            ],
+            true,
+        );
+        let plan = build_plan(&config);
+        // Every entry keeps its plan, so the index still names the right
+        // participant; only the shared input registers once, first entry wins.
+        assert_eq!(plan.users.len(), 3);
+        assert_eq!(registered_users(&plan), vec![0, 2]);
+    }
+
+    #[test]
+    fn an_unparseable_participant_key_stays_window_only() {
+        let config = global_config(&[("srv:7", "Ctrl+Shift")], true);
+        let plan = build_plan(&config);
+        assert_eq!(plan.users, vec![TogglePlan::LocalOnly]);
+        assert!(registered_users(&plan).is_empty());
+    }
+
+    #[test]
+    fn the_master_switch_makes_every_participant_key_window_only() {
+        let config = global_config(&[("srv:7", "Ctrl+Alt+1"), ("srv:9", "F9")], false);
+        let plan = build_plan(&config);
+        assert_eq!(
+            plan.users,
+            vec![TogglePlan::LocalOnly, TogglePlan::LocalOnly]
+        );
+        assert!(registered_users(&plan).is_empty());
+
+        // A side button needs no keyboard capture and keeps its global binding
+        // even with the master switch off.
+        let config = global_config(&[("srv:7", "Mouse4")], false);
+        let plan = build_plan(&config);
+        assert!(matches!(plan.users[0], TogglePlan::Global(_)));
+        assert_eq!(registered_users(&plan), vec![0]);
+    }
+
+    #[test]
+    fn a_participant_key_fires_once_per_press_with_its_index() {
+        let config = global_config(&[("srv:7", "Ctrl+Alt+1"), ("srv:9", "Ctrl+Alt+2")], true);
+        let plan = build_plan(&config);
+        let actions = Arc::new(StdMutex::new(Vec::new()));
+        let sink_actions = actions.clone();
+        let sink: ToggleSink = Arc::new(move |action| {
+            sink_actions.lock().expect("actions").push(action);
+        });
+        let ptt = plan.ptt.clone().expect("ptt binding");
+        let mut router = Router::new(None, Some(ptt), plan.toggles, sink);
+
+        let one = scan_code("1").expect("digit 1");
+        let two = scan_code("2").expect("digit 2");
+        let alt = 0x38;
+        router.handle(key(DEVICE_A, alt, true));
+        router.handle(ctrl(DEVICE_A, true));
+        router.handle(key(DEVICE_A, one, true));
+        router.handle(key(DEVICE_A, one, true)); // auto-repeat
+        router.handle(key(DEVICE_A, one, false));
+        router.handle(key(DEVICE_A, two, true));
+        router.handle(key(DEVICE_A, two, false));
+        router.handle(ctrl(DEVICE_A, false));
+        router.handle(key(DEVICE_A, alt, false));
+
+        assert_eq!(
+            *actions.lock().expect("actions"),
+            vec![GlobalAction::MuteUser(0), GlobalAction::MuteUser(1)]
+        );
+    }
+
+    #[test]
+    fn a_single_participant_key_needs_no_other_binding() {
+        // Push-to-talk is unbound and broken; the participant key alone must
+        // still install the registration.
+        let config = GlobalConfig {
+            push_to_talk: Some("Ctrl+Shift".to_owned()),
+            user_hotkeys: vec![("srv:7".to_owned(), "F9".to_owned())],
+            background_keyboard: true,
+            ..GlobalConfig::default()
+        };
+        let plan = build_plan(&config);
+        assert!(plan.ptt.is_err());
+        assert_eq!(registered_users(&plan), vec![0]);
+        assert_eq!(plan.toggles.len(), 1);
     }
 
     #[test]
     fn a_single_keyboard_key_is_global_for_push_to_talk_and_a_toggle() {
         let config = GlobalConfig {
+            background_keyboard: true,
             push_to_talk: Some("V".to_owned()),
             toggle_mute: Some("F8".to_owned()),
             ..GlobalConfig::default()
@@ -1077,7 +1379,40 @@ mod tests {
     }
 
     #[test]
-    fn a_toggle_combination_is_window_only_without_the_opt_in_and_global_with_it() {
+    fn the_master_switch_drops_keyboard_triggers_and_keeps_the_mouse() {
+        // The shipped defaults: the pair for push-to-talk, chords for mute and
+        // deafen. With capture off only the pair survives; the chords fall back
+        // to the window handler.
+        let config = GlobalConfig {
+            push_to_talk: Some(PUSH_TO_TALK_BINDING.to_owned()),
+            toggle_mute: Some("Ctrl+Shift+M".to_owned()),
+            toggle_deafen: Some("Ctrl+Shift+D".to_owned()),
+            mute_channel: None,
+            user_hotkeys: Vec::new(),
+            background_keyboard: false,
+        };
+        let plan = build_plan(&config);
+        assert_eq!(plan.ptt.as_ref().expect("pair").triggers.len(), 2);
+        assert_eq!(plan.toggles.len(), 0);
+        assert!(!plan.capture_keyboard);
+        let scopes = action_scopes(&plan);
+        assert_eq!(scopes.push_to_talk, ActionScope::Global);
+        assert_eq!(scopes.toggle_mute, ActionScope::WindowOnly);
+        assert_eq!(scopes.toggle_deafen, ActionScope::WindowOnly);
+
+        // Combinations work without a second opt-in: the master switch alone
+        // turns them on.
+        let config = GlobalConfig {
+            background_keyboard: true,
+            ..config
+        };
+        let scopes = action_scopes(&build_plan(&config));
+        assert_eq!(scopes.toggle_mute, ActionScope::Global);
+        assert_eq!(scopes.toggle_deafen, ActionScope::Global);
+    }
+
+    #[test]
+    fn a_toggle_combination_follows_the_master_switch() {
         let config = GlobalConfig {
             toggle_mute: Some("Ctrl+Shift+M".to_owned()),
             ..GlobalConfig::default()
@@ -1088,7 +1423,7 @@ mod tests {
         assert_eq!(scopes.push_to_talk, ActionScope::Global);
 
         let config = GlobalConfig {
-            background_hotkeys: true,
+            background_keyboard: true,
             ..config
         };
         assert_eq!(
@@ -1098,20 +1433,20 @@ mod tests {
     }
 
     #[test]
-    fn a_push_to_talk_combination_is_unavailable_without_the_opt_in() {
+    fn a_push_to_talk_key_is_unavailable_while_capture_is_off() {
         let config = GlobalConfig {
             push_to_talk: Some("Ctrl+Shift+K".to_owned()),
             ..GlobalConfig::default()
         };
-        // There is no window fallback for push-to-talk, so an unregistered
-        // combination is unavailable rather than window-local.
+        // There is no window fallback for push-to-talk, so a dropped key is
+        // unavailable rather than window-local.
         assert_eq!(
             action_scopes(&build_plan(&config)).push_to_talk,
             ActionScope::Unavailable
         );
 
         let config = GlobalConfig {
-            background_hotkeys: true,
+            background_keyboard: true,
             ..config
         };
         assert_eq!(
@@ -1124,7 +1459,7 @@ mod tests {
     fn an_unparsable_toggle_is_window_only() {
         let config = GlobalConfig {
             toggle_deafen: Some("Ctrl+Shift+NotAKey".to_owned()),
-            background_hotkeys: true,
+            background_keyboard: true,
             ..GlobalConfig::default()
         };
         assert_eq!(
@@ -1163,7 +1498,7 @@ mod tests {
 
     #[test]
     fn a_keyboard_binding_is_additive_with_the_side_buttons() {
-        let (mut router, _) = router(Some("F8"), None, None, false);
+        let (mut router, _) = router(Some("F8"), None, None, true);
         router.handle(key(DEVICE_A, 0x42, true));
         assert!(router.open);
         router.handle(key(DEVICE_A, 0x42, false));
@@ -1258,7 +1593,7 @@ mod tests {
 
     #[test]
     fn mute_toggles_once_per_deliberate_press() {
-        let (mut router, actions) = router(None, Some("F8"), None, false);
+        let (mut router, actions) = router(None, Some("F8"), None, true);
         router.handle(key(DEVICE_A, 0x42, true));
         router.handle(key(DEVICE_A, 0x42, true)); // auto-repeat
         router.handle(key(DEVICE_A, 0x42, true));
@@ -1379,13 +1714,58 @@ mod tests {
     }
 
     #[test]
-    fn the_binding_is_mouse_only_by_default() {
+    fn a_config_without_keyboard_bindings_captures_no_keyboard() {
         assert_eq!(PUSH_TO_TALK_BINDING, "X1/X2");
         assert!(!PUSH_TO_TALK_BINDING.contains('V'));
         let plan = build_plan(&GlobalConfig::default());
         assert!(!plan.capture_keyboard);
         assert!(plan.ptt.is_ok());
         assert!(plan.toggles.is_empty());
+    }
+
+    #[test]
+    fn a_reinstall_starts_from_an_empty_registration() {
+        // Go through the same pieces as the install path: the plan
+        // comes from the settings and the router from `registration_router`,
+        // the constructor `install_global_input` uses — instead of two ad-hoc
+        // routers. A reinstall must not inherit a chord held across it.
+        // (`install_global_input` itself needs a live `VoiceHandle` and a real
+        // Raw Input registration, so this is the unit-testable part.)
+        let config = GlobalConfig {
+            push_to_talk: Some("Ctrl+K".to_owned()),
+            background_keyboard: true,
+            ..GlobalConfig::default()
+        };
+        let plan = build_plan(&config);
+        let actions = Arc::new(StdMutex::new(Vec::new()));
+        let sink_actions = actions.clone();
+        let sink: ToggleSink = Arc::new(move |action| {
+            sink_actions.lock().expect("actions").push(action);
+        });
+
+        let first = registration_router(None, &plan, sink.clone());
+        {
+            let mut router = first.lock().expect("router");
+            router.handle(ctrl(DEVICE_A, true));
+            router.handle(key(DEVICE_A, 0x25, true));
+            assert!(router.open);
+        }
+
+        // The settings changed while Ctrl+K was still physically held.
+        let second = registration_router(None, &plan, sink);
+        {
+            let mut router = second.lock().expect("router");
+            // The raw auto-repeat of K alone must not reopen the gate.
+            router.handle(key(DEVICE_A, 0x25, true));
+            assert!(!router.open, "K alone is not the chord");
+            router.handle(key(DEVICE_A, 0x25, false));
+            router.handle(ctrl(DEVICE_A, true));
+            router.handle(key(DEVICE_A, 0x25, true));
+            assert!(router.open, "a fresh chord still works");
+            router.handle(ctrl(DEVICE_A, false));
+            assert!(!router.open);
+        }
+        assert!(actions.lock().expect("actions").is_empty());
     }
 
     #[test]
@@ -1401,7 +1781,7 @@ mod tests {
     #[test]
     fn extended_keys_match_only_their_own_scan_code() {
         let arrow_up = rostalk_platform::SCAN_EXTENDED | 0x48;
-        let binding = parse_ptt(Some("ArrowUp"), false, &[]).expect("arrow");
+        let binding = parse_ptt(Some("ArrowUp"), true, &[]).expect("arrow");
         assert!(binding
             .triggers
             .iter()

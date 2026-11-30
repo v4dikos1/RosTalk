@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { ChannelView } from "@/core/api";
 import {
@@ -367,23 +367,23 @@ export function ChannelEditor({
           <div className="flex gap-1.5">
             <Select
               value={newParent}
-              onChange={(event) => setNewParent(Number(event.target.value))}
+              onValueChange={(value) => setNewParent(Number(value))}
               aria-label={t("admin.channels.parent")}
             >
-              <option value={0}>{t("admin.channels.root")}</option>
+              <SelectItem value={0}>{t("admin.channels.root")}</SelectItem>
               {channels.map((channel) => (
-                <option key={channel.id} value={channel.id}>
+                <SelectItem key={channel.id} value={channel.id}>
                   {channel.name}
-                </option>
+                </SelectItem>
               ))}
             </Select>
             <Select
               value={newKind}
-              onChange={(event) => setNewKind(event.target.value as "voice" | "text")}
+              onValueChange={(value) => setNewKind(value as "voice" | "text")}
               aria-label={t("admin.channels.kind")}
             >
-              <option value="voice">{t("admin.channels.voice")}</option>
-              <option value="text">{t("admin.channels.text")}</option>
+              <SelectItem value="voice">{t("admin.channels.voice")}</SelectItem>
+              <SelectItem value="text">{t("admin.channels.text")}</SelectItem>
             </Select>
           </div>
           <div className="flex gap-1.5">
@@ -400,15 +400,15 @@ export function ChannelEditor({
             />
             <Select
               value={newProfile}
-              onChange={(event) =>
-                setNewProfile(event.target.value as typeof newProfile)
+              onValueChange={(value) =>
+                setNewProfile(value as typeof newProfile)
               }
               aria-label={t("admin.channels.profile")}
               disabled={newKind === "text"}
             >
-              <option value="voice">{t("admin.channels.profileVoice")}</option>
-              <option value="voiceHq">{t("admin.channels.profileHq")}</option>
-              <option value="music">{t("admin.channels.profileMusic")}</option>
+              <SelectItem value="voice">{t("admin.channels.profileVoice")}</SelectItem>
+              <SelectItem value="voiceHq">{t("admin.channels.profileHq")}</SelectItem>
+              <SelectItem value="music">{t("admin.channels.profileMusic")}</SelectItem>
             </Select>
             <Input
               type="password"
@@ -474,12 +474,12 @@ export function ChannelEditor({
                   <span className="text-[11px] text-muted">{t("admin.channels.kind")}</span>
                   <Select
                     value={draft.kind}
-                    onChange={(event) =>
-                      setDraft({ ...draft, kind: event.target.value as "voice" | "text" })
+                    onValueChange={(value) =>
+                      setDraft({ ...draft, kind: value as "voice" | "text" })
                     }
                   >
-                    <option value="voice">{t("admin.channels.voice")}</option>
-                    <option value="text">{t("admin.channels.text")}</option>
+                    <SelectItem value="voice">{t("admin.channels.voice")}</SelectItem>
+                    <SelectItem value="text">{t("admin.channels.text")}</SelectItem>
                   </Select>
                 </label>
                 <label className="space-y-1">
@@ -497,16 +497,16 @@ export function ChannelEditor({
                   <span className="text-[11px] text-muted">{t("admin.channels.profile")}</span>
                   <Select
                     value={draft.voiceProfile}
-                    onChange={(event) =>
+                    onValueChange={(value) =>
                       setDraft({
                         ...draft,
-                        voiceProfile: event.target.value as Draft["voiceProfile"],
+                        voiceProfile: value as Draft["voiceProfile"],
                       })
                     }
                   >
-                    <option value="voice">{t("admin.channels.profileVoice")}</option>
-                    <option value="voiceHq">{t("admin.channels.profileHq")}</option>
-                    <option value="music">{t("admin.channels.profileMusic")}</option>
+                    <SelectItem value="voice">{t("admin.channels.profileVoice")}</SelectItem>
+                    <SelectItem value="voiceHq">{t("admin.channels.profileHq")}</SelectItem>
+                    <SelectItem value="music">{t("admin.channels.profileMusic")}</SelectItem>
                   </Select>
                 </label>
                 <label className="space-y-1">
@@ -571,15 +571,15 @@ export function ChannelEditor({
               <div className="flex items-center gap-1.5">
                 <Select
                   value={overrideRoleId}
-                  onChange={(event) => setOverrideRoleId(Number(event.target.value))}
+                  onValueChange={(value) => setOverrideRoleId(Number(value))}
                   aria-label={t("admin.channels.overrideRole")}
                   data-testid="override-role"
                 >
-                  <option value={0}>{t("admin.channels.pickRole")}</option>
+                  <SelectItem value={0}>{t("admin.channels.pickRole")}</SelectItem>
                   {roles.map((role) => (
-                    <option key={role.id} value={role.id}>
+                    <SelectItem key={role.id} value={role.id}>
                       {roleName(role, t)}
-                    </option>
+                    </SelectItem>
                   ))}
                 </Select>
                 <Button
@@ -648,7 +648,7 @@ export function ChannelEditor({
             </AdminCard>
           </>
         ) : (
-          <AdminCard title={t("admin.channels.pickTitle")} hint={t("admin.channels.pickHint")}>
+          <AdminCard title={t("admin.channels.pickTitle")}>
             <AdminEmpty>{t("admin.channels.pickEmpty")}</AdminEmpty>
           </AdminCard>
         )}

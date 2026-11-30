@@ -13,9 +13,10 @@ import type { ChatTarget, UserView } from "@/core/api";
 import { formatFileSize } from "@/lib/chat";
 import { composerMetrics } from "@/lib/composer";
 import { cn } from "@/lib/utils";
-import { runCoreAction } from "@/store/coreStore";
+import { runCoreAction, useCoreStore } from "@/store/coreStore";
 
 import { EmojiPicker } from "./EmojiPicker";
+import { GifPicker } from "./GifPicker";
 import type { ChatUploads } from "./useChatUploads";
 
 export interface MessageComposerProps {
@@ -67,6 +68,11 @@ export function MessageComposer({
   const [fieldHeight, setFieldHeight] = useState(32);
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // The server owns the catalogue switch; without the right to attach files
+  // the button has no use and is not drawn at all (ADR 0044).
+  const gifEnabled = useCoreStore(
+    (store) => store.state?.server?.gifEnabled ?? false,
+  );
 
   const mentionMatches = useMemo(() => {
     if (!mention) {
@@ -429,6 +435,17 @@ export function MessageComposer({
             overflowing ? "overflow-y-auto" : "overflow-y-hidden",
           )}
         />
+
+        {gifEnabled && canAttach ? (
+          <GifPicker
+            onSelect={(file) => uploads.addFiles([file])}
+            onReturnFocus={() => {
+              requestAnimationFrame(() => {
+                textareaRef.current?.focus();
+              });
+            }}
+          />
+        ) : null}
 
         <EmojiPicker onSelect={insertEmoji} />
 

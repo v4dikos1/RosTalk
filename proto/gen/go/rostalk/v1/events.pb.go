@@ -50,6 +50,8 @@ type Event struct {
 	//	*Event_MessageUpdated
 	//	*Event_MessageDeleted
 	//	*Event_UnreadUpdated
+	//	*Event_MemberUpdated
+	//	*Event_MemberRemoved
 	Payload       isEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -218,6 +220,24 @@ func (x *Event) GetUnreadUpdated() *UnreadUpdated {
 	return nil
 }
 
+func (x *Event) GetMemberUpdated() *MemberUpdated {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_MemberUpdated); ok {
+			return x.MemberUpdated
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetMemberRemoved() *MemberRemoved {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_MemberRemoved); ok {
+			return x.MemberRemoved
+		}
+	}
+	return nil
+}
+
 type isEvent_Payload interface {
 	isEvent_Payload()
 }
@@ -295,6 +315,16 @@ type Event_UnreadUpdated struct {
 	UnreadUpdated *UnreadUpdated `protobuf:"bytes,14,opt,name=unread_updated,json=unreadUpdated,proto3,oneof"`
 }
 
+type Event_MemberUpdated struct {
+	// A member directory entry was added or changed (stage P35).
+	MemberUpdated *MemberUpdated `protobuf:"bytes,15,opt,name=member_updated,json=memberUpdated,proto3,oneof"`
+}
+
+type Event_MemberRemoved struct {
+	// A member left the directory (stage P35).
+	MemberRemoved *MemberRemoved `protobuf:"bytes,16,opt,name=member_removed,json=memberRemoved,proto3,oneof"`
+}
+
 func (*Event_UserJoined) isEvent_Payload() {}
 
 func (*Event_UserLeft) isEvent_Payload() {}
@@ -322,6 +352,10 @@ func (*Event_MessageUpdated) isEvent_Payload() {}
 func (*Event_MessageDeleted) isEvent_Payload() {}
 
 func (*Event_UnreadUpdated) isEvent_Payload() {}
+
+func (*Event_MemberUpdated) isEvent_Payload() {}
+
+func (*Event_MemberRemoved) isEvent_Payload() {}
 
 // UserJoined announces a new online user.
 type UserJoined struct {
@@ -988,12 +1022,107 @@ func (x *UnreadUpdated) GetCounter() *UnreadCounter {
 	return nil
 }
 
+// MemberUpdated upserts one entry of the member directory.
+type MemberUpdated struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Complete member state; clients replace their cached copy.
+	Member        *Member `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemberUpdated) Reset() {
+	*x = MemberUpdated{}
+	mi := &file_rostalk_v1_events_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemberUpdated) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemberUpdated) ProtoMessage() {}
+
+func (x *MemberUpdated) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_events_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemberUpdated.ProtoReflect.Descriptor instead.
+func (*MemberUpdated) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_events_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *MemberUpdated) GetMember() *Member {
+	if x != nil {
+		return x.Member
+	}
+	return nil
+}
+
+// MemberRemoved announces that a user left the member directory: the user is
+// banned (by key or by address), so the server hides them from every viewer.
+// Presence is separate: `users` loses the row when the session ends, so an
+// account that is still connected keeps its presence row until it disconnects.
+type MemberRemoved struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Id of the user that is no longer a member.
+	UserId        uint64 `protobuf:"varint,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemberRemoved) Reset() {
+	*x = MemberRemoved{}
+	mi := &file_rostalk_v1_events_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemberRemoved) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemberRemoved) ProtoMessage() {}
+
+func (x *MemberRemoved) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_events_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemberRemoved.ProtoReflect.Descriptor instead.
+func (*MemberRemoved) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_events_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *MemberRemoved) GetUserId() uint64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
 var File_rostalk_v1_events_proto protoreflect.FileDescriptor
 
 const file_rostalk_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x17rostalk/v1/events.proto\x12\n" +
-	"rostalk.v1\x1a\x15rostalk/v1/chat.proto\x1a\x16rostalk/v1/state.proto\"\xbe\a\n" +
+	"rostalk.v1\x1a\x15rostalk/v1/chat.proto\x1a\x16rostalk/v1/state.proto\"\xc6\b\n" +
 	"\x05Event\x129\n" +
 	"\vuser_joined\x18\x01 \x01(\v2\x16.rostalk.v1.UserJoinedH\x00R\n" +
 	"userJoined\x123\n" +
@@ -1011,7 +1140,9 @@ const file_rostalk_v1_events_proto_rawDesc = "" +
 	"\x0fmessage_created\x18\v \x01(\v2\x1a.rostalk.v1.MessageCreatedH\x00R\x0emessageCreated\x12E\n" +
 	"\x0fmessage_updated\x18\f \x01(\v2\x1a.rostalk.v1.MessageUpdatedH\x00R\x0emessageUpdated\x12E\n" +
 	"\x0fmessage_deleted\x18\r \x01(\v2\x1a.rostalk.v1.MessageDeletedH\x00R\x0emessageDeleted\x12B\n" +
-	"\x0eunread_updated\x18\x0e \x01(\v2\x19.rostalk.v1.UnreadUpdatedH\x00R\runreadUpdatedB\t\n" +
+	"\x0eunread_updated\x18\x0e \x01(\v2\x19.rostalk.v1.UnreadUpdatedH\x00R\runreadUpdated\x12B\n" +
+	"\x0emember_updated\x18\x0f \x01(\v2\x19.rostalk.v1.MemberUpdatedH\x00R\rmemberUpdated\x12B\n" +
+	"\x0emember_removed\x18\x10 \x01(\v2\x19.rostalk.v1.MemberRemovedH\x00R\rmemberRemovedB\t\n" +
 	"\apayload\"2\n" +
 	"\n" +
 	"UserJoined\x12$\n" +
@@ -1044,7 +1175,11 @@ const file_rostalk_v1_events_proto_rawDesc = "" +
 	"\x0eMessageDeleted\x12-\n" +
 	"\amessage\x18\x01 \x01(\v2\x13.rostalk.v1.MessageR\amessage\"D\n" +
 	"\rUnreadUpdated\x123\n" +
-	"\acounter\x18\x01 \x01(\v2\x19.rostalk.v1.UnreadCounterR\acounterB?Z=github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1;rostalkv1b\x06proto3"
+	"\acounter\x18\x01 \x01(\v2\x19.rostalk.v1.UnreadCounterR\acounter\";\n" +
+	"\rMemberUpdated\x12*\n" +
+	"\x06member\x18\x01 \x01(\v2\x12.rostalk.v1.MemberR\x06member\"(\n" +
+	"\rMemberRemoved\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\x04R\x06userIdB?Z=github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1;rostalkv1b\x06proto3"
 
 var (
 	file_rostalk_v1_events_proto_rawDescOnce sync.Once
@@ -1058,7 +1193,7 @@ func file_rostalk_v1_events_proto_rawDescGZIP() []byte {
 	return file_rostalk_v1_events_proto_rawDescData
 }
 
-var file_rostalk_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_rostalk_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_rostalk_v1_events_proto_goTypes = []any{
 	(*Event)(nil),              // 0: rostalk.v1.Event
 	(*UserJoined)(nil),         // 1: rostalk.v1.UserJoined
@@ -1075,13 +1210,16 @@ var file_rostalk_v1_events_proto_goTypes = []any{
 	(*MessageUpdated)(nil),     // 12: rostalk.v1.MessageUpdated
 	(*MessageDeleted)(nil),     // 13: rostalk.v1.MessageDeleted
 	(*UnreadUpdated)(nil),      // 14: rostalk.v1.UnreadUpdated
-	(*User)(nil),               // 15: rostalk.v1.User
-	(*Channel)(nil),            // 16: rostalk.v1.Channel
-	(*ServerInfo)(nil),         // 17: rostalk.v1.ServerInfo
-	(*Role)(nil),               // 18: rostalk.v1.Role
-	(*MyPermissions)(nil),      // 19: rostalk.v1.MyPermissions
-	(*Message)(nil),            // 20: rostalk.v1.Message
-	(*UnreadCounter)(nil),      // 21: rostalk.v1.UnreadCounter
+	(*MemberUpdated)(nil),      // 15: rostalk.v1.MemberUpdated
+	(*MemberRemoved)(nil),      // 16: rostalk.v1.MemberRemoved
+	(*User)(nil),               // 17: rostalk.v1.User
+	(*Channel)(nil),            // 18: rostalk.v1.Channel
+	(*ServerInfo)(nil),         // 19: rostalk.v1.ServerInfo
+	(*Role)(nil),               // 20: rostalk.v1.Role
+	(*MyPermissions)(nil),      // 21: rostalk.v1.MyPermissions
+	(*Message)(nil),            // 22: rostalk.v1.Message
+	(*UnreadCounter)(nil),      // 23: rostalk.v1.UnreadCounter
+	(*Member)(nil),             // 24: rostalk.v1.Member
 }
 var file_rostalk_v1_events_proto_depIdxs = []int32{
 	1,  // 0: rostalk.v1.Event.user_joined:type_name -> rostalk.v1.UserJoined
@@ -1098,22 +1236,25 @@ var file_rostalk_v1_events_proto_depIdxs = []int32{
 	12, // 11: rostalk.v1.Event.message_updated:type_name -> rostalk.v1.MessageUpdated
 	13, // 12: rostalk.v1.Event.message_deleted:type_name -> rostalk.v1.MessageDeleted
 	14, // 13: rostalk.v1.Event.unread_updated:type_name -> rostalk.v1.UnreadUpdated
-	15, // 14: rostalk.v1.UserJoined.user:type_name -> rostalk.v1.User
-	15, // 15: rostalk.v1.UserUpdated.user:type_name -> rostalk.v1.User
-	16, // 16: rostalk.v1.ChannelCreated.channel:type_name -> rostalk.v1.Channel
-	16, // 17: rostalk.v1.ChannelUpdated.channel:type_name -> rostalk.v1.Channel
-	17, // 18: rostalk.v1.ServerUpdated.server:type_name -> rostalk.v1.ServerInfo
-	18, // 19: rostalk.v1.RolesUpdated.roles:type_name -> rostalk.v1.Role
-	19, // 20: rostalk.v1.PermissionsUpdated.permissions:type_name -> rostalk.v1.MyPermissions
-	20, // 21: rostalk.v1.MessageCreated.message:type_name -> rostalk.v1.Message
-	20, // 22: rostalk.v1.MessageUpdated.message:type_name -> rostalk.v1.Message
-	20, // 23: rostalk.v1.MessageDeleted.message:type_name -> rostalk.v1.Message
-	21, // 24: rostalk.v1.UnreadUpdated.counter:type_name -> rostalk.v1.UnreadCounter
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	15, // 14: rostalk.v1.Event.member_updated:type_name -> rostalk.v1.MemberUpdated
+	16, // 15: rostalk.v1.Event.member_removed:type_name -> rostalk.v1.MemberRemoved
+	17, // 16: rostalk.v1.UserJoined.user:type_name -> rostalk.v1.User
+	17, // 17: rostalk.v1.UserUpdated.user:type_name -> rostalk.v1.User
+	18, // 18: rostalk.v1.ChannelCreated.channel:type_name -> rostalk.v1.Channel
+	18, // 19: rostalk.v1.ChannelUpdated.channel:type_name -> rostalk.v1.Channel
+	19, // 20: rostalk.v1.ServerUpdated.server:type_name -> rostalk.v1.ServerInfo
+	20, // 21: rostalk.v1.RolesUpdated.roles:type_name -> rostalk.v1.Role
+	21, // 22: rostalk.v1.PermissionsUpdated.permissions:type_name -> rostalk.v1.MyPermissions
+	22, // 23: rostalk.v1.MessageCreated.message:type_name -> rostalk.v1.Message
+	22, // 24: rostalk.v1.MessageUpdated.message:type_name -> rostalk.v1.Message
+	22, // 25: rostalk.v1.MessageDeleted.message:type_name -> rostalk.v1.Message
+	23, // 26: rostalk.v1.UnreadUpdated.counter:type_name -> rostalk.v1.UnreadCounter
+	24, // 27: rostalk.v1.MemberUpdated.member:type_name -> rostalk.v1.Member
+	28, // [28:28] is the sub-list for method output_type
+	28, // [28:28] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_events_proto_init() }
@@ -1138,6 +1279,8 @@ func file_rostalk_v1_events_proto_init() {
 		(*Event_MessageUpdated)(nil),
 		(*Event_MessageDeleted)(nil),
 		(*Event_UnreadUpdated)(nil),
+		(*Event_MemberUpdated)(nil),
+		(*Event_MemberRemoved)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1145,7 +1288,7 @@ func file_rostalk_v1_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rostalk_v1_events_proto_rawDesc), len(file_rostalk_v1_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

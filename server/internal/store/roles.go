@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/store/db"
 )
 
@@ -411,7 +412,11 @@ func (s *Store) RevokeInvite(ctx context.Context, id int64, now time.Time) error
 
 // RemoveBanByIP lifts an address ban.
 func (s *Store) RemoveBanByIP(ctx context.Context, ip string) error {
-	if err := s.q.DeleteBanByIP(ctx, sql.NullString{String: ip, Valid: true}); err != nil {
+	normalized := netutil.NormalizeIP(ip)
+	if normalized == "" {
+		return fmt.Errorf("%w: %q", ErrInvalidIP, ip)
+	}
+	if err := s.q.DeleteBanByIP(ctx, sql.NullString{String: normalized, Valid: true}); err != nil {
 		return fmt.Errorf("delete ban by ip: %w", err)
 	}
 	return nil

@@ -56,7 +56,6 @@ export function ServerSettingsDialog() {
             <EmptyState
               className="h-full"
               title={t("serverSettings.noRight")}
-              description={t("serverSettings.noRightHint")}
             />
           )}
         </div>

@@ -46,6 +46,7 @@ func TestParseRunConfigDefaults(t *testing.T) {
 	t.Setenv("ROSTALK_LOOPBACK", "")
 	t.Setenv("ROSTALK_LOGIN_MODE", "")
 	t.Setenv("ROSTALK_SERVER_PASSWORD", "")
+	t.Setenv("ROSTALK_GIF_API_KEY", "")
 	var stderr bytes.Buffer
 
 	cfg, err := parseRunConfig(nil, &stderr)
@@ -181,6 +182,72 @@ func TestParseRunConfigNATMode(t *testing.T) {
 	}
 	if _, err := parseRunConfig([]string{"--nat=carrier-pigeon"}, &stderr); err == nil {
 		t.Fatal("an unknown --nat mode was accepted")
+	}
+}
+
+func TestParseRunConfigGifAPIKey(t *testing.T) {
+	const secret = "klipy-secret-0123456789"
+	t.Setenv("ROSTALK_GIF_API_KEY", secret)
+	var stderr bytes.Buffer
+
+	cfg, err := parseRunConfig(nil, &stderr)
+	if err != nil {
+		t.Fatalf("parseRunConfig: %v", err)
+	}
+	if cfg.gifAPIKey != secret {
+		t.Fatalf("gifAPIKey = %q, want the environment value", cfg.gifAPIKey)
+	}
+
+	// The key has no flag: arguments are visible in ps.
+	if _, err := parseRunConfig([]string{"--gif-api-key=" + secret}, &stderr); err == nil {
+		t.Fatal("a --gif-api-key flag was accepted")
+	}
+	if strings.Contains(stderr.String(), secret) {
+		t.Fatal("the key was echoed in a flag error")
+	}
+
+	// Help and doctor name the variable but never print its value.
+	var stdout bytes.Buffer
+	if err := execute([]string{"help"}, &stdout, &stderr); err != nil {
+		t.Fatalf("help: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "ROSTALK_GIF_API_KEY") {
+		t.Fatal("help does not document ROSTALK_GIF_API_KEY")
+	}
+	if strings.Contains(stdout.String(), secret) {
+		t.Fatal("help printed the key")
+	}
+	stdout.Reset()
+	_ = runDoctor([]string{"--data", t.TempDir(), "--offline"}, &stdout, &stderr)
+	if strings.Contains(stdout.String(), secret) || strings.Contains(stderr.String(), secret) {
+		t.Fatal("doctor printed the key")
+	}
+}
+
+func TestCountedUsesSingularForOne(t *testing.T) {
+	if got := counted(1, "problem", "problems"); got != "1 problem" {
+		t.Fatalf("counted(1) = %q", got)
+	}
+	if got := counted(0, "problem", "problems"); got != "0 problems" {
+		t.Fatalf("counted(0) = %q", got)
+	}
+	if got := counted(2, "problem", "problems"); got != "2 problems" {
+		t.Fatalf("counted(2) = %q", got)
+	}
+}
+
+func TestDoctorSummaryUsesPluralForms(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	// Offline keeps the command deterministic: no STUN, router or public probes.
+	_ = runDoctor([]string{"--data", t.TempDir(), "--offline"}, &stdout, &stderr)
+	out := stdout.String()
+	for _, wrong := range []string{"1 problems", "1 warnings", "1 notes"} {
+		if strings.Contains(out, wrong) {
+			t.Fatalf("doctor printed %q in:\n%s", wrong, out)
+		}
+	}
+	if !strings.Contains(out, " ok, ") {
+		t.Fatalf("doctor summary line is missing in:\n%s", out)
 	}
 }
 

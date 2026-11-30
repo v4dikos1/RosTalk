@@ -1,6 +1,7 @@
 # Event sound bank
 
-Generated assets for stage P10. Do not edit the WAV files by hand: rerun
+Generated assets for stage P10 (one set since P34). Do not edit the WAV files
+by hand: rerun
 
 ```sh
 node tools/sounds/generate.mjs

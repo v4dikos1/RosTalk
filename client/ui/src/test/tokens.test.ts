@@ -62,7 +62,16 @@ for (const block of blocks) {
 }
 
 // Stage P9: «Очаг» and «Бумага» (direction A+C), AMOLED and «Контраст».
-const presetNames = ["rostalk", "paper", "amoled", "contrast"];
+// Stage P36: «Полночь», «Иней» and «Новый год» on the same token mechanism.
+const presetNames = [
+  "rostalk",
+  "paper",
+  "amoled",
+  "contrast",
+  "midnight",
+  "frost",
+  "newyear",
+];
 const accentNames = ["ember", "ice", "violet", "moss", "rose", "mono"];
 const tokenNames = [
   "chrome",
@@ -136,6 +145,7 @@ describe("design tokens", () => {
 
   it("keeps every preset and accent pair at WCAG AA", () => {
     const failures: string[] = [];
+    let checked = 0;
     for (const presetName of presetNames) {
       for (const accentName of ["auto", ...accentNames]) {
         const resolved = resolve(presetName, accentName);
@@ -153,6 +163,7 @@ describe("design tokens", () => {
         };
         const label = `${presetName}/${accentName}`;
         const check = (name: string, a: string, b: string, min: number) => {
+          checked += 1;
           const ratio = contrast(color(a), color(b));
           if (ratio < min) {
             failures.push(
@@ -203,6 +214,9 @@ describe("design tokens", () => {
         check("danger/surface", "danger", "surface", 4.5);
       }
     }
+    console.info(
+      `tokens.test: ${checked} contrast pairs over ${presetNames.length} presets × ${accentNames.length + 1} accents`,
+    );
     expect(failures).toEqual([]);
   });
 
@@ -259,5 +273,41 @@ describe("design tokens", () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+
+  it("keeps every preset static: no animation, keyframes or transition", () => {
+    // Stage P36: the three new presets are decoration only. The New Year
+    // pattern is one background image painted in the gaps, so a preset block
+    // must never gain motion; ADR 0040 allows movement only in the game scene.
+    const stripComments = (body: string) =>
+      body.replace(/\/\*[\s\S]*?\*\//g, "");
+    const offenders: string[] = [];
+    for (const [name, block] of presets) {
+      const body = stripComments(block.css);
+      if (/\b(animation|transition)\b/.test(body) || body.includes("@keyframes")) {
+        offenders.push(name);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("keeps the new-year plugin independent of the preset tokens", () => {
+    // The plugin paints with its own fixed colours; only the interface scale
+    // is shared. If it started reading --background or --foreground, a preset
+    // could restyle the game and the static-theme promise would break.
+    const files = [
+      "src/features/new-year/game.css",
+      "src/features/new-year/editor.css",
+      "src/features/new-year/reel.css",
+      "src/features/new-year/art/scene.css",
+    ];
+    const shared = new Set<string>();
+    for (const file of files) {
+      const source = readFileSync(path.resolve(process.cwd(), file), "utf8");
+      for (const match of source.matchAll(/var\((--[a-z0-9-]+)/g)) {
+        shared.add(match[1] as string);
+      }
+    }
+    expect([...shared]).toEqual(["--fixed-scale"]);
   });
 });

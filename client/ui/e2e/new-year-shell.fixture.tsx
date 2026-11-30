@@ -51,6 +51,6 @@ async function mount() {
   }
   const channel = state.channels.find((entry) => entry.id === 3)!;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  root.render(<><MembersPane channel={channel} users={state.users} channels={state.channels} roles={state.roles} selfUserId={state.selfUserId} speakingUserIds={new Set()} serverId={state.server!.id} connected onClose={() => {}} onUserMenu={() => {}} onOpenProfile={() => {}} /><PluginHost /></>);
+  root.render(<><MembersPane channel={channel} users={state.users} members={state.members} channels={state.channels} roles={state.roles} selfUserId={state.selfUserId} speakingUserIds={new Set()} serverId={state.server!.id} connected onClose={() => {}} onUserMenu={() => {}} onOpenProfile={() => {}} /><PluginHost /></>);
 }
 void mount();

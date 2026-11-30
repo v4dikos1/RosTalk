@@ -318,6 +318,7 @@ async fn install_update_and_client_connect() {
         )),
         temp.path(),
         Arc::new(|_| {}),
+        "test",
     )
     .expect("core");
     let state = core

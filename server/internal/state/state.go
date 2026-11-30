@@ -102,6 +102,15 @@ type Presence struct {
 // leave behind a history scan. The hub treats the contents as opaque.
 type PreparedSnapshot struct {
 	Unread []*rostalkv1.UnreadCounter
+	// Members is the roster the hub copies into the snapshot: every non-banned
+	// user, online or offline, ordered by last seen descending (stage P35).
+	// The hub treats it as opaque.
+	Members []*rostalkv1.Member
+	// IPBanned holds the ids whose only hide reason is an active address ban on
+	// their stored last_ip. Such a member is dropped from the snapshot only when
+	// it is offline: a connected account stays visible until its own disconnect,
+	// matching the event stream (stage P35).
+	IPBanned map[uint64]bool
 }
 
 // Proto converts a presence to its wire form.
@@ -295,6 +304,26 @@ func (s *Session) Presence() Presence {
 }
 
 func (s *Session) proto() *rostalkv1.User { return s.Presence().Proto() }
+
+// memberProto builds the directory row of the session. It carries the same
+// fields the control plane reads from the user table, with the login time as
+// the last-seen value of an online member (stage P35).
+func (s *Session) memberProto() *rostalkv1.Member {
+	presence := s.Presence()
+	roleIDs := make([]uint64, 0, len(presence.RoleIDs))
+	for _, id := range presence.RoleIDs {
+		if id > 0 {
+			roleIDs = append(roleIDs, uint64(id))
+		}
+	}
+	return &rostalkv1.Member{
+		Id:               uint64(presence.UserID),
+		Nickname:         presence.Nickname,
+		RoleIds:          roleIDs,
+		AvatarHash:       presence.AvatarHash,
+		LastSeenAtUnixMs: presence.ConnectedAt.UnixMilli(),
+	}
+}
 
 // Closed reports whether the session can no longer receive frames.
 func (s *Session) Closed() bool {
@@ -1026,6 +1055,7 @@ func (h *Hub) SetNickname(userID int64, nickname string) (bool, error) {
 		return false, nil
 	}
 	h.broadcastUserUpdatedLocked(s)
+	h.broadcastMemberUpdatedLocked(s)
 	return true, nil
 }
 
@@ -1048,6 +1078,7 @@ func (h *Hub) SetAvatarHash(userID int64, hash string) (bool, error) {
 		return false, nil
 	}
 	h.broadcastUserUpdatedLocked(s)
+	h.broadcastMemberUpdatedLocked(s)
 	return true, nil
 }
 
@@ -1214,6 +1245,7 @@ func (h *Hub) SetRoles(userID int64, roleIDs []int64) (bool, error) {
 		return false, nil
 	}
 	h.broadcastUserUpdatedLocked(s)
+	h.broadcastMemberUpdatedLocked(s)
 	return true, nil
 }
 
@@ -1372,6 +1404,21 @@ func (h *Hub) broadcastUserUpdatedLocked(s *Session) {
 	}, 0)
 }
 
+// broadcastMemberUpdatedLocked announces the directory row next to a profile
+// update. It is deliberately not filtered by channel visibility: `members`
+// lists every member, including one sitting in a channel the viewer cannot
+// see, so a viewer outside that channel must still learn the new nickname,
+// avatar or roles (stage P35).
+func (h *Hub) broadcastMemberUpdatedLocked(s *Session) {
+	h.broadcastLocked(&rostalkv1.ServerFrame{
+		Payload: &rostalkv1.ServerFrame_Event{Event: &rostalkv1.Event{
+			Payload: &rostalkv1.Event_MemberUpdated{MemberUpdated: &rostalkv1.MemberUpdated{
+				Member: s.memberProto(),
+			}},
+		}},
+	}, 0)
+}
+
 // broadcastLocked queues one frame for every welcomed client, skipping
 // skipUserID when it is non-zero. Events that reference a channel the recipient
 // may not see are filtered out (or rewritten for UserMoved), so a hidden
@@ -1456,9 +1503,12 @@ func (h *Hub) filterEventLocked(viewer int64, event *rostalkv1.Event) *rostalkv1
 		}
 	case *rostalkv1.Event_UserLeft, *rostalkv1.Event_ChannelDeleted,
 		*rostalkv1.Event_ServerUpdated, *rostalkv1.Event_RolesUpdated,
-		*rostalkv1.Event_PermissionsUpdated:
+		*rostalkv1.Event_PermissionsUpdated,
+		*rostalkv1.Event_MemberUpdated, *rostalkv1.Event_MemberRemoved:
 		// No channel payload to filter. A user id or channel id alone does not
-		// reveal a hidden channel.
+		// reveal a hidden channel. The member directory is visible to every
+		// member by owner decision (stage P35), so both member events pass
+		// through unfiltered.
 	}
 	return event
 }

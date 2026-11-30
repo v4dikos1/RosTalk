@@ -13,7 +13,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { coreApi } from "@/core";
 import type { CoreError, ServerProbeView } from "@/core/api";
-import { defaultVoiceChannel } from "@/lib/channels";
 import { asCoreError, coreErrorText } from "@/lib/coreError";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
@@ -95,22 +94,8 @@ function ConnectDialogContent() {
                 : probe?.certificateChanged === true && trusted,
               nickname: nicknameValue,
             };
-      const state = await coreApi.connect(request);
+      await coreApi.connect(request);
       useSettingsStore.setState({ error: null });
-      const target = defaultVoiceChannel(
-        state,
-        settings?.defaultChannelId ?? null,
-      );
-      if (
-        target &&
-        state.users.find((user) => user.id === state.selfUserId)?.channelId === 0
-      ) {
-        try {
-          await coreApi.joinChannel(target.id, null);
-        } catch {
-          // The server's reason is shown by the notice strip; the session stays.
-        }
-      }
       if (profileNickname === "" && nickname.trim() !== "") {
         await updateSettings({ nickname: nickname.trim() });
       }

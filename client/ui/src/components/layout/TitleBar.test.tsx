@@ -34,7 +34,9 @@ describe("TitleBar", () => {
 
   it("does not repeat the server identity in the window title bar", () => {
     render(<TitleBar />);
-    expect(screen.getByTestId("title-bar-brand")).toBeInTheDocument();
+    // The decorative logo and the server identity both left the title bar
+    // (P34); only the search field and the window buttons remain.
+    expect(screen.queryByTestId("title-bar-brand")).toBeNull();
     expect(screen.queryByText("Очаг друзей")).toBeNull();
     expect(screen.queryByText("7 в сети")).toBeNull();
     expect(screen.queryByTestId("title-bar-server")).toBeNull();

@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 
 import { ChannelTree } from "@/components/channels/ChannelTree";
 import { UserContextMenu } from "@/components/channels/UserContextMenu";
-import { BrandMark } from "@/components/common/BrandMark";
 import { PresenceDot } from "@/components/common/PresenceDot";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { ConnectionQuality } from "@/components/connection/ConnectionQuality";
@@ -30,7 +29,7 @@ interface DirectMessageListProps {
   onOpen: (peerId: number) => void;
 }
 
-/** Direct conversations with unread history, plus a hint on how to start one. */
+/** Direct conversations with unread history; empty until one starts. */
 function DirectMessageList({
   unread,
   users,
@@ -43,59 +42,56 @@ function DirectMessageList({
   const conversations = unread
     .filter((counter) => counter.peerUserId !== 0 && counter.peerUserId !== selfUserId)
     .sort((a, b) => (b.lastMessageId ?? 0) - (a.lastMessageId ?? 0));
+  if (conversations.length === 0) {
+    return null;
+  }
   return (
     <div className="mx-2 mb-3 mt-1">
       <p className="px-2 pb-1 text-[12px] font-medium text-faint">
         {t("chat.directMessages")}
       </p>
-      {conversations.length === 0 ? (
-        <p className="px-2 py-1 text-[12px] leading-snug text-faint">
-          {t("chat.directHint")}
-        </p>
-      ) : (
-        <div className="space-y-0.5">
-          {conversations.map((counter) => {
-            const online = users.find((user) => user.id === counter.peerUserId);
-            const name = online?.nickname || counter.peerNickname || `#${counter.peerUserId}`;
-            return (
-              <button
-                key={counter.peerUserId}
-                type="button"
-                onClick={() => onOpen(counter.peerUserId)}
-                data-testid={`dm-${counter.peerUserId}`}
-                data-active={activePeerId === counter.peerUserId ? "true" : undefined}
-                className={cn(
-                  "row-dense flex w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-150 hover:bg-hover",
-                  activePeerId === counter.peerUserId
-                    ? "bg-active text-foreground"
-                    : "text-muted",
-                )}
-              >
-                <span className="relative inline-flex shrink-0">
-                  <UserAvatar
-                    name={name}
-                    color={online?.color ?? null}
-                    serverId={serverId}
-                    userId={counter.peerUserId}
-                    avatarHash={online?.avatarHash ?? ""}
-                    size="sm"
-                  />
-                  <PresenceDot online={online !== undefined} />
+      <div className="space-y-0.5">
+        {conversations.map((counter) => {
+          const online = users.find((user) => user.id === counter.peerUserId);
+          const name = online?.nickname || counter.peerNickname || `#${counter.peerUserId}`;
+          return (
+            <button
+              key={counter.peerUserId}
+              type="button"
+              onClick={() => onOpen(counter.peerUserId)}
+              data-testid={`dm-${counter.peerUserId}`}
+              data-active={activePeerId === counter.peerUserId ? "true" : undefined}
+              className={cn(
+                "row-dense flex w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-150 hover:bg-hover",
+                activePeerId === counter.peerUserId
+                  ? "bg-active text-foreground"
+                  : "text-muted",
+              )}
+            >
+              <span className="relative inline-flex shrink-0">
+                <UserAvatar
+                  name={name}
+                  color={online?.color ?? null}
+                  serverId={serverId}
+                  userId={counter.peerUserId}
+                  avatarHash={online?.avatarHash ?? ""}
+                  size="sm"
+                />
+                <PresenceDot online={online !== undefined} />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+              {counter.unread > 0 ? (
+                <span
+                  aria-label={t("tree.unread", { count: counter.unread })}
+                  className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-none tabular-nums text-accent-foreground"
+                >
+                  {counter.unread > 99 ? "99+" : counter.unread}
                 </span>
-                <span className="min-w-0 flex-1 truncate">{name}</span>
-                {counter.unread > 0 ? (
-                  <span
-                    aria-label={t("tree.unread", { count: counter.unread })}
-                    className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-none tabular-nums text-accent-foreground"
-                  >
-                    {counter.unread > 99 ? "99+" : counter.unread}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -137,9 +133,6 @@ export function Sidebar() {
       className="sheet sheet-side flex w-[264px] shrink-0 flex-col bg-surface"
     >
       <header className="flex h-14 shrink-0 items-center gap-2.5 px-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent/15">
-          <BrandMark className="size-[18px]" />
-        </span>
         <ServerSwitcher />
         <ConnectionQuality compact />
       </header>

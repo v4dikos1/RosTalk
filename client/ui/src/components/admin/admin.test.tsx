@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { i18n } from "@/i18n";
@@ -12,10 +12,15 @@ import {
 } from "@/lib/admin";
 import { AdminResultSchema, type AdminAction } from "@/proto/rostalk/v1/admin_pb";
 import type { ChannelView } from "@/core/api";
+import { fixtureState } from "@/mock/fixtures";
+import { useChatStore } from "@/store/chatStore";
+import { useCoreStore } from "@/store/coreStore";
 
 import { ChannelEditor } from "./ChannelEditor";
 import { PermissionMatrix } from "./PermissionMatrix";
 import { RoleEditor } from "./RoleEditor";
+import { ServerAdmin } from "./ServerAdmin";
+import { ServerGeneral } from "./ServerGeneral";
 
 vi.mock("@/lib/admin", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/admin")>();
@@ -75,11 +80,48 @@ function renderWithProviders(element: ReactElement) {
   return render(<TooltipProvider>{element}</TooltipProvider>);
 }
 
+function setAdminState(serverPermissions: string[]) {
+  const state = structuredClone(fixtureState);
+  state.permissions = {
+    ...state.permissions!,
+    server: serverPermissions,
+  };
+  useCoreStore.setState({
+    state,
+    hydrated: true,
+    pending: [],
+    actionError: null,
+  });
+}
+
 describe("admin UI", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("ru");
     vi.mocked(sendAdmin).mockReset();
     vi.mocked(sendAdmin).mockResolvedValue(okResult());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("counts the admin capacity from the live user list, not the server snapshot", () => {
+    const state = structuredClone(fixtureState);
+    state.users = state.users.slice(0, 3);
+    state.server = { ...state.server!, onlineUsers: 99 };
+    useCoreStore.setState({
+      state,
+      hydrated: true,
+      pending: [],
+      actionError: null,
+    });
+
+    renderWithProviders(
+      <ServerGeneral server={state.server} canManageServer />,
+    );
+
+    expect(screen.getByText("3 / 50")).toBeInTheDocument();
+    expect(screen.queryByText("99 / 50")).not.toBeInTheDocument();
   });
 
   it("hides the role editor without the role right", () => {
@@ -237,5 +279,55 @@ describe("admin UI", () => {
     );
     fireEvent.click(screen.getByTestId("permission-kick"));
     expect(onChange).toHaveBeenCalledWith(["speak", "kick"]);
+  });
+
+  it("shows the GIF tab to an administrator and loads its settings", async () => {
+    setAdminState(["manageServer"]);
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:9", token: "proxy-token" },
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      void input;
+      return new Response(
+        JSON.stringify({
+          enabled: true,
+          configured: false,
+          source: "none",
+          health: "unknown",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(<ServerAdmin />);
+
+    const tab = screen.getByTestId("admin-tab-gif");
+    expect(tab).toHaveTextContent("GIF");
+    fireEvent.click(tab);
+
+    expect(await screen.findByTestId("gif-settings-status")).toHaveTextContent(
+      "Ключ не задан",
+    );
+    expect(
+      fetchMock.mock.calls.some((call) =>
+        String(call[0]).endsWith("/gifs/settings"),
+      ),
+    ).toBe(true);
+  });
+
+  it("hides the GIF tab and does not request its settings without manageServer", () => {
+    setAdminState(["manageRoles", "viewAuditLog"]);
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:9", token: "proxy-token" },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(<ServerAdmin />);
+
+    expect(screen.getByTestId("admin-tab-roles")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-tab-gif")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

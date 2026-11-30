@@ -62,7 +62,7 @@ Admin commands (talk to <data>/rostalk-admin.sock):
   admin token create --name NAME [--role ROLE] [--expires DURATION]
   admin token list
 
-Run "rostalk-server run --help" for the flags of the server.
+Run "rostalk-server run --help" for the server flags.
 
 Every flag has an environment variable equivalent:
   --data                 ROSTALK_DATA
@@ -86,6 +86,10 @@ Every flag has an environment variable equivalent:
   --log-keep             ROSTALK_LOG_KEEP
   --new-year-disabled    ROSTALK_NEW_YEAR_DISABLED
   --new-year-tz          ROSTALK_NEW_YEAR_TZ
+
+Secrets are read from the environment only, never from a flag (arguments are
+visible in ps and service managers):
+  ROSTALK_GIF_API_KEY    KLIPY API key for the server GIF catalogue
 `
 
 func main() {
@@ -194,6 +198,10 @@ type runConfig struct {
 	newYearDisabled bool
 	// newYearTZ is the IANA timezone of the event calendar.
 	newYearTZ string
+	// gifAPIKey is ROSTALK_GIF_API_KEY, the server KLIPY key. It has no flag
+	// on purpose: command-line arguments are visible in ps. It is never
+	// logged.
+	gifAPIKey string
 }
 
 func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
@@ -233,6 +241,7 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 		logFile:                 envString("ROSTALK_LOG_FILE", ""),
 		logMaxSize:              int64(envInt("ROSTALK_LOG_MAX_SIZE", int(logging.DefaultMaxSize))),
 		logKeep:                 envInt("ROSTALK_LOG_KEEP", logging.DefaultKeep),
+		gifAPIKey:               envString("ROSTALK_GIF_API_KEY", ""),
 	}
 
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
@@ -725,6 +734,7 @@ func runServer(cfg runConfig, stdout, stderr io.Writer) error {
 		Logger:                  logger,
 		NewYearDisabled:         cfg.newYearDisabled,
 		NewYearTZ:               cfg.newYearTZ,
+		GIFAPIKey:               cfg.gifAPIKey,
 	})
 	if err != nil {
 		return err

@@ -120,6 +120,10 @@ export interface ServerView {
   passwordSet: boolean;
   /** Largest file the server accepts as one attachment, in bytes. */
   maxAttachmentBytes: number;
+  /** SHA-256 hex of the 256x256 server icon, empty when none (P35). */
+  iconHash: string;
+  /** The server's GIF catalogue is on and has a usable key (P37). */
+  gifEnabled: boolean;
 }
 
 export interface ChannelView {
@@ -166,6 +170,23 @@ export interface UserView {
   connectedAtUnixMs: number;
   /** SHA-256 hex of the 256x256 avatar, empty when the user has none (P11). */
   avatarHash: string;
+}
+
+/**
+ * One non-banned user known to the server, online or offline (P35).
+ *
+ * The member directory carries no presence: a member is online when its id is
+ * present in `CoreState.users`.
+ */
+export interface MemberView {
+  id: number;
+  nickname: string;
+  roleIds: number[];
+  color: string | null;
+  /** SHA-256 hex of the 256x256 avatar, empty when the member has none. */
+  avatarHash: string;
+  /** Disconnect time; for an online member, the last login. */
+  lastSeenAtUnixMs: number;
 }
 
 export interface ChannelPermissionsView {
@@ -231,6 +252,36 @@ export type ChatTarget =
 export interface ChatProxyView {
   baseUrl: string;
   token: string;
+}
+
+/**
+ * Public GIF failure categories (P36, ADR 0042). The UI maps them to localised
+ * text; they never carry a URL, a provider body or any part of the key.
+ */
+export type GifError =
+  | "notConfigured"
+  | "keyRejected"
+  | "rateLimited"
+  | "network"
+  | "timeout"
+  | "unavailable"
+  | "badMedia";
+
+/** One search result as the interface sees it: opaque media ids, never URLs. */
+export interface GifItem {
+  /** Opaque id for the full GIF, used by `/gifs/media/{id}`. */
+  id: string;
+  /** Opaque id for the preview of the same route. */
+  previewId: string;
+  width: number;
+  height: number;
+  title: string;
+}
+
+/** One page of results and the provider's opaque next cursor. */
+export interface GifPage {
+  items: GifItem[];
+  next: string | null;
 }
 
 /**
@@ -328,6 +379,8 @@ export interface CoreState {
   roles: RoleView[];
   channels: ChannelView[];
   users: UserView[];
+  /** Every non-banned member, online or offline, most recently seen first. */
+  members: MemberView[];
   selfUserId: number;
   nickname: string;
   /** Local profile; survives disconnects and restarts. */
@@ -356,6 +409,11 @@ export interface UserMovedDelta {
   userId: number;
   fromChannelId: number;
   toChannelId: number;
+}
+
+/** A member left the directory (a ban hides them from every viewer). */
+export interface MemberRemovedDelta {
+  userId: number;
 }
 
 export interface ChannelDeletedDelta {
@@ -388,6 +446,8 @@ export type StateDelta =
   | { type: "userLeft"; payload: UserLeftDelta }
   | { type: "userMoved"; payload: UserMovedDelta }
   | { type: "userUpdated"; payload: UserView }
+  | { type: "memberUpdated"; payload: MemberView }
+  | { type: "memberRemoved"; payload: MemberRemovedDelta }
   | { type: "channelCreated"; payload: ChannelView }
   | { type: "channelUpdated"; payload: ChannelView }
   | { type: "channelDeleted"; payload: ChannelDeletedDelta }
@@ -404,7 +464,14 @@ export type StateDelta =
 /** A full snapshot (after `Welcome`) or one delta. */
 export type CoreEvent =
   | { type: "snapshot"; payload: CoreState }
-  | { type: "delta"; payload: StateDelta };
+  | { type: "delta"; payload: StateDelta }
+  /**
+   * The saved local participant preferences changed outside the settings
+   * screen: the context menu, a window key or a global participant key (P36).
+   * Carries the whole stored list, so the mirror replaces `participants` and
+   * cannot apply a stale partial update.
+   */
+  | { type: "participants"; payload: ParticipantSettings[] };
 
 /** How the client reaches the server (ADR 0008). */
 export type ConnectTarget =
@@ -455,7 +522,10 @@ export type AppearancePreset =
   | "graphite"
   | "paper"
   | "amoled"
-  | "contrast";
+  | "contrast"
+  | "midnight"
+  | "frost"
+  | "newyear";
 
 /** Accent layered over a preset; `auto` keeps the preset's own accent. */
 export type AppearanceAccent =
@@ -516,15 +586,11 @@ export interface AudioProcessing {
   highPassFilter: boolean;
 }
 
-/** Which generated cue set is used (P10). */
-export type SoundSet = "soft" | "bright";
-
 /** Event cue settings (P10 groups; stage 2.4 had join/leave/mute). */
 export interface CueSettings {
   enabled: boolean;
   /** 0..100 %. */
   volume: number;
-  set: SoundSet;
   /** Self and other participants joining/leaving a channel. */
   channel: boolean;
   /** Own microphone muted/unmuted. */
@@ -533,8 +599,10 @@ export interface CueSettings {
   sound: boolean;
   /** Screen shares starting and stopping. */
   streams: boolean;
-  /** Direct messages and mentions. */
+  /** Direct messages. */
   messages: boolean;
+  /** Mentions of the user in channel messages. */
+  mentions: boolean;
   /** Lost and restored media connection. */
   connection: boolean;
   /** Push-to-talk pressed/released; off by default. */
@@ -546,6 +614,7 @@ export type HotkeyAction =
   | "pushToTalk"
   | "toggleMute"
   | "toggleDeafen"
+  | "muteChannel"
   | "commandPalette"
   | "openSettings"
   | "leaveChannel";
@@ -554,6 +623,24 @@ export type HotkeyAction =
 export interface HotkeyBinding {
   action: HotkeyAction;
   accelerator: string | null;
+}
+
+/**
+ * A key that toggles one participant's manual local mute (P36).
+ *
+ * The same stored keys are registered in the Raw Input plan (P36 C3), so a
+ * keyboard accelerator works in the background under the
+ * `voice.backgroundKeyboard` master switch; with capture off it stays
+ * window-only like the fixed toggles. The core resolves the assignment and
+ * writes the same saved preference as the context menu.
+ */
+export interface UserHotkey {
+  /** `serverId:userId`, the same key as `ParticipantSettings.key`. */
+  key: string;
+  /** Canonical accelerator such as `Ctrl+Shift+1` or `Mouse4`. */
+  accelerator: string;
+  /** Nickname when the key was assigned; shown while the person is offline. */
+  name: string;
 }
 
 /** Per-user playback preference, keyed by `serverId:userId`. */
@@ -577,13 +664,18 @@ export interface VoiceSettings {
   /** Level the loudness of incoming voices (P17). */
   levelVoices: boolean;
   /**
-   * Capture configured modifier combinations (for example `Ctrl+Shift+M`) in
-   * the background. Off by default; a single key or mouse button is global
-   * without it (ADR 0012).
+   * Capture the keyboard in the background, including combinations such as
+   * `Ctrl+Shift+M` (P34, ADR 0012). On by default; the settings switch is the
+   * inverse "do not capture the keyboard in the background". Off drops every
+   * keyboard trigger and leaves only the mouse side buttons global.
    */
-  backgroundHotkeys: boolean;
+  backgroundKeyboard: boolean;
   sounds: CueSettings;
   hotkeys: HotkeyBinding[];
+  /** Keys that toggle one participant's manual mute in the focused window. */
+  userHotkeys: UserHotkey[];
+  /** Event cues replaced by local files (P36). */
+  customSounds: CustomSound[];
 }
 
 export type NewYearPluginState = "absent" | "enabled" | "disabled";
@@ -612,7 +704,6 @@ export interface ClientSettings {
   membersPaneOpen: boolean;
   onboardingComplete: boolean;
   nickname: string;
-  defaultChannelId: number | null;
   /** Own microphone was muted on the last run. */
   selfMuted: boolean;
   /** Playback was muted on the last run. */
@@ -622,6 +713,11 @@ export interface ClientSettings {
   plugins: PluginSettings;
   /** Update source: https URL to latest.json or a local directory. */
   updateSource: string | null;
+  /**
+   * Unix seconds of the last automatic update check attempt (P34). Written
+   * before the request, so an offline start is not retried on every launch.
+   */
+  lastUpdateCheck: number | null;
   /** Start at Windows logon, minimized to the tray. */
   autostart: boolean;
   voice: VoiceSettings;
@@ -701,22 +797,46 @@ export type SoundEvent =
   | "connectionLost"
   | "connectionRestored"
   | "pttDown"
-  | "pttUp";
+  | "pttUp"
+  | "mention";
 
 /** Engine cue switches; mirrors the persisted settings. */
 export interface SoundSettings {
   enabled: boolean;
   /** 0..100 %. */
   volume: number;
-  set: SoundSet;
   channel: boolean;
   microphone: boolean;
   sound: boolean;
   streams: boolean;
   messages: boolean;
+  mentions: boolean;
   connection: boolean;
   pushToTalk: boolean;
 }
+
+/**
+ * One event cue replaced by a local file (P36). Only the basename is kept; the
+ * source path never reaches the UI.
+ */
+export interface CustomSound {
+  event: SoundEvent;
+  /** Display name, at most 64 characters. */
+  name: string;
+  durationMs: number;
+}
+
+/**
+ * Why an import or reset was refused. The UI maps these codes to localised
+ * text; they never carry a path or an operating-system message.
+ */
+export type CustomSoundError =
+  | "tooLarge"
+  | "unsupportedFormat"
+  | "tooLong"
+  | "silent"
+  | "unreadable"
+  | "busy";
 
 /** Whether the global push-to-talk input is running. */
 export type PttHookState =
@@ -746,6 +866,8 @@ export interface GlobalInputStatus {
   pushToTalk: boolean;
   toggleMute: boolean;
   toggleDeafen: boolean;
+  /** Mute-all of the current channel is delivered in the background (P36). */
+  muteChannel: boolean;
 }
 
 /** Voice engine state. */
@@ -760,6 +882,8 @@ export interface VoiceState {
   gate: GateMode;
   pushToTalk: PttStatus;
   globalInput: GlobalInputStatus;
+  /** User ids under the temporary mute-all overlay (P36); empty when off. */
+  channelMute: number[];
   inputDevice: string | null;
   outputDevice: string | null;
   error: string | null;
@@ -975,6 +1099,12 @@ export interface CoreApi {
   /** Checks the configured source for a newer signed release. */
   checkForUpdate(): Promise<UpdateCheck>;
   /**
+   * The automatic startup check (P34): at most once per 24 hours, stamped
+   * before the request. Returns the newer release, if any; errors are for the
+   * log only and the caller stays silent. The manual check is not throttled.
+   */
+  maybeCheckForUpdate(): Promise<UpdateInfo | null>;
+  /**
    * Downloads, verifies and installs the announced release. The client exits
    * on Windows and the installer restarts it; call only after the user agrees.
    */
@@ -992,12 +1122,26 @@ export interface CoreApi {
   setVoiceOutputVolume(volume: number): Promise<void>;
   setVoiceParticipantVolume(identity: string, volume: number): Promise<void>;
   setVoiceParticipantMuted(identity: string, muted: boolean): Promise<void>;
+  /**
+   * Toggles "mute everyone in my channel" for the local mixer (P36). The
+   * overlay is a snapshot kept by the engine; `false` means nobody to mute.
+   */
+  toggleChannelMute(): Promise<boolean>;
   setVoiceMicTest(enabled: boolean): Promise<void>;
   setVoiceSounds(settings: SoundSettings): Promise<void>;
   /** Plays one event cue (streams, messages); the engine applies switches. */
   playVoiceSound(sound: SoundEvent): Promise<void>;
   /** Plays one cue for the settings window, ignoring the switches. */
   previewVoiceSound(sound: SoundEvent): Promise<void>;
+  /**
+   * Opens the native picker and imports the chosen file as one cue (P36).
+   * `null` means the dialog was cancelled; nothing changed.
+   */
+  pickCustomSound(event: SoundEvent): Promise<CustomSound | null>;
+  /** Restores the embedded cue and returns the remaining replacements. */
+  clearCustomSound(event: SoundEvent): Promise<CustomSound[]>;
+  /** Restores every embedded cue and deletes all custom files. */
+  clearAllCustomSounds(): Promise<CustomSound[]>;
   setVoicePttBinding(accelerator: string | null): Promise<void>;
 
   /**

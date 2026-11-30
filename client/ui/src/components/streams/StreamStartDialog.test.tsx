@@ -88,8 +88,9 @@ describe("StreamStartDialog", () => {
       />,
     );
 
+    await userEvent.click(screen.getByTestId("stream-preset"));
     const labels = screen
-      .getAllByRole("option")
+      .getAllByRole("menuitemradio")
       .map((option) => option.textContent);
     expect(labels).toEqual([
       "720p · 30",
@@ -98,7 +99,11 @@ describe("StreamStartDialog", () => {
       "Исходное (до 1440p · 60)",
     ]);
 
-    await userEvent.selectOptions(screen.getByTestId("stream-preset"), "source");
+    await userEvent.click(
+      screen.getByRole("menuitemradio", {
+        name: "Исходное (до 1440p · 60)",
+      }),
+    );
     await userEvent.click(screen.getByTestId("stream-start"));
     expect(start).toHaveBeenCalledWith({
       preset: "source",

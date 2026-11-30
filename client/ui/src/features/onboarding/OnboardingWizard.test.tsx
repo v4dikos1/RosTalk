@@ -58,7 +58,9 @@ function prepare() {
         pushToTalk: true,
         toggleMute: false,
         toggleDeafen: false,
+        muteChannel: false,
       },
+      channelMute: [],
       inputDevice: null,
       outputDevice: null,
       error: null,
@@ -75,7 +77,7 @@ describe("OnboardingWizard", () => {
     prepare();
   });
 
-  it("walks the wizard including diagnostics and joins the default channel", async () => {
+  it("walks the wizard including diagnostics and leaves the channel choice to the user", async () => {
     const user = userEvent.setup();
     const connect = vi
       .spyOn(coreApi, "connect")
@@ -116,7 +118,7 @@ describe("OnboardingWizard", () => {
       target: { mode: "link", link },
       nickname: "Alice",
     });
-    expect(join).toHaveBeenCalledWith(3, null);
+    expect(join).not.toHaveBeenCalled();
     expect(complete).toHaveBeenCalledWith("Alice");
     expect(useAppStore.getState().wizardOpen).toBe(false);
   });

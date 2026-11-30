@@ -1,0 +1,64 @@
+{
+  "results": [
+    {
+      "id": "4551195970372378",
+      "title": "Greetings: Person Waving",
+      "content_description": "A person waves hello",
+      "media_formats": {
+        "gif": {
+          "url": "https://static.klipy.com/ii/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aa/aa/wave.gif",
+          "dims": [498, 280],
+          "size": 2614179,
+          "duration": 2.4
+        },
+        "mediumgif": {
+          "url": "https://static.klipy.com/ii/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aa/aa/wave-medium.gif",
+          "dims": [320, 180],
+          "size": 873745
+        },
+        "tinygif": {
+          "url": "https://static.klipy.com/ii/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aa/aa/wave-tiny.gif",
+          "dims": [220, 124],
+          "size": 149153
+        },
+        "nanogif": {
+          "url": "https://static.klipy.com/ii/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aa/aa/wave-nano.gif",
+          "dims": [90, 51],
+          "size": 32170
+        },
+        "webp": {
+          "url": "https://static.klipy.com/ii/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aa/aa/wave.webp",
+          "dims": [498, 280],
+          "size": 435968
+        }
+      },
+      "created": 1700000000,
+      "hasaudio": false,
+      "hascaption": false,
+      "flags": "",
+      "bg_color": "#ffffff",
+      "itemurl": "https://klipy.com/view/wave"
+    },
+    {
+      "id": "5985319072776906",
+      "title": "Cat typing",
+      "content_description": "A cat types quickly",
+      "media_formats": {
+        "mediumgif": {
+          "url": "https://static1.klipy.com/ii/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/bb/bb/typing.gif",
+          "dims": [320, 240],
+          "size": 345678
+        },
+        "tinygif": {
+          "url": "https://static1.klipy.com/ii/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/bb/bb/typing-tiny.gif",
+          "dims": [220, 165],
+          "size": 12345
+        }
+      },
+      "tags": ["cat", "typing"]
+    }
+  ],
+  "next": "opaque-cursor-1",
+  "locale": "en_US",
+  "contentfilter": "high"
+}

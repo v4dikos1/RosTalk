@@ -88,7 +88,10 @@ test.describe("window shell", () => {
     page,
   }) => {
     await open(page, "theme=dark&lang=ru&channel=3");
-    await expect(page.getByTestId("title-bar-brand")).toBeVisible();
+    // The decorative logo left the title bar in P34; the drag region and the
+    // centred search field stay.
+    await expect(page.getByTestId("title-bar-brand")).toHaveCount(0);
+    await expect(page.getByTestId("title-bar-search")).toBeVisible();
     await expect(page.getByTestId("title-bar")).not.toContainText("Очаг друзей");
     await expect(page.getByTestId("title-bar")).not.toContainText("в сети");
     await expect(page.getByTestId("server-name")).toContainText("Очаг друзей");

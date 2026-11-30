@@ -28,6 +28,7 @@ import (
 
 	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 
+	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/nickname"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/secret"
@@ -414,7 +415,7 @@ func (m *Manager) handshake(ctx context.Context, tr Transport, ip string) (*stat
 		}
 	}
 
-	updated, err := m.store.UpsertUser(ctx, publicKey, nick, m.now())
+	updated, err := m.store.UpsertUser(ctx, publicKey, nick, m.now(), ip)
 	if err != nil {
 		return nil, fmt.Errorf("upsert user: %w", err)
 	}
@@ -564,9 +565,12 @@ func remoteIP(addr net.Addr) string {
 	}
 	host, _, err := net.SplitHostPort(addr.String())
 	if err != nil {
-		return addr.String()
+		host = addr.String()
 	}
-	return host
+	// The stored address, the ban check and the rate limiter all use this
+	// value, so an IPv4-mapped IPv6 peer and its plain IPv4 form must not be
+	// two different strings (stage P35).
+	return netutil.NormalizeIP(host)
 }
 
 func (m *Manager) writeFailure(ctx context.Context, tr Transport, replyTo uint64, failure *Failure) {

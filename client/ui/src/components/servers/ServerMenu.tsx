@@ -9,7 +9,7 @@ import {
 import { coreApi } from "@/core";
 import { adminTabIds } from "@/lib/permissions";
 import { useAppStore } from "@/store/appStore";
-import { runCoreAction, useCoreStore } from "@/store/coreStore";
+import { onlineCount, runCoreAction, useCoreStore } from "@/store/coreStore";
 
 const MENU_WIDTH = 244;
 
@@ -42,9 +42,7 @@ export function ServerMenu() {
   );
   const name = server?.name ?? bookmark?.name ?? t("app.name");
   const subtitle = connected
-    ? t("main.onlineCount", {
-        count: server?.onlineUsers ?? state?.users.length ?? 0,
-      })
+    ? t("main.onlineCount", { count: onlineCount(state) })
     : bookmark?.host ?? t("connection.disconnected");
   const canAdmin = adminTabIds(state?.permissions?.server).length > 0;
 

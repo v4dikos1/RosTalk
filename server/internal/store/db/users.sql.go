@@ -43,7 +43,7 @@ func (q *Queries) CountUsersWithAvatar(ctx context.Context, avatarHash string) (
 }
 
 const findUserByNickname = `-- name: FindUserByNickname :one
-SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash FROM users WHERE nickname = ? COLLATE NOCASE LIMIT 1
+SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip FROM users WHERE nickname = ? COLLATE NOCASE LIMIT 1
 `
 
 func (q *Queries) FindUserByNickname(ctx context.Context, nickname string) (User, error) {
@@ -57,12 +57,13 @@ func (q *Queries) FindUserByNickname(ctx context.Context, nickname string) (User
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.AvatarHash,
+		&i.LastIp,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash FROM users WHERE id = ?
+SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip FROM users WHERE id = ?
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
@@ -76,12 +77,13 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.AvatarHash,
+		&i.LastIp,
 	)
 	return i, err
 }
 
 const getUserByPublicKey = `-- name: GetUserByPublicKey :one
-SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash FROM users WHERE public_key = ?
+SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip FROM users WHERE public_key = ?
 `
 
 func (q *Queries) GetUserByPublicKey(ctx context.Context, publicKey []byte) (User, error) {
@@ -95,12 +97,40 @@ func (q *Queries) GetUserByPublicKey(ctx context.Context, publicKey []byte) (Use
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.AvatarHash,
+		&i.LastIp,
 	)
 	return i, err
 }
 
+const listUserIDsByLastIP = `-- name: ListUserIDsByLastIP :many
+SELECT id FROM users WHERE last_ip = ? ORDER BY id
+`
+
+func (q *Queries) ListUserIDsByLastIP(ctx context.Context, lastIp string) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listUserIDsByLastIP, lastIp)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
-SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash FROM users ORDER BY id
+SELECT id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip FROM users ORDER BY id
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -120,6 +150,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.AvatarHash,
+			&i.LastIp,
 		); err != nil {
 			return nil, err
 		}
@@ -135,7 +166,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 const setUserAdmin = `-- name: SetUserAdmin :one
-UPDATE users SET is_admin = 1 WHERE public_key = ? RETURNING id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash
+UPDATE users SET is_admin = 1 WHERE public_key = ? RETURNING id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip
 `
 
 func (q *Queries) SetUserAdmin(ctx context.Context, publicKey []byte) (User, error) {
@@ -149,6 +180,7 @@ func (q *Queries) SetUserAdmin(ctx context.Context, publicKey []byte) (User, err
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.AvatarHash,
+		&i.LastIp,
 	)
 	return i, err
 }
@@ -164,6 +196,20 @@ type SetUserAvatarParams struct {
 
 func (q *Queries) SetUserAvatar(ctx context.Context, arg SetUserAvatarParams) error {
 	_, err := q.db.ExecContext(ctx, setUserAvatar, arg.AvatarHash, arg.ID)
+	return err
+}
+
+const setUserLastSeen = `-- name: SetUserLastSeen :exec
+UPDATE users SET last_seen_at = ? WHERE id = ?
+`
+
+type SetUserLastSeenParams struct {
+	LastSeenAt int64
+	ID         int64
+}
+
+func (q *Queries) SetUserLastSeen(ctx context.Context, arg SetUserLastSeenParams) error {
+	_, err := q.db.ExecContext(ctx, setUserLastSeen, arg.LastSeenAt, arg.ID)
 	return err
 }
 
@@ -183,12 +229,15 @@ func (q *Queries) UpdateUserNickname(ctx context.Context, arg UpdateUserNickname
 }
 
 const upsertUser = `-- name: UpsertUser :one
-INSERT INTO users (public_key, nickname, created_at, last_seen_at)
-VALUES (?, ?, ?, ?)
+INSERT INTO users (public_key, nickname, created_at, last_seen_at, last_ip)
+VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (public_key) DO UPDATE SET
     nickname     = excluded.nickname,
-    last_seen_at = excluded.last_seen_at
-RETURNING id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash
+    last_seen_at = excluded.last_seen_at,
+    -- An empty address (a transport without one) must not erase the stored
+    -- one: the roster filters bans by that value (stage P35).
+    last_ip      = CASE WHEN excluded.last_ip <> '' THEN excluded.last_ip ELSE users.last_ip END
+RETURNING id, public_key, nickname, is_admin, created_at, last_seen_at, avatar_hash, last_ip
 `
 
 type UpsertUserParams struct {
@@ -196,6 +245,7 @@ type UpsertUserParams struct {
 	Nickname   string
 	CreatedAt  int64
 	LastSeenAt int64
+	LastIp     string
 }
 
 func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
@@ -204,6 +254,7 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		arg.Nickname,
 		arg.CreatedAt,
 		arg.LastSeenAt,
+		arg.LastIp,
 	)
 	var i User
 	err := row.Scan(
@@ -214,6 +265,7 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.AvatarHash,
+		&i.LastIp,
 	)
 	return i, err
 }

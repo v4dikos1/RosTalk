@@ -63,6 +63,80 @@ describe("UserContextMenu", () => {
     });
   });
 
+  it("does not write the saved state back just because it opened", async () => {
+    const spy = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    render(<UserContextMenu />);
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    // The saved mute reaches the running track through the core (P36, C1); a
+    // mount-time write would only risk reverting a newer value.
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("does not revert a mute made by a global key", async () => {
+    const spy = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([
+        { key: "fixture-server:2", volume: 130, muted: true },
+      ]);
+    // The global key toggled the mute in Rust and the core told the mirror;
+    // the menu was opened afterwards (P36 H1 regression).
+    useSettingsStore.getState().applyParticipants(
+      fixtureSettings.participants.map((entry) =>
+        entry.key === "fixture-server:2"
+          ? { ...entry, muted: true }
+          : entry,
+      ),
+    );
+    render(<UserContextMenu />);
+
+    expect(screen.getByTestId("user-menu-mute")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    // Opening the menu must not write the old, unmuted value back.
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("follows a mute toggled while the menu is open", async () => {
+    const spy = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([
+        { key: "fixture-server:2", volume: 130, muted: true },
+      ]);
+    render(<UserContextMenu />);
+    expect(screen.getByTestId("user-menu-mute")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+
+    // The global key fires behind the open menu and the core tells the mirror.
+    useSettingsStore.getState().applyParticipants(
+      fixtureSettings.participants.map((entry) =>
+        entry.key === "fixture-server:2"
+          ? { ...entry, muted: true }
+          : entry,
+      ),
+    );
+
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("user-menu-mute")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    // The menu follows the new state instead of writing the old one back.
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("resets to 100 % and unmuted", async () => {
     const spy = vi
       .spyOn(coreApi, "setParticipantPreference")
@@ -74,6 +148,23 @@ describe("UserContextMenu", () => {
     fireEvent.click(screen.getByText("Громкость по умолчанию"));
     await vi.waitFor(() => {
       expect(spy).toHaveBeenCalledWith("fixture-server:2", 100, false);
+    });
+  });
+
+  it("sends an unmute that lets the shell drop the mute-all overlay", async () => {
+    // User 3 is stored as locally muted in the fixture settings.
+    const spy = vi
+      .spyOn(coreApi, "setParticipantPreference")
+      .mockResolvedValue([]);
+    useAppStore.setState({ userMenu: { userId: 3, x: 120, y: 80 } });
+    render(<UserContextMenu />);
+
+    const mute = screen.getByTestId("user-menu-mute");
+    expect(mute).toHaveTextContent("Слышать снова");
+    fireEvent.click(mute);
+
+    await vi.waitFor(() => {
+      expect(spy).toHaveBeenCalledWith("fixture-server:3", 100, false);
     });
   });
 
@@ -117,6 +208,24 @@ describe("UserContextMenu", () => {
     expect(screen.getByTestId("user-menu-confirm")).toBeEnabled();
   });
 
+  it("keeps the popover open while the ban duration menu is used", async () => {
+    const user = userEvent.setup();
+    render(<UserContextMenu />);
+
+    await user.click(screen.getByTestId("user-menu-ban"));
+    const duration = screen.getByRole("button", { name: /^Срок/ });
+    await user.click(duration);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    // The menu is portalled outside the popover content. Pointer-down inside
+    // it must not count as an outside click.
+    await user.click(screen.getByRole("menuitemradio", { name: "На час" }));
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByTestId("user-menu")).toBeInTheDocument();
+    expect(duration).toHaveTextContent("На час");
+  });
+
   it("closes on Escape", () => {
     render(<UserContextMenu />);
     fireEvent.keyDown(window, { key: "Escape" });
@@ -132,10 +241,6 @@ describe("UserContextMenu", () => {
     expect(item).toHaveAttribute(
       "aria-label",
       "Войти в «Игры»",
-    );
-    expect(item).toHaveAttribute(
-      "title",
-      "Войти в канал, где сейчас Dima",
     );
   });
 
@@ -186,6 +291,62 @@ describe("UserContextMenu", () => {
     render(<UserContextMenu />);
     expect(screen.queryByTestId("user-menu-reset-avatar")).toBeNull();
     expect(screen.queryByText("Сбросить аватар")).toBeNull();
+  });
+
+  it("assigns a participant key from the menu", async () => {
+    vi.spyOn(coreApi, "updateSettings").mockImplementation(
+      async (settings) => settings,
+    );
+    render(<UserContextMenu />);
+
+    const capture = screen.getByTestId("user-menu-hotkey");
+    expect(capture).toHaveTextContent("Не назначено");
+    fireEvent.click(capture);
+    expect(capture).toHaveTextContent("Нажмите клавиши…");
+
+    fireEvent.keyDown(window, {
+      code: "KeyJ",
+      key: "j",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        useSettingsStore.getState().settings?.voice.userHotkeys,
+      ).toContainEqual({
+        key: "fixture-server:2",
+        accelerator: "Ctrl+Shift+J",
+        name: "Anya",
+      });
+    });
+    expect(screen.getByTestId("user-menu-hotkey")).toHaveTextContent(
+      "Ctrl+Shift+J",
+    );
+  });
+
+  it("clears a participant key from the menu", async () => {
+    vi.spyOn(coreApi, "updateSettings").mockImplementation(
+      async (settings) => settings,
+    );
+    // User 3 keeps the fixture's Ctrl+Shift+3.
+    useAppStore.setState({ userMenu: { userId: 3, x: 120, y: 80 } });
+    render(<UserContextMenu />);
+
+    expect(screen.getByTestId("user-menu-hotkey")).toHaveTextContent(
+      "Ctrl+Shift+3",
+    );
+    fireEvent.click(screen.getByTestId("user-menu-hotkey-clear"));
+
+    await vi.waitFor(() => {
+      expect(
+        useSettingsStore
+          .getState()
+          .settings?.voice.userHotkeys.some(
+            (entry) => entry.key === "fixture-server:3",
+          ),
+      ).toBe(false);
+    });
   });
 
   it("joins the friend's channel and reports the move", async () => {

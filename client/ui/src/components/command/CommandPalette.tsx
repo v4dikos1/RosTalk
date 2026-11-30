@@ -429,11 +429,5 @@ function CommandPaletteBody() {
 }
 
 async function joinChannel(channelId: number) {
-  const ok = await runCoreAction(() => coreApi.joinChannel(channelId, null));
-  if (ok) {
-    const settings = useSettingsStore.getState().settings;
-    if (settings) {
-      await useSettingsStore.getState().update({ defaultChannelId: channelId });
-    }
-  }
+  await runCoreAction(() => coreApi.joinChannel(channelId, null));
 }

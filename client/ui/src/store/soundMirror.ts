@@ -162,6 +162,11 @@ export function startSoundMirror(): () => void {
       viewers = selfStreamViewers(presence, selfId);
       return;
     }
+    // Participant preferences are not presence: the settings mirror owns them
+    // (P36).
+    if (event.type !== "delta") {
+      return;
+    }
     const delta = event.payload;
     const channelId = useVoiceStore.getState().state?.channelId ?? 0;
     switch (delta.type) {

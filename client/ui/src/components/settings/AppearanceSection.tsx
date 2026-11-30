@@ -43,9 +43,6 @@ export function AppearanceSection() {
     <div className="divide-y divide-border">
       <section>
         <SectionTitle>{t("settings.appearance.preset")}</SectionTitle>
-        <p className="mb-2 text-[11px] text-muted">
-          {t("settings.appearance.presetHint")}
-        </p>
         <div
           className="flex flex-wrap gap-2.5"
           role="group"

@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -23,10 +24,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/store/db"
 )
 
@@ -50,6 +54,12 @@ type Store struct {
 	sqlDB *sql.DB
 	q     *db.Queries
 	path  string
+	// lifeMu lets late work hold off Close. Roster bookkeeping runs in the
+	// goroutine of a dropping connection, which a shutdown does not wait for;
+	// Close takes the write side so it waits for such a write instead of
+	// closing the pool underneath it (stage P35).
+	lifeMu sync.RWMutex
+	closed atomic.Bool
 }
 
 // Open opens (and creates if needed) the SQLite database at path, applies the
@@ -131,12 +141,34 @@ func (s *Store) InTx(ctx context.Context, fn func(*db.Queries) error) error {
 	return nil
 }
 
-// Close closes the database.
+// Close closes the database. It waits for late work submitted through Track,
+// so a dropped connection can still record its last-seen time while the server
+// is shutting down.
 func (s *Store) Close() error {
 	if s == nil || s.sqlDB == nil {
 		return nil
 	}
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+	if s.closed.Swap(true) {
+		return nil
+	}
 	return s.sqlDB.Close()
+}
+
+// ErrClosed is returned by Track once the store is closing.
+var ErrClosed = errors.New("store is closed")
+
+// Track runs fn as work that Close must not interrupt. It returns ErrClosed
+// without running fn when Close has begun. fn should be short: Close waits for
+// it, and it must not call Close itself.
+func (s *Store) Track(fn func() error) error {
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return fn()
 }
 
 // dsn builds a modernc.org/sqlite URI with the pragmas every connection needs.
@@ -235,6 +267,15 @@ type Settings struct {
 	MaxAttachmentBytes int64
 	// AttachmentQuotaBytes bounds the total size of stored attachments.
 	AttachmentQuotaBytes int64
+	// ServerIconHash is the content hash of the server icon (stage P35), empty
+	// when the server has none. The bytes live in the avatar directory and are
+	// served by GET /api/v1/avatars/{hash}, like a user avatar.
+	ServerIconHash string
+	// GifEnabled is the administrator's switch for the server-side GIF
+	// catalogue (stage P37). It is not a secret and not enough on its own: the
+	// catalogue also needs a usable API key, so clients see the effective value
+	// built by the control plane.
+	GifEnabled bool
 }
 
 // Settings reads and parses every setting, applying sane defaults for missing
@@ -255,6 +296,7 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 		ServerPassword: values["server_password_hash"],
 		MediaKey:       values["media_key"],
 		MediaSecret:    values["media_secret"],
+		ServerIconHash: values["server_icon_hash"],
 		AuthLimit:      10,
 		AuthWindow:     time.Minute,
 	}
@@ -281,6 +323,9 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	}
 	if v, err := strconv.ParseInt(values["attachment_quota_bytes"], 10, 64); err == nil && v > 0 {
 		out.AttachmentQuotaBytes = v
+	}
+	if v, err := strconv.ParseBool(values["gif_enabled"]); err == nil {
+		out.GifEnabled = v
 	}
 	return out, nil
 }
@@ -322,10 +367,17 @@ func (s *Store) UserByPublicKey(ctx context.Context, publicKey []byte) (db.User,
 	return user, nil
 }
 
-// UpsertUser creates the user or refreshes its nickname and last-seen time.
-func (s *Store) UpsertUser(ctx context.Context, publicKey []byte, nickname string, now time.Time) (db.User, error) {
+// UpsertUser creates the user or refreshes its nickname, last-seen time and,
+// when the caller knows it, the address it authenticated from. addr is
+// optional because only the handshake has a transport; the tests and the
+// bootstrap paths do not (stage P35).
+func (s *Store) UpsertUser(ctx context.Context, publicKey []byte, nickname string, now time.Time, addr ...string) (db.User, error) {
 	if len(publicKey) != 32 {
 		return db.User{}, fmt.Errorf("public key must be 32 bytes, got %d", len(publicKey))
+	}
+	ip := ""
+	if len(addr) > 0 {
+		ip = netutil.NormalizeIP(addr[0])
 	}
 	ms := now.UnixMilli()
 	user, err := s.q.UpsertUser(ctx, db.UpsertUserParams{
@@ -333,11 +385,25 @@ func (s *Store) UpsertUser(ctx context.Context, publicKey []byte, nickname strin
 		Nickname:   nickname,
 		CreatedAt:  ms,
 		LastSeenAt: ms,
+		LastIp:     ip,
 	})
 	if err != nil {
 		return db.User{}, fmt.Errorf("upsert user: %w", err)
 	}
 	return user, nil
+}
+
+// SetUserLastSeen records when a user was last seen. The roster uses it on a
+// disconnect: the row then holds the disconnect time until the next login
+// (stage P35).
+func (s *Store) SetUserLastSeen(ctx context.Context, userID int64, at time.Time) error {
+	if err := s.q.SetUserLastSeen(ctx, db.SetUserLastSeenParams{
+		LastSeenAt: at.UnixMilli(),
+		ID:         userID,
+	}); err != nil {
+		return fmt.Errorf("set last seen of user %d: %w", userID, err)
+	}
+	return nil
 }
 
 // SetUserAdmin grants the administrator flag to a user.
@@ -499,10 +565,22 @@ type BanOptions struct {
 	ExpiresAt *time.Time
 }
 
+// ErrInvalidIP is returned when an address cannot be normalized. A ban or a
+// lookup on an address the server cannot read must fail instead of matching
+// something unexpected.
+var ErrInvalidIP = errors.New("invalid IP address")
+
 // AddBan creates a ban. Adding a duplicate subject replaces the old ban.
 func (s *Store) AddBan(ctx context.Context, opts BanOptions) error {
 	hasKey := len(opts.PublicKey) > 0
-	hasIP := opts.IP != ""
+	ip := ""
+	if opts.IP != "" {
+		ip = netutil.NormalizeIP(opts.IP)
+		if ip == "" {
+			return fmt.Errorf("%w: %q", ErrInvalidIP, opts.IP)
+		}
+	}
+	hasIP := ip != ""
 	if hasKey == hasIP {
 		return errors.New("ban needs exactly one subject: a public key or an IP")
 	}
@@ -517,12 +595,12 @@ func (s *Store) AddBan(ctx context.Context, opts BanOptions) error {
 		}
 		publicKey = opts.PublicKey
 	}
-	var ip sql.NullString
+	var ipValue sql.NullString
 	if hasIP {
-		if err := s.q.DeleteBanByIP(ctx, sql.NullString{String: opts.IP, Valid: true}); err != nil {
+		if err := s.q.DeleteBanByIP(ctx, sql.NullString{String: ip, Valid: true}); err != nil {
 			return fmt.Errorf("replace ban by ip: %w", err)
 		}
-		ip = sql.NullString{String: opts.IP, Valid: true}
+		ipValue = sql.NullString{String: ip, Valid: true}
 	}
 
 	var createdBy sql.NullInt64
@@ -536,7 +614,7 @@ func (s *Store) AddBan(ctx context.Context, opts BanOptions) error {
 
 	if err := s.q.CreateBan(ctx, db.CreateBanParams{
 		PublicKey: publicKey,
-		Ip:        ip,
+		Ip:        ipValue,
 		Reason:    opts.Reason,
 		CreatedBy: createdBy,
 		CreatedAt: time.Now().UnixMilli(),
@@ -558,11 +636,90 @@ func (s *Store) BanByPublicKey(ctx context.Context, publicKey []byte, now time.T
 
 // BanByIP returns the active ban for an address, or ErrNotFound.
 func (s *Store) BanByIP(ctx context.Context, ip string, now time.Time) (db.Ban, error) {
+	normalized := netutil.NormalizeIP(ip)
+	if normalized == "" {
+		// An empty stored address never matches an IP ban (stage P35).
+		return db.Ban{}, ErrNotFound
+	}
 	ban, err := s.q.GetActiveBanByIP(ctx, db.GetActiveBanByIPParams{
-		Ip:        sql.NullString{String: ip, Valid: true},
+		Ip:        sql.NullString{String: normalized, Valid: true},
 		ExpiresAt: sql.NullInt64{Int64: now.UnixMilli(), Valid: true},
 	})
 	return banOrError(ban, err)
+}
+
+// BanSubjects is the active ban set the roster filter needs: the banned public
+// keys (lowercase hex) and the banned addresses, both already normalized.
+type BanSubjects struct {
+	Keys map[string]bool
+	IPs  map[string]bool
+}
+
+// ListActiveBanKeysAndIPs reads every unexpired ban in one query. The member
+// roster excludes a user when either set matches (stage P35).
+func (s *Store) ListActiveBanKeysAndIPs(ctx context.Context, now time.Time) (BanSubjects, error) {
+	rows, err := s.q.ListActiveBanKeysAndIPs(ctx, sql.NullInt64{Int64: now.UnixMilli(), Valid: true})
+	if err != nil {
+		return BanSubjects{}, fmt.Errorf("list active bans: %w", err)
+	}
+	subjects := BanSubjects{Keys: make(map[string]bool, len(rows)), IPs: make(map[string]bool, len(rows))}
+	for _, row := range rows {
+		if len(row.PublicKey) > 0 {
+			subjects.Keys[hex.EncodeToString(row.PublicKey)] = true
+		}
+		if ip := netutil.NormalizeIP(row.Ip.String); ip != "" {
+			subjects.IPs[ip] = true
+		}
+	}
+	return subjects, nil
+}
+
+// Bans reports whether the user matches one of the active bans: their key, or
+// the address they last logged in from. A user without a stored address is
+// only ever hidden by a key ban.
+func (b BanSubjects) Bans(user db.User) bool {
+	return b.KeyBanned(user) || b.AddressBanned(user)
+}
+
+// KeyBanned reports whether the user's public key has an active ban. Such a
+// member is hidden from the roster whether or not it is connected.
+func (b BanSubjects) KeyBanned(user db.User) bool {
+	return len(user.PublicKey) > 0 && b.Keys[hex.EncodeToString(user.PublicKey)]
+}
+
+// AddressBanned reports whether the user's stored last login address has an
+// active ban. The roster hides such a member only while it is offline, matching
+// the event stream (stage P35).
+func (b BanSubjects) AddressBanned(user db.User) bool {
+	if user.LastIp == "" {
+		return false
+	}
+	return b.IPs[netutil.NormalizeIP(user.LastIp)]
+}
+
+// IsMemberBanned applies the roster predicate to one user through the same
+// normalized active-ban set the snapshot uses, so a legacy bans.ip row that was
+// stored in a non-canonical form hides the member in both paths (stage P35).
+func (s *Store) IsMemberBanned(ctx context.Context, user db.User, now time.Time) (bool, error) {
+	subjects, err := s.ListActiveBanKeysAndIPs(ctx, now)
+	if err != nil {
+		return false, err
+	}
+	return subjects.Bans(user), nil
+}
+
+// ListUserIDsByLastIP returns every user whose last login came from ip. An IP
+// ban hides all of them, not only the account it was issued for (stage P35).
+func (s *Store) ListUserIDsByLastIP(ctx context.Context, ip string) ([]int64, error) {
+	normalized := netutil.NormalizeIP(ip)
+	if normalized == "" {
+		return nil, nil
+	}
+	ids, err := s.q.ListUserIDsByLastIP(ctx, normalized)
+	if err != nil {
+		return nil, fmt.Errorf("list users by last ip: %w", err)
+	}
+	return ids, nil
 }
 
 func banOrError(ban db.Ban, err error) (db.Ban, error) {

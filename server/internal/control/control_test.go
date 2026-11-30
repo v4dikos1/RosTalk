@@ -101,6 +101,13 @@ type planeFixture struct {
 
 func newPlaneFixture(t *testing.T) *planeFixture {
 	t.Helper()
+	return newPlaneFixtureWith(t, nil)
+}
+
+// newPlaneFixtureWith is newPlaneFixture with a chance to adjust the config
+// before the plane is built, for hooks such as GIFConfigured.
+func newPlaneFixtureWith(t *testing.T, adjust func(*Config)) *planeFixture {
+	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "rostalk.db"))
 	if err != nil {
@@ -156,7 +163,7 @@ func newPlaneFixture(t *testing.T) *planeFixture {
 		Tokens:     tokens,
 	})
 	backend := mediafake.New()
-	plane, err := New(Config{
+	cfg := Config{
 		Store:           st,
 		Channels:        channelService,
 		Hub:             hub,
@@ -168,7 +175,11 @@ func newPlaneFixture(t *testing.T) *planeFixture {
 		MediaURL:        func() string { return "wss://127.0.0.1:7443/rtc" },
 		InviteURL:       func(token string) string { return "rostalk://join?invite=" + token },
 		DisconnectGrace: 10 * time.Millisecond,
-	})
+	}
+	if adjust != nil {
+		adjust(&cfg)
+	}
+	plane, err := New(cfg)
 	if err != nil {
 		t.Fatalf("control.New: %v", err)
 	}
@@ -186,7 +197,24 @@ func newPlaneFixture(t *testing.T) *planeFixture {
 
 // start registers a session, sends Welcome and runs the request loop.
 func (f *planeFixture) start(t *testing.T, transport *queueTransport, userID int64, admin bool) *state.Session {
+	return f.startWithIP(t, transport, userID, admin, "")
+}
+
+// startWithIP is start with the transport address the handshake would attach.
+// When an address is given the user row is written the way a login writes it,
+// so IP ban tests see the same stored value the handshake stores.
+func (f *planeFixture) startWithIP(t *testing.T, transport *queueTransport, userID int64, admin bool, ip string) *state.Session {
 	t.Helper()
+	if ip != "" {
+		ctx := context.Background()
+		user, err := f.store.UserByID(ctx, userID)
+		if err != nil {
+			t.Fatalf("UserByID %d: %v", userID, err)
+		}
+		if _, err := f.store.UpsertUser(ctx, user.PublicKey, user.Nickname, time.Now(), ip); err != nil {
+			t.Fatalf("record the login address of user %d: %v", userID, err)
+		}
+	}
 	session, err := state.NewSession(state.SessionParams{
 		UserID:      userID,
 		PublicKeyID: fmt.Sprintf("key-%d", userID),
@@ -194,6 +222,7 @@ func (f *planeFixture) start(t *testing.T, transport *queueTransport, userID int
 		Admin:       admin,
 		RoleIDs:     f.roles.RoleIDs(userID),
 		ConnectedAt: time.Unix(1_700_000_000, 0),
+		IP:          ip,
 		Transport:   transport,
 	})
 	if err != nil {

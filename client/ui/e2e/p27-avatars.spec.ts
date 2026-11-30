@@ -3,11 +3,11 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-// Stage P27: the right member pane opens a read-only avatar viewer on the
-// primary action, while the context action still opens the user menu. The
-// fixture adapter seeds another user's picture through `?demoAvatarUser=`;
-// `?demoAvatarUnavailable=1` keeps only the hash, which is the same state a
-// failed proxy read produces.
+// Stage P27: the right member pane opens a read-only profile on the primary
+// action (stage P36 keeps that action and adds the profile fields), while the
+// context action still opens the user menu. The fixture adapter seeds another
+// user's picture through `?demoAvatarUser=`; `?demoAvatarUnavailable=1` keeps
+// only the hash, which is the same state a failed proxy read produces.
 const outDir = path.resolve(process.cwd(), "../../docs/assets/p27");
 mkdirSync(outDir, { recursive: true });
 const base = "/?fixtures=1&theme=dark&lang=ru&channel=3&view=members";
@@ -27,7 +27,7 @@ async function shot(page: Page, name: string) {
   });
 }
 
-test.describe("stage P27 avatar viewer", () => {
+test.describe("stage P27 member profile", () => {
   test("shows another member's stored picture and returns focus on Escape", async ({
     page,
   }) => {
@@ -35,12 +35,9 @@ test.describe("stage P27 avatar viewer", () => {
     const row = page.getByTestId("member-pane-2");
     await row.click();
 
-    const viewer = page.getByTestId("avatar-viewer");
+    const viewer = page.getByTestId("member-profile");
     await expect(viewer).toBeVisible();
-    await expect(page.getByTestId("avatar-viewer-image")).toBeVisible();
-    await expect(page.getByTestId("avatar-viewer-state")).toContainText(
-      "Сохранённый размер: 256 × 256",
-    );
+    await expect(page.getByTestId("member-profile-avatar")).toBeVisible();
     await page.waitForTimeout(100);
     await shot(page, "viewer-loaded");
 
@@ -49,24 +46,18 @@ test.describe("stage P27 avatar viewer", () => {
     await expect(row).toBeFocused();
   });
 
-  test("shows initials and a plain state when the picture is missing or unavailable", async ({
+  test("shows initials when the picture is missing or unavailable", async ({
     page,
   }) => {
     await openClient(page);
     await page.getByTestId("member-pane-2").click();
-    await expect(page.getByTestId("avatar-viewer-fallback")).toBeVisible();
-    await expect(page.getByTestId("avatar-viewer-state")).toContainText(
-      "У участника нет аватара",
-    );
+    await expect(page.getByTestId("member-profile-avatar-fallback")).toBeVisible();
     await shot(page, "viewer-missing");
     await page.keyboard.press("Escape");
 
     await openClient(page, "&demoAvatarUser=2&demoAvatarUnavailable=1");
     await page.getByTestId("member-pane-2").click();
-    await expect(page.getByTestId("avatar-viewer-fallback")).toBeVisible();
-    await expect(page.getByTestId("avatar-viewer-state")).toContainText(
-      "Аватар недоступен",
-    );
+    await expect(page.getByTestId("member-profile-avatar-fallback")).toBeVisible();
     await shot(page, "viewer-unavailable");
   });
 
@@ -87,7 +78,7 @@ test.describe("stage P27 avatar viewer", () => {
     await page.keyboard.press("Shift+F10");
     await expect(page.getByTestId("user-menu")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("avatar-viewer")).toBeHidden();
+    await expect(page.getByTestId("member-profile")).toBeHidden();
   });
 
   test("your own row opens the profile with the avatar editor", async ({

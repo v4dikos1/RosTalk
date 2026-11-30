@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/state"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
+	"github.com/v4dikos1/RosTalk/server/internal/store/db"
 )
 
 // DefaultDisconnectGrace is how long the media participants of a user survive a
@@ -66,6 +68,11 @@ type Config struct {
 	DisconnectGrace time.Duration
 	// Now overrides the clock in tests.
 	Now func() time.Time
+	// GIFConfigured reports whether the server has a usable GIF API key
+	// (stage P37). The administrator's switch alone is not enough: clients see
+	// gif_enabled only when both are true. Nil means "not configured"; A3 wires
+	// it to the gifs service.
+	GIFConfigured func() bool
 }
 
 // Plane is the authenticated control-plane request loop.
@@ -82,6 +89,7 @@ type Plane struct {
 
 	inviteURL        func(token string) string
 	onSettingsChange func(store.Settings)
+	gifConfigured    func() bool
 
 	settingsMu sync.RWMutex
 	settings   store.Settings
@@ -142,6 +150,10 @@ func New(cfg Config) (*Plane, error) {
 	if grace <= 0 {
 		grace = DefaultDisconnectGrace
 	}
+	gifConfigured := cfg.GIFConfigured
+	if gifConfigured == nil {
+		gifConfigured = func() bool { return false }
+	}
 	return &Plane{
 		store:            cfg.Store,
 		channels:         cfg.Channels,
@@ -155,6 +167,7 @@ func New(cfg Config) (*Plane, error) {
 		now:              now,
 		inviteURL:        inviteURL,
 		onSettingsChange: cfg.OnSettingsChanged,
+		gifConfigured:    gifConfigured,
 		media:            cfg.Media,
 		mediaURL:         mediaURL,
 		mediaGrace:       grace,
@@ -173,9 +186,23 @@ func (p *Plane) settingsSnapshot() store.Settings {
 	return p.settings
 }
 
+// gifEnabled is the effective GIF catalogue flag sent to clients: the
+// administrator's switch and a usable API key must both be present
+// (stage P37). The key itself never reaches the wire.
+func (p *Plane) gifEnabled(settings store.Settings) bool {
+	return settings.GifEnabled && p.gifConfigured()
+}
+
 // Settings returns the current settings snapshot. The chat service reads it on
 // every upload and sweep so an administrator change applies without a restart.
 func (p *Plane) Settings() store.Settings { return p.settingsSnapshot() }
+
+// SubjectCan reports whether a subject holds a permission. The HTTP API uses it
+// for checks that are not an admin action, so the rule stays in internal/roles
+// and a token and a session are judged by the same code (stage P35).
+func (p *Plane) SubjectCan(subject perms.Subject, permission rostalkv1.Permission, channelID uint64) bool {
+	return p.roles.CanSubject(subject, permission, channelID)
+}
 
 // SubjectForUser returns the role-carrying subject of an authenticated user.
 // The HTTP API uses it to serve a session token with the same permission model
@@ -191,12 +218,17 @@ func (p *Plane) SubjectForUser(userID int64) perms.Subject {
 const SnapshotReadTimeout = 2 * time.Second
 
 // PrepareSnapshot reads the expensive part of the Welcome snapshot outside the
-// hub lock: the unread counters of every channel the user may see. Users,
-// channels, roles and permissions are in memory and stay in Snapshot, which
-// runs under the lock and must be quick. The parent context is the handshake
-// context; a shorter deadline keeps a stuck query from delaying the login.
+// hub lock: the member roster and the unread counters of every channel the user
+// may see. Users, channels, roles and permissions are in memory and stay in
+// Snapshot, which runs under the lock and must be quick. The parent context is
+// the handshake context; a shorter deadline keeps a stuck query from delaying
+// the login.
 func (p *Plane) PrepareSnapshot(parent context.Context, self *state.Session) *state.PreparedSnapshot {
+	ctx, cancel := context.WithTimeout(parent, SnapshotReadTimeout)
+	defer cancel()
+
 	prepared := &state.PreparedSnapshot{}
+	prepared.Members, prepared.IPBanned = p.prepareMembers(ctx)
 	if p.chat == nil {
 		return prepared
 	}
@@ -209,8 +241,6 @@ func (p *Plane) PrepareSnapshot(parent context.Context, self *state.Session) *st
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(parent, SnapshotReadTimeout)
-	defer cancel()
 	unread, err := p.chat.UnreadState(ctx, userID, visible)
 	if err != nil {
 		// A failure must not block a login: the chat panel then starts empty
@@ -223,6 +253,93 @@ func (p *Plane) PrepareSnapshot(parent context.Context, self *state.Session) *st
 		prepared.Unread = append(prepared.Unread, counter.Proto())
 	}
 	return prepared
+}
+
+// prepareMembers reads the member directory: every user without a key ban,
+// online or offline, newest last-seen first, plus the ids hidden only by an
+// address ban. Those stay in the snapshot while they are connected (Snapshot
+// drops the offline ones, matching the event stream). A failed read leaves the
+// roster empty rather than exposing users whose ban state is unknown.
+func (p *Plane) prepareMembers(ctx context.Context) ([]*rostalkv1.Member, map[uint64]bool) {
+	users, err := p.store.ListUsers(ctx)
+	if err != nil {
+		p.logger.Warn("could not read the member roster", "error", err)
+		return nil, nil
+	}
+	bans, err := p.store.ListActiveBanKeysAndIPs(ctx, p.now())
+	if err != nil {
+		p.logger.Warn("could not read the active bans", "error", err)
+		return nil, nil
+	}
+	members := make([]*rostalkv1.Member, 0, len(users))
+	ipBanned := make(map[uint64]bool)
+	for _, user := range users {
+		if bans.KeyBanned(user) {
+			continue
+		}
+		members = append(members, p.memberProto(user))
+		if bans.AddressBanned(user) {
+			ipBanned[uint64(user.ID)] = true
+		}
+	}
+	sort.Slice(members, func(i, j int) bool {
+		if members[i].GetLastSeenAtUnixMs() != members[j].GetLastSeenAtUnixMs() {
+			return members[i].GetLastSeenAtUnixMs() > members[j].GetLastSeenAtUnixMs()
+		}
+		return members[i].GetId() < members[j].GetId()
+	})
+	return members, ipBanned
+}
+
+// memberProto converts a user row to its roster entry. Presence is not part of
+// it: the client reads it from the ids in the snapshot's users.
+func (p *Plane) memberProto(user db.User) *rostalkv1.Member {
+	roleIDs := p.roles.RoleIDs(user.ID)
+	ids := make([]uint64, 0, len(roleIDs))
+	for _, id := range roleIDs {
+		if id > 0 {
+			ids = append(ids, uint64(id))
+		}
+	}
+	return &rostalkv1.Member{
+		Id:               uint64(user.ID),
+		Nickname:         user.Nickname,
+		RoleIds:          ids,
+		AvatarHash:       user.AvatarHash,
+		LastSeenAtUnixMs: user.LastSeenAt,
+	}
+}
+
+// announceMember broadcasts the current roster entry of one user, or its
+// removal when a ban hides it. Every ban, unban and offline edit goes through
+// here, so a client's roster matches a fresh snapshot (stage P35). It is only
+// reached for a member that is leaving or offline: a connected account hidden
+// by an address ban keeps its row until its own disconnect (see
+// announceBanTargets).
+func (p *Plane) announceMember(ctx context.Context, userID int64) {
+	user, err := p.store.UserByID(ctx, userID)
+	if err != nil {
+		p.logger.Warn("could not announce a member", "user_id", userID, "error", err)
+		return
+	}
+	banned, err := p.store.IsMemberBanned(ctx, user, p.now())
+	if err != nil {
+		p.logger.Warn("could not check the ban state of a member", "user_id", userID, "error", err)
+		return
+	}
+	if banned {
+		p.hub.Broadcast(&rostalkv1.Event{
+			Payload: &rostalkv1.Event_MemberRemoved{MemberRemoved: &rostalkv1.MemberRemoved{
+				UserId: uint64(userID),
+			}},
+		})
+		return
+	}
+	p.hub.Broadcast(&rostalkv1.Event{
+		Payload: &rostalkv1.Event_MemberUpdated{MemberUpdated: &rostalkv1.MemberUpdated{
+			Member: p.memberProto(user),
+		}},
+	})
 }
 
 // Snapshot builds the complete state sent in Welcome. It is called by the hub
@@ -278,6 +395,8 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 		// The client checks this before uploading; it must be the effective
 		// value, not the raw row that is empty before the admin picks one.
 		MaxAttachmentBytes: uint64(settings.MaxAttachmentBytesOrDefault()),
+		IconHash:           settings.ServerIconHash,
+		GifEnabled:         p.gifEnabled(settings),
 	}
 
 	roleList := p.roles.Roles()
@@ -286,11 +405,14 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 		roleProtos = append(roleProtos, roleProto(role))
 	}
 
-	// Unread counters were read by PrepareSnapshot before the hub lock was
-	// taken (see there); here only the wire copy is assembled.
+	// Unread counters and the roster were read by PrepareSnapshot before the
+	// hub lock was taken (see there); here the wire copy is assembled and the
+	// roster is finished with the online set this call already holds.
 	var unreadProtos []*rostalkv1.UnreadCounter
+	var members []*rostalkv1.Member
 	if prepared != nil {
 		unreadProtos = prepared.Unread
+		members = p.visibleMembers(prepared, users)
 	}
 
 	return &rostalkv1.ServerSnapshot{
@@ -302,8 +424,31 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 			Server:   &rostalkv1.PermissionSet{Permissions: p.roles.ServerPermissions(userID)},
 			Channels: channelPermissions,
 		},
-		Unread: &rostalkv1.UnreadState{Conversations: unreadProtos},
+		Unread:  &rostalkv1.UnreadState{Conversations: unreadProtos},
+		Members: members,
 	}
+}
+
+// visibleMembers finishes the roster with the online set: a member hidden only
+// by an address ban stays in the snapshot while its session is live and leaves
+// it when the session ends, exactly like the event stream (stage P35). Key-banned
+// users never reach the prepared list.
+func (p *Plane) visibleMembers(prepared *state.PreparedSnapshot, users []state.Presence) []*rostalkv1.Member {
+	if len(prepared.IPBanned) == 0 {
+		return prepared.Members
+	}
+	online := make(map[uint64]bool, len(users))
+	for _, user := range users {
+		online[uint64(user.UserID)] = true
+	}
+	members := make([]*rostalkv1.Member, 0, len(prepared.Members))
+	for _, member := range prepared.Members {
+		if prepared.IPBanned[member.GetId()] && !online[member.GetId()] {
+			continue
+		}
+		members = append(members, member)
+	}
+	return members
 }
 
 // Serve runs the authenticated request loop until the client disconnects. It
@@ -338,13 +483,34 @@ func (p *Plane) disconnect(session *state.Session) {
 	if !current {
 		// The session was replaced and finished after the new connection took
 		// over. The presence, idle flags and media timers belong to the new
-		// session now; cleaning them up here would break it.
+		// session now; cleaning them up here would break it. The roster must not
+		// record a last-seen time or announce a departure either (stage P35).
 		return
 	}
 	p.removeEmptyTemporary(emptied)
 	p.forgetIdleChannelState(session.UserID())
 	p.clearModerationFlags(session.UserID())
 	p.scheduleMediaRemoval(session.UserID(), session.ChannelID())
+
+	// Serve has no request context left here. The write is short and bounded by
+	// the snapshot budget; a failure only costs a stale last-seen time.
+	//
+	// Track keeps a shutdown from closing the database while this runs: the
+	// connection handler is not waited for, so the write can outlive the server
+	// loop. ErrClosed means the database is already going away and there is
+	// nothing left to record.
+	err := p.store.Track(func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), SnapshotReadTimeout)
+		defer cancel()
+		if err := p.store.SetUserLastSeen(ctx, session.UserID(), p.now()); err != nil {
+			p.logger.Warn("could not record the last seen time", "user_id", session.UserID(), "error", err)
+		}
+		p.announceMember(ctx, session.UserID())
+		return nil
+	})
+	if err != nil && !errors.Is(err, store.ErrClosed) {
+		p.logger.Warn("could not record the roster after a disconnect", "user_id", session.UserID(), "error", err)
+	}
 }
 
 // clearModerationFlags forgets a server mute and deafen when the session ends:

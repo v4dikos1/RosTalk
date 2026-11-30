@@ -143,6 +143,9 @@
 
   --shadow-panel: 0 12px 32px rgb(0 0 0 / 0.38);
   --scrim: oklch(0.12 0 0 / 0.62);
+  /* Static frame decoration; only «Новый год» sets a pattern (P36). */
+  --frame-art: none;
+  --frame-art-size: auto;
 
   /* Interactive controls stay flat (P31). Windows 10 WebView2 paints a native
      bevel and a small drop shadow under themed native buttons while
@@ -303,6 +306,126 @@
   --sheet-border: 1px solid var(--border);
   --shadow-panel: 0 12px 0 0 rgb(255 255 255 / 0.08);
   --scrim: oklch(0 0 0 / 0.8);
+}
+
+/* «Полночь» (P36): the «Очаг» luminance structure with a cold blue hue. Text
+   surfaces and semantic colours keep the same lightness, so the contrast
+   contract holds for every accent; only hue and chroma moved. */
+[data-preset="midnight"] {
+  color-scheme: dark;
+
+  --chrome: oklch(0.165 0.018 255);
+  --background: oklch(0.205 0.02 255);
+  --surface: oklch(0.18 0.018 255);
+  --surface-raised: oklch(0.245 0.022 255);
+  --surface-hover: oklch(0.255 0.022 255);
+  --surface-active: oklch(0.29 0.026 255);
+  --border: oklch(0.285 0.024 255);
+  --border-strong: oklch(0.52 0.03 255);
+  --foreground: oklch(0.935 0.008 250);
+  --muted-foreground: oklch(0.76 0.015 250);
+  --faint-foreground: oklch(0.66 0.018 250);
+
+  /* Neutral default accent: a cool silver, not a saturated colour. */
+  --accent: oklch(0.8 0.04 250);
+  --accent-strong: oklch(0.86 0.035 250);
+  --accent-foreground: oklch(0.19 0.02 255);
+  --danger: oklch(0.7 0.17 25);
+  --danger-foreground: oklch(0.2 0.02 25);
+  --success: oklch(0.74 0.15 150);
+  --success-foreground: oklch(0.2 0.02 150);
+  --warning: oklch(0.815 0.135 85);
+  --warning-foreground: oklch(0.2 0.02 85);
+
+  --avatar-fill-l: 0.4;
+  --avatar-fill-c: 0.06;
+  --avatar-ink-l: 0.92;
+  --avatar-ink-c: 0.03;
+
+  --shadow-panel: 0 12px 32px rgb(4 8 20 / 0.5);
+  --scrim: oklch(0.08 0.02 255 / 0.68);
+}
+
+/* «Иней» (P36): the light structure of «Бумага» with a cold hue. Sheets lie on
+   a faintly blue table surface; the default accent is a deeper blue. */
+[data-preset="frost"] {
+  color-scheme: light;
+
+  --chrome: oklch(0.925 0.012 250);
+  --background: oklch(0.993 0.003 250);
+  --surface: oklch(0.993 0.003 250);
+  --surface-raised: oklch(1 0.002 250);
+  --surface-hover: oklch(0.96 0.008 250);
+  --surface-active: oklch(0.935 0.03 250);
+  --border: oklch(0.905 0.012 250);
+  --border-strong: oklch(0.62 0.02 250);
+  --foreground: oklch(0.24 0.015 250);
+  --muted-foreground: oklch(0.44 0.015 250);
+  --faint-foreground: oklch(0.51 0.015 250);
+
+  --accent: oklch(0.5 0.13 250);
+  --accent-strong: oklch(0.46 0.135 250);
+  --accent-foreground: oklch(0.99 0.004 250);
+  --danger: oklch(0.54 0.19 27);
+  --danger-foreground: oklch(0.995 0.004 250);
+  --success: oklch(0.5 0.14 150);
+  --success-foreground: oklch(0.995 0.004 250);
+  --warning: oklch(0.525 0.13 75);
+  --warning-foreground: oklch(0.995 0.004 250);
+
+  --avatar-fill-l: 0.82;
+  --avatar-fill-c: 0.09;
+  --avatar-ink-l: 0.3;
+  --avatar-ink-c: 0.07;
+
+  --sheet-shadow: 0 1px 2px rgb(20 30 60 / 0.06);
+  --shadow-panel: 0 10px 30px rgb(20 30 60 / 0.16);
+  --scrim: oklch(0.2 0.02 255 / 0.5);
+}
+
+/* «Новый год» (P36): pine-green surfaces with a gold accent and the usual red
+   danger. `--frame-art` is one static dot pattern painted on the frame's gap
+   row, so it shows only between the opaque panels: no keyframes and no
+   transition, and `prefers-reduced-motion` has nothing to switch off. */
+[data-preset="newyear"] {
+  color-scheme: dark;
+
+  --chrome: oklch(0.165 0.014 155);
+  --background: oklch(0.205 0.016 155);
+  --surface: oklch(0.18 0.014 155);
+  --surface-raised: oklch(0.245 0.018 155);
+  --surface-hover: oklch(0.255 0.018 155);
+  --surface-active: oklch(0.29 0.022 155);
+  --border: oklch(0.285 0.02 155);
+  --border-strong: oklch(0.52 0.026 155);
+  --foreground: oklch(0.935 0.008 150);
+  --muted-foreground: oklch(0.76 0.012 150);
+  --faint-foreground: oklch(0.66 0.016 150);
+
+  /* Gold by default; the accent blocks still override it on request. */
+  --accent: oklch(0.82 0.14 90);
+  --accent-strong: oklch(0.87 0.135 92);
+  --accent-foreground: oklch(0.2 0.03 90);
+  --danger: oklch(0.7 0.17 25);
+  --danger-foreground: oklch(0.2 0.02 25);
+  --success: oklch(0.74 0.15 150);
+  --success-foreground: oklch(0.2 0.02 150);
+  --warning: oklch(0.815 0.135 85);
+  --warning-foreground: oklch(0.2 0.02 85);
+
+  --avatar-fill-l: 0.4;
+  --avatar-fill-c: 0.06;
+  --avatar-ink-l: 0.92;
+  --avatar-ink-c: 0.03;
+
+  --frame-art:
+    radial-gradient(circle, oklch(0.9 0.12 90 / 0.4) 0 1px, transparent 1.6px);
+  /* One dot per 56 px down each 8 px gap, so the pattern is visible exactly
+     where the panels do not cover the frame. */
+  --frame-art-size: 8px 56px;
+
+  --shadow-panel: 0 12px 32px rgb(2 12 6 / 0.5);
+  --scrim: oklch(0.08 0.02 155 / 0.68);
 }
 
 /* --------------------------------------------------------------- accents --- */
@@ -573,6 +696,10 @@
   .sheet-row {
     gap: var(--sheet-gap);
     padding: 0 var(--sheet-gap) var(--sheet-gap);
+    /* The gap row is the only transparent chrome inside the frame, so a preset
+       pattern painted here shows between the panels and nowhere else (P36). */
+    background-image: var(--frame-art);
+    background-size: var(--frame-art-size);
   }
 
   .sheet {

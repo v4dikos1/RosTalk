@@ -34,7 +34,9 @@ ADR с обоснованием, без кода. Решение принима�
 - **PTT и хоткеи:** Raw Input — `RegisterRawInputDevices` только с флагами
   `RIDEV_INPUTSINK` и `RIDEV_DEVNOTIFY` на своём message-only окне, ввод не
   подавляется (ADR 0012). Fallback — `RegisterHotKey`/`tauri-plugin-global-shortcut`.
-  По умолчанию только X1/X2, printable-клавиша — явная настройка пользователя.
+  Фоновый захват клавиатуры включён по умолчанию и отключается мастер-выключателем
+  «не перехватывать клавиатуру в фоне» (P34, ADR 0012); кнопки мыши X1/X2
+  работают независимо от него.
 - **Аудио:** WASAPI через `cpal`; MMCSS `AvSetMmThreadCharacteristicsW("Audio")`;
   `SetThreadPriority` до `THREAD_PRIORITY_TIME_CRITICAL` **для своих** аудиопотоков;
   `timeBeginPeriod(1)`; системный loopback (5.1/5.2); process loopback через

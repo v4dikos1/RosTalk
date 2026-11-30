@@ -1,0 +1,23 @@
+{
+  "results": [
+    {
+      "id": "5985319072776906",
+      "title": "Featured dance",
+      "content_description": "A cartoon character dances",
+      "media_formats": {
+        "gif": {
+          "url": "https://static.klipy.com/ii/cccccccccccccccccccccccccccccccc/cc/cc/dance.gif",
+          "dims": [498, 379],
+          "size": 1037778
+        },
+        "tinygif": {
+          "url": "https://static.klipy.com/ii/cccccccccccccccccccccccccccccccc/cc/cc/dance-tiny.gif",
+          "dims": [220, 168],
+          "size": 97672
+        }
+      }
+    }
+  ],
+  "locale": "en",
+  "next": "opaque-cursor-featured"
+}

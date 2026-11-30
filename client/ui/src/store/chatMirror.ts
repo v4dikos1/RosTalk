@@ -1,11 +1,12 @@
 import { coreApi } from "@/core";
 import type { CoreEvent, MessageView } from "@/core/api";
-import { playMentionSound } from "@/core/mentionSound";
 import { i18n } from "@/i18n";
 import { messageConversationKey } from "@/lib/chat";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
-import { useSettingsStore } from "@/store/settingsStore";
+
+/** The core cue for tags; a burst of them within a second is one chime. */
+const MENTION_SOUND_MIN_INTERVAL_MS = 1000;
 
 /**
  * Chat mirror: forwards stored messages into the per-conversation cache,
@@ -28,6 +29,16 @@ export function startChatMirror(): () => void {
   // address.
   let serverScope: string | null = null;
   let serverId: string | null = null;
+  // Bursts of tags are rate-limited here, not in the cue itself: the core plays
+  // whatever it is asked for, and a page of mentions must not become a siren.
+  let lastMentionSoundAt = Number.NEGATIVE_INFINITY;
+  const mentionCue = (now: number) => {
+    if (now - lastMentionSoundAt < MENTION_SOUND_MIN_INTERVAL_MS) {
+      return;
+    }
+    lastMentionSoundAt = now;
+    void coreApi.playVoiceSound("mention").catch(() => {});
+  };
   void refreshProxy();
   const unsubscribe = coreApi.subscribe((event: CoreEvent) => {
     if (event.type === "snapshot") {
@@ -50,6 +61,11 @@ export function startChatMirror(): () => void {
       void refreshProxy();
       return;
     }
+    // Participant preferences belong to the settings mirror, not to the chat
+    // feed (P36).
+    if (event.type !== "delta") {
+      return;
+    }
     const delta = event.payload;
     switch (delta.type) {
       case "connection":
@@ -65,7 +81,7 @@ export function startChatMirror(): () => void {
       case "messageCreated": {
         const self = useCoreStore.getState().state?.selfUserId ?? 0;
         useChatStore.getState().applyMessage(delta.payload, self);
-        onIncoming(delta.payload, self);
+        onIncoming(delta.payload, self, mentionCue);
         break;
       }
       case "messageUpdated":
@@ -121,7 +137,11 @@ async function refreshProxy(attempt = 0): Promise<void> {
   }
 }
 
-function onIncoming(message: MessageView, selfUserId: number): void {
+function onIncoming(
+  message: MessageView,
+  selfUserId: number,
+  mentionCue: (now: number) => void,
+): void {
   if (selfUserId === 0 || message.senderId === selfUserId) {
     return;
   }
@@ -134,20 +154,14 @@ function onIncoming(message: MessageView, selfUserId: number): void {
 
   const direct = message.channelId === 0;
   const mentioned = message.mentionUserIds.includes(selfUserId);
-  // A mention gets its own embedded chime, even while the conversation is open
-  // and focused. It follows the saved cue switches, like the core cue does:
-  // a missing settings object means the defaults, which keep sounds on, and a
-  // user who disabled sounds — or only the message group — hears nothing. Own
-  // messages never ring, even if the server echoed the author's own tag back.
-  // History pages never reach this mirror, so loading them cannot ring either.
-  const sounds = useSettingsStore.getState().settings?.voice.sounds;
-  if (
-    mentioned &&
-    message.senderId !== selfUserId &&
-    (sounds?.enabled ?? true) &&
-    (sounds?.messages ?? true)
-  ) {
-    playMentionSound(Date.now(), sounds?.volume ?? 100);
+  // A mention gets the core's `mention` cue even while the conversation is open
+  // and focused. The core is the only place that decides whether a cue plays:
+  // the master switch, the group switch and the volume live there (`allows()`,
+  // `mix_into`), and a second copy of that rule in the UI would drift. Own
+  // messages never ring, because they returned above; history pages never
+  // reach this mirror, so loading them cannot ring either.
+  if (mentioned) {
+    mentionCue(Date.now());
   }
   if (!direct && !mentioned) {
     return;
@@ -168,8 +182,8 @@ function onIncoming(message: MessageView, selfUserId: number): void {
     preview.length > 140 ? `${preview.slice(0, 139)}…` : preview
   }`;
 
-  // One cue per message: a mention already used the UI chime, so only a plain
-  // direct message asks the core engine for its cue.
+  // One cue per message: a mention already asked the core for `mention`, so
+  // only a plain direct message asks for `directMessage`.
   if (!mentioned) {
     void coreApi.playVoiceSound("directMessage").catch(() => {});
   }

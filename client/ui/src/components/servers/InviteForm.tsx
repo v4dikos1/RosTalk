@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Select, SelectItem } from "@/components/ui/select";
 import { copyText } from "@/components/admin/AdminCommon";
 import type { CoreError } from "@/core/api";
 import { inviteCreate, resultInvite, sendAdmin } from "@/lib/admin";
@@ -92,15 +92,15 @@ export function InviteForm({ showHint = true }: { showHint?: boolean } = {}) {
         <span className="text-[11px] text-muted">{t("invite.uses")}</span>
         <Select
           value={maxUses}
-          onChange={(event) => setMaxUses(Number(event.target.value))}
+          onValueChange={(value) => setMaxUses(Number(value))}
           data-testid="invite-uses"
         >
           {[1, 3, 5].map((value) => (
-            <option key={value} value={value}>
+            <SelectItem key={value} value={value}>
               {value === 1
                 ? t("invite.usesOne")
                 : t("invite.usesMany", { count: value })}
-            </option>
+            </SelectItem>
           ))}
         </Select>
       </label>
@@ -153,7 +153,7 @@ export function InviteForm({ showHint = true }: { showHint?: boolean } = {}) {
             className={cn("text-[10px] text-faint", copied && "text-success")}
             role="status"
           >
-            {copied ? t("invite.copied") : t("invite.linkHint")}
+            {copied ? t("invite.copied") : null}
           </p>
         </div>
       ) : null}

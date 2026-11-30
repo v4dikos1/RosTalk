@@ -83,6 +83,18 @@ describe("adminTabIds", () => {
       "members",
       "audit",
       "tokens",
+      "gif",
     ]);
+  });
+
+  it("shows the GIF tab only with manageServer, after the tokens", () => {
+    expect(adminTabIds(["manageServer"])).toContain("gif");
+    expect(adminTabIds(["manageServer"]).indexOf("gif")).toBeGreaterThan(
+      adminTabIds(["manageServer"]).indexOf("tokens"),
+    );
+    expect(adminTabIds(["manageRoles", "manageChannels", "viewAuditLog"])).not.toContain(
+      "gif",
+    );
+    expect(adminTabIds([])).not.toContain("gif");
   });
 });
