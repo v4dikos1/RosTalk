@@ -147,6 +147,7 @@ export function readDebugFlags(): DebugFlags {
       section === "profile" ||
       section === "general" ||
       section === "appearance" ||
+      section === "notifications" ||
       section === "voice" ||
       section === "hotkeys" ||
       section === "identity" ||

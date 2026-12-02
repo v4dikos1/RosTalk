@@ -6,6 +6,8 @@ import type {
   ChatTarget,
   MessageView,
   MessageDeletedDelta,
+  ReactionView,
+  ReactionsDelta,
 } from "@/core/api";
 import {
   ChatHttpError,
@@ -14,7 +16,9 @@ import {
   deletedConversationKey,
   fetchHistory,
   messageConversationKey,
+  targetFromKey,
 } from "@/lib/chat";
+import type { ScrollMemory } from "@/lib/chatScroll";
 
 /**
  * Per-conversation message cache (stage 4.1).
@@ -66,6 +70,60 @@ export interface ChatNotice {
 export const MAX_CACHED_MESSAGES = 400;
 
 /**
+ * One live reaction list that may be newer than an HTTP history response.
+ *
+ * `version` is the store-wide counter at the moment the delta arrived. A
+ * request records the counter before it starts; a response re-applies only the
+ * overrides with a greater version, because its own snapshot predates them.
+ */
+interface ReactionOverride {
+  messageId: number;
+  reactions: ReactionView[];
+  version: number;
+}
+
+/** Cap the override buffer: a 400-message window cannot have more live rows. */
+const MAX_REACTION_OVERRIDES = MAX_CACHED_MESSAGES;
+
+/** Newest override of one message, or undefined when none is buffered. */
+function latestReactionOverride(
+  overrides: ReactionOverride[],
+  messageId: number,
+): ReactionOverride | undefined {
+  for (let index = overrides.length - 1; index >= 0; index -= 1) {
+    const override = overrides[index];
+    if (override?.messageId === messageId) {
+      return override;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Applies live reaction lists that a history response cannot know about.
+ *
+ * A full-list delta replaces the cache immediately, but the HTTP snapshot may
+ * have been read before it. Only deltas newer than the request are re-applied;
+ * older ones are already part of the server's answer.
+ */
+function withLiveReactions(
+  messages: MessageView[],
+  overrides: ReactionOverride[],
+  sinceVersion: number,
+): MessageView[] {
+  if (overrides.length === 0) {
+    return messages;
+  }
+  return messages.map((message) => {
+    const override = latestReactionOverride(overrides, message.id);
+    if (!override || override.version <= sinceVersion) {
+      return message;
+    }
+    return { ...message, reactions: override.reactions };
+  });
+}
+
+/**
  * How long the store waits for the core to publish the proxy coordinates.
  *
  * The core starts the loopback proxy right after the `Welcome` snapshot, so
@@ -81,6 +139,24 @@ interface ChatState {
   activeKey: ConversationKey | null;
   proxy: ChatProxyView | null;
   notices: ChatNotice[];
+  /**
+   * Where the reader left each conversation (stage P39). Session-only: a
+   * restart is a fresh start, and the cache is trimmed anyway. A server change
+   * drops it with the rest of the cache.
+   */
+  scroll: Record<string, ScrollMemory>;
+  /**
+   * Monotonic counter of applied reaction deltas (stage P39 review). A history
+   * request records it before its first await, so the response can tell which
+   * live updates it predates.
+   */
+  reactionsVersion: number;
+  /**
+   * Latest reaction list per message that arrived as a live delta while a
+   * history page could still be in flight. Kept outside the message cache so a
+   * delta that lands before its page is applied when the page arrives.
+   */
+  reactionOverrides: ReactionOverride[];
 
   setProxy: (proxy: ChatProxyView | null) => void;
   setActive: (key: ConversationKey | null) => void;
@@ -89,7 +165,16 @@ interface ChatState {
   loadOlder: (target: ChatTarget) => Promise<void>;
   applyMessage: (message: MessageView, selfUserId: number) => void;
   removeMessage: (delta: MessageDeletedDelta, selfUserId: number) => void;
+  /**
+   * Replaces the reaction list of one message (stage P39). The server always
+   * sends the complete list, so this is never a merge. A message that is not
+   * cached yet keeps the list in `reactionOverrides` until its history page
+   * arrives, and a request that started earlier cannot overwrite it.
+   */
+  applyReactions: (delta: ReactionsDelta) => void;
   markRead: (target: ChatTarget, upToMessageId: number) => Promise<void>;
+  rememberScroll: (key: ConversationKey, memory: ScrollMemory) => void;
+  forgetScroll: (key: ConversationKey) => void;
   /** Marks every cached conversation for a first-page refresh. */
   markStale: () => void;
   pushNotice: (notice: Omit<ChatNotice, "id">) => void;
@@ -165,6 +250,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   activeKey: null,
   proxy: null,
   notices: [],
+  scroll: {},
+  reactionsVersion: 0,
+  reactionOverrides: [],
 
   setProxy: (proxy) => {
     set({ proxy });
@@ -186,7 +274,29 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     }
   },
 
-  setActive: (activeKey) => set({ activeKey }),
+  setActive: (activeKey) => {
+    set({ activeKey });
+    // Best effort: an older core without the command simply keeps its toast
+    // rules, and a failure here must not disturb the chat.
+    void coreApi
+      .setChatFocus(activeKey ? targetFromKey(activeKey) : null)
+      .catch(() => {});
+  },
+
+  rememberScroll: (key, memory) =>
+    set((state) => ({
+      scroll: { ...state.scroll, [key]: memory },
+    })),
+
+  forgetScroll: (key) =>
+    set((state) => {
+      if (!(key in state.scroll)) {
+        return state;
+      }
+      const scroll = { ...state.scroll };
+      delete scroll[key];
+      return { scroll };
+    }),
 
   ensureConversation: (target) =>
     set((state) => {
@@ -234,6 +344,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         [key]: loadingState,
       },
     }));
+    // Any reaction delta from here on is newer than the page being fetched.
+    const startVersion = get().reactionsVersion;
     const proxy = await proxyOrWait(get().proxy);
     if (!proxy) {
       // The core has not published the proxy yet (it starts right after
@@ -261,7 +373,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (!conversation) {
           return state;
         }
-        const messages = mergeMessages(conversation.messages, page.messages);
+        const messages = mergeMessages(
+          conversation.messages,
+          withLiveReactions(page.messages, state.reactionOverrides, startVersion),
+        );
         return {
           conversations: {
             ...state.conversations,
@@ -325,6 +440,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         [key]: loadingState,
       },
     }));
+    // A reaction on a row of the requested page may arrive before the page.
+    const startVersion = get().reactionsVersion;
     try {
       const proxy = await proxyOrWait(get().proxy);
       if (!proxy) {
@@ -342,7 +459,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ...state.conversations,
             [key]: {
               ...latest,
-              messages: mergeMessages(latest.messages, page.messages, "oldest"),
+              messages: mergeMessages(
+                latest.messages,
+                withLiveReactions(page.messages, state.reactionOverrides, startVersion),
+                "oldest",
+              ),
               nextCursor: page.nextCursor,
               hasMore: page.hasMore,
               loading: false,
@@ -374,6 +495,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const key = messageConversationKey(message, selfUserId);
     set((state) => {
       const conversation = state.conversations[key];
+      // A reaction delta can reach the core before this message is in the
+      // cache; the buffered list is the part the event does not carry.
+      const override = latestReactionOverride(
+        state.reactionOverrides,
+        message.id,
+      );
+      const incoming = override
+        ? { ...message, reactions: override.reactions }
+        : message;
       const target: ChatTarget =
         message.channelId !== 0
           ? { kind: "channel", channelId: message.channelId }
@@ -386,7 +516,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             [key]: {
               key,
               target,
-              messages: [message],
+              messages: [incoming],
               nextCursor: "",
               hasMore: false,
               loaded: false,
@@ -403,7 +533,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ...state.conversations,
           [key]: {
             ...conversation,
-            messages: mergeMessages(conversation.messages, [message]),
+            messages: mergeMessages(conversation.messages, [incoming]),
           },
         },
       };
@@ -428,6 +558,48 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ),
           },
         },
+      };
+    });
+  },
+
+  applyReactions: (delta) => {
+    const version = get().reactionsVersion + 1;
+    const override: ReactionOverride = {
+      messageId: delta.messageId,
+      reactions: delta.reactions,
+      version,
+    };
+    set((state) => {
+      let changed = false;
+      const conversations = { ...state.conversations };
+      for (const [key, conversation] of Object.entries(state.conversations)) {
+        const index = conversation.messages.findIndex(
+          (message) => message.id === delta.messageId,
+        );
+        if (index === -1) {
+          continue;
+        }
+        const current = conversation.messages[index];
+        if (!current) {
+          continue;
+        }
+        const messages = conversation.messages.slice();
+        messages[index] = { ...current, reactions: delta.reactions };
+        conversations[key] = { ...conversation, messages };
+        changed = true;
+        // Message ids are unique within a server, so the message cannot be in
+        // two cached conversations.
+        break;
+      }
+      const overrides = state.reactionOverrides.filter(
+        (entry) => entry.messageId !== delta.messageId,
+      );
+      overrides.push(override);
+      return {
+        ...state,
+        conversations: changed ? conversations : state.conversations,
+        reactionsVersion: version,
+        reactionOverrides: overrides.slice(-MAX_REACTION_OVERRIDES),
       };
     });
   },
@@ -465,6 +637,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       activeKey: null,
       proxy: null,
       notices: [],
+      scroll: {},
+      reactionsVersion: 0,
+      reactionOverrides: [],
     }),
 }));
 

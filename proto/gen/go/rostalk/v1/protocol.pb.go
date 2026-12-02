@@ -56,12 +56,15 @@ type ClientFrame struct {
 	//	*ClientFrame_SetVoiceState
 	//	*ClientFrame_SetNickname
 	//	*ClientFrame_SetWatching
+	//	*ClientFrame_SetChannelMusic
 	//	*ClientFrame_RequestMediaCredentials
 	//	*ClientFrame_ChatSend
 	//	*ClientFrame_EditMessage
 	//	*ClientFrame_DeleteMessage
 	//	*ClientFrame_ChatHistory
 	//	*ClientFrame_MarkRead
+	//	*ClientFrame_SetTyping
+	//	*ClientFrame_ReactMessage
 	//	*ClientFrame_AdminAction
 	Payload       isClientFrame_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
@@ -175,6 +178,15 @@ func (x *ClientFrame) GetSetWatching() *SetWatching {
 	return nil
 }
 
+func (x *ClientFrame) GetSetChannelMusic() *SetChannelMusic {
+	if x != nil {
+		if x, ok := x.Payload.(*ClientFrame_SetChannelMusic); ok {
+			return x.SetChannelMusic
+		}
+	}
+	return nil
+}
+
 func (x *ClientFrame) GetRequestMediaCredentials() *RequestMediaCredentials {
 	if x != nil {
 		if x, ok := x.Payload.(*ClientFrame_RequestMediaCredentials); ok {
@@ -229,6 +241,24 @@ func (x *ClientFrame) GetMarkRead() *MarkRead {
 	return nil
 }
 
+func (x *ClientFrame) GetSetTyping() *SetTyping {
+	if x != nil {
+		if x, ok := x.Payload.(*ClientFrame_SetTyping); ok {
+			return x.SetTyping
+		}
+	}
+	return nil
+}
+
+func (x *ClientFrame) GetReactMessage() *ReactMessage {
+	if x != nil {
+		if x, ok := x.Payload.(*ClientFrame_ReactMessage); ok {
+			return x.ReactMessage
+		}
+	}
+	return nil
+}
+
 func (x *ClientFrame) GetAdminAction() *AdminAction {
 	if x != nil {
 		if x, ok := x.Payload.(*ClientFrame_AdminAction); ok {
@@ -277,6 +307,12 @@ type ClientFrame_SetWatching struct {
 	SetWatching *SetWatching `protobuf:"bytes,24,opt,name=set_watching,json=setWatching,proto3,oneof"`
 }
 
+type ClientFrame_SetChannelMusic struct {
+	// Start, pause, resume, seek or stop the shared track of the caller's
+	// voice channel. Reply: Ack for every action.
+	SetChannelMusic *SetChannelMusic `protobuf:"bytes,25,opt,name=set_channel_music,json=setChannelMusic,proto3,oneof"`
+}
+
 type ClientFrame_RequestMediaCredentials struct {
 	// Ask for media-plane credentials for a channel (voice or screen share).
 	RequestMediaCredentials *RequestMediaCredentials `protobuf:"bytes,30,opt,name=request_media_credentials,json=requestMediaCredentials,proto3,oneof"`
@@ -307,6 +343,16 @@ type ClientFrame_MarkRead struct {
 	MarkRead *MarkRead `protobuf:"bytes,44,opt,name=mark_read,json=markRead,proto3,oneof"`
 }
 
+type ClientFrame_SetTyping struct {
+	// Tell a conversation that the caller is typing or stopped (stage P39).
+	SetTyping *SetTyping `protobuf:"bytes,45,opt,name=set_typing,json=setTyping,proto3,oneof"`
+}
+
+type ClientFrame_ReactMessage struct {
+	// Add or remove the caller's reaction on a message (stage P39).
+	ReactMessage *ReactMessage `protobuf:"bytes,46,opt,name=react_message,json=reactMessage,proto3,oneof"`
+}
+
 type ClientFrame_AdminAction struct {
 	// Administrative action: roles, overrides, invites, settings, moderation.
 	AdminAction *AdminAction `protobuf:"bytes,50,opt,name=admin_action,json=adminAction,proto3,oneof"`
@@ -326,6 +372,8 @@ func (*ClientFrame_SetNickname) isClientFrame_Payload() {}
 
 func (*ClientFrame_SetWatching) isClientFrame_Payload() {}
 
+func (*ClientFrame_SetChannelMusic) isClientFrame_Payload() {}
+
 func (*ClientFrame_RequestMediaCredentials) isClientFrame_Payload() {}
 
 func (*ClientFrame_ChatSend) isClientFrame_Payload() {}
@@ -337,6 +385,10 @@ func (*ClientFrame_DeleteMessage) isClientFrame_Payload() {}
 func (*ClientFrame_ChatHistory) isClientFrame_Payload() {}
 
 func (*ClientFrame_MarkRead) isClientFrame_Payload() {}
+
+func (*ClientFrame_SetTyping) isClientFrame_Payload() {}
+
+func (*ClientFrame_ReactMessage) isClientFrame_Payload() {}
 
 func (*ClientFrame_AdminAction) isClientFrame_Payload() {}
 
@@ -601,7 +653,7 @@ var File_rostalk_v1_protocol_proto protoreflect.FileDescriptor
 const file_rostalk_v1_protocol_proto_rawDesc = "" +
 	"\n" +
 	"\x19rostalk/v1/protocol.proto\x12\n" +
-	"rostalk.v1\x1a\x16rostalk/v1/admin.proto\x1a\x19rostalk/v1/channels.proto\x1a\x15rostalk/v1/chat.proto\x1a\x16rostalk/v1/error.proto\x1a\x17rostalk/v1/events.proto\x1a\x1arostalk/v1/handshake.proto\"\xb4\a\n" +
+	"rostalk.v1\x1a\x16rostalk/v1/admin.proto\x1a\x19rostalk/v1/channels.proto\x1a\x15rostalk/v1/chat.proto\x1a\x16rostalk/v1/error.proto\x1a\x17rostalk/v1/events.proto\x1a\x1arostalk/v1/handshake.proto\"\xf8\b\n" +
 	"\vClientFrame\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12)\n" +
@@ -612,13 +664,17 @@ const file_rostalk_v1_protocol_proto_rawDesc = "" +
 	"\rleave_channel\x18\x15 \x01(\v2\x18.rostalk.v1.LeaveChannelH\x00R\fleaveChannel\x12C\n" +
 	"\x0fset_voice_state\x18\x16 \x01(\v2\x19.rostalk.v1.SetVoiceStateH\x00R\rsetVoiceState\x12<\n" +
 	"\fset_nickname\x18\x17 \x01(\v2\x17.rostalk.v1.SetNicknameH\x00R\vsetNickname\x12<\n" +
-	"\fset_watching\x18\x18 \x01(\v2\x17.rostalk.v1.SetWatchingH\x00R\vsetWatching\x12a\n" +
+	"\fset_watching\x18\x18 \x01(\v2\x17.rostalk.v1.SetWatchingH\x00R\vsetWatching\x12I\n" +
+	"\x11set_channel_music\x18\x19 \x01(\v2\x1b.rostalk.v1.SetChannelMusicH\x00R\x0fsetChannelMusic\x12a\n" +
 	"\x19request_media_credentials\x18\x1e \x01(\v2#.rostalk.v1.RequestMediaCredentialsH\x00R\x17requestMediaCredentials\x123\n" +
 	"\tchat_send\x18( \x01(\v2\x14.rostalk.v1.ChatSendH\x00R\bchatSend\x12<\n" +
 	"\fedit_message\x18) \x01(\v2\x17.rostalk.v1.EditMessageH\x00R\veditMessage\x12B\n" +
 	"\x0edelete_message\x18* \x01(\v2\x19.rostalk.v1.DeleteMessageH\x00R\rdeleteMessage\x12C\n" +
 	"\fchat_history\x18+ \x01(\v2\x1e.rostalk.v1.ChatHistoryRequestH\x00R\vchatHistory\x123\n" +
-	"\tmark_read\x18, \x01(\v2\x14.rostalk.v1.MarkReadH\x00R\bmarkRead\x12<\n" +
+	"\tmark_read\x18, \x01(\v2\x14.rostalk.v1.MarkReadH\x00R\bmarkRead\x126\n" +
+	"\n" +
+	"set_typing\x18- \x01(\v2\x15.rostalk.v1.SetTypingH\x00R\tsetTyping\x12?\n" +
+	"\rreact_message\x18. \x01(\v2\x18.rostalk.v1.ReactMessageH\x00R\freactMessage\x12<\n" +
 	"\fadmin_action\x182 \x01(\v2\x17.rostalk.v1.AdminActionH\x00R\vadminActionB\t\n" +
 	"\apayload\"\x94\x04\n" +
 	"\vServerFrame\x12\x19\n" +
@@ -660,21 +716,24 @@ var file_rostalk_v1_protocol_proto_goTypes = []any{
 	(*SetVoiceState)(nil),           // 7: rostalk.v1.SetVoiceState
 	(*SetNickname)(nil),             // 8: rostalk.v1.SetNickname
 	(*SetWatching)(nil),             // 9: rostalk.v1.SetWatching
-	(*RequestMediaCredentials)(nil), // 10: rostalk.v1.RequestMediaCredentials
-	(*ChatSend)(nil),                // 11: rostalk.v1.ChatSend
-	(*EditMessage)(nil),             // 12: rostalk.v1.EditMessage
-	(*DeleteMessage)(nil),           // 13: rostalk.v1.DeleteMessage
-	(*ChatHistoryRequest)(nil),      // 14: rostalk.v1.ChatHistoryRequest
-	(*MarkRead)(nil),                // 15: rostalk.v1.MarkRead
-	(*AdminAction)(nil),             // 16: rostalk.v1.AdminAction
-	(*Error)(nil),                   // 17: rostalk.v1.Error
-	(*Challenge)(nil),               // 18: rostalk.v1.Challenge
-	(*Welcome)(nil),                 // 19: rostalk.v1.Welcome
-	(*MediaCredentials)(nil),        // 20: rostalk.v1.MediaCredentials
-	(*AdminResult)(nil),             // 21: rostalk.v1.AdminResult
-	(*Message)(nil),                 // 22: rostalk.v1.Message
-	(*ChatHistoryPage)(nil),         // 23: rostalk.v1.ChatHistoryPage
-	(*Event)(nil),                   // 24: rostalk.v1.Event
+	(*SetChannelMusic)(nil),         // 10: rostalk.v1.SetChannelMusic
+	(*RequestMediaCredentials)(nil), // 11: rostalk.v1.RequestMediaCredentials
+	(*ChatSend)(nil),                // 12: rostalk.v1.ChatSend
+	(*EditMessage)(nil),             // 13: rostalk.v1.EditMessage
+	(*DeleteMessage)(nil),           // 14: rostalk.v1.DeleteMessage
+	(*ChatHistoryRequest)(nil),      // 15: rostalk.v1.ChatHistoryRequest
+	(*MarkRead)(nil),                // 16: rostalk.v1.MarkRead
+	(*SetTyping)(nil),               // 17: rostalk.v1.SetTyping
+	(*ReactMessage)(nil),            // 18: rostalk.v1.ReactMessage
+	(*AdminAction)(nil),             // 19: rostalk.v1.AdminAction
+	(*Error)(nil),                   // 20: rostalk.v1.Error
+	(*Challenge)(nil),               // 21: rostalk.v1.Challenge
+	(*Welcome)(nil),                 // 22: rostalk.v1.Welcome
+	(*MediaCredentials)(nil),        // 23: rostalk.v1.MediaCredentials
+	(*AdminResult)(nil),             // 24: rostalk.v1.AdminResult
+	(*Message)(nil),                 // 25: rostalk.v1.Message
+	(*ChatHistoryPage)(nil),         // 26: rostalk.v1.ChatHistoryPage
+	(*Event)(nil),                   // 27: rostalk.v1.Event
 }
 var file_rostalk_v1_protocol_proto_depIdxs = []int32{
 	3,  // 0: rostalk.v1.ClientFrame.hello:type_name -> rostalk.v1.Hello
@@ -684,27 +743,30 @@ var file_rostalk_v1_protocol_proto_depIdxs = []int32{
 	7,  // 4: rostalk.v1.ClientFrame.set_voice_state:type_name -> rostalk.v1.SetVoiceState
 	8,  // 5: rostalk.v1.ClientFrame.set_nickname:type_name -> rostalk.v1.SetNickname
 	9,  // 6: rostalk.v1.ClientFrame.set_watching:type_name -> rostalk.v1.SetWatching
-	10, // 7: rostalk.v1.ClientFrame.request_media_credentials:type_name -> rostalk.v1.RequestMediaCredentials
-	11, // 8: rostalk.v1.ClientFrame.chat_send:type_name -> rostalk.v1.ChatSend
-	12, // 9: rostalk.v1.ClientFrame.edit_message:type_name -> rostalk.v1.EditMessage
-	13, // 10: rostalk.v1.ClientFrame.delete_message:type_name -> rostalk.v1.DeleteMessage
-	14, // 11: rostalk.v1.ClientFrame.chat_history:type_name -> rostalk.v1.ChatHistoryRequest
-	15, // 12: rostalk.v1.ClientFrame.mark_read:type_name -> rostalk.v1.MarkRead
-	16, // 13: rostalk.v1.ClientFrame.admin_action:type_name -> rostalk.v1.AdminAction
-	17, // 14: rostalk.v1.ServerFrame.error:type_name -> rostalk.v1.Error
-	2,  // 15: rostalk.v1.ServerFrame.ack:type_name -> rostalk.v1.Ack
-	18, // 16: rostalk.v1.ServerFrame.challenge:type_name -> rostalk.v1.Challenge
-	19, // 17: rostalk.v1.ServerFrame.welcome:type_name -> rostalk.v1.Welcome
-	20, // 18: rostalk.v1.ServerFrame.media_credentials:type_name -> rostalk.v1.MediaCredentials
-	21, // 19: rostalk.v1.ServerFrame.admin_result:type_name -> rostalk.v1.AdminResult
-	22, // 20: rostalk.v1.ServerFrame.message:type_name -> rostalk.v1.Message
-	23, // 21: rostalk.v1.ServerFrame.chat_history:type_name -> rostalk.v1.ChatHistoryPage
-	24, // 22: rostalk.v1.ServerFrame.event:type_name -> rostalk.v1.Event
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	10, // 7: rostalk.v1.ClientFrame.set_channel_music:type_name -> rostalk.v1.SetChannelMusic
+	11, // 8: rostalk.v1.ClientFrame.request_media_credentials:type_name -> rostalk.v1.RequestMediaCredentials
+	12, // 9: rostalk.v1.ClientFrame.chat_send:type_name -> rostalk.v1.ChatSend
+	13, // 10: rostalk.v1.ClientFrame.edit_message:type_name -> rostalk.v1.EditMessage
+	14, // 11: rostalk.v1.ClientFrame.delete_message:type_name -> rostalk.v1.DeleteMessage
+	15, // 12: rostalk.v1.ClientFrame.chat_history:type_name -> rostalk.v1.ChatHistoryRequest
+	16, // 13: rostalk.v1.ClientFrame.mark_read:type_name -> rostalk.v1.MarkRead
+	17, // 14: rostalk.v1.ClientFrame.set_typing:type_name -> rostalk.v1.SetTyping
+	18, // 15: rostalk.v1.ClientFrame.react_message:type_name -> rostalk.v1.ReactMessage
+	19, // 16: rostalk.v1.ClientFrame.admin_action:type_name -> rostalk.v1.AdminAction
+	20, // 17: rostalk.v1.ServerFrame.error:type_name -> rostalk.v1.Error
+	2,  // 18: rostalk.v1.ServerFrame.ack:type_name -> rostalk.v1.Ack
+	21, // 19: rostalk.v1.ServerFrame.challenge:type_name -> rostalk.v1.Challenge
+	22, // 20: rostalk.v1.ServerFrame.welcome:type_name -> rostalk.v1.Welcome
+	23, // 21: rostalk.v1.ServerFrame.media_credentials:type_name -> rostalk.v1.MediaCredentials
+	24, // 22: rostalk.v1.ServerFrame.admin_result:type_name -> rostalk.v1.AdminResult
+	25, // 23: rostalk.v1.ServerFrame.message:type_name -> rostalk.v1.Message
+	26, // 24: rostalk.v1.ServerFrame.chat_history:type_name -> rostalk.v1.ChatHistoryPage
+	27, // 25: rostalk.v1.ServerFrame.event:type_name -> rostalk.v1.Event
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_protocol_proto_init() }
@@ -726,12 +788,15 @@ func file_rostalk_v1_protocol_proto_init() {
 		(*ClientFrame_SetVoiceState)(nil),
 		(*ClientFrame_SetNickname)(nil),
 		(*ClientFrame_SetWatching)(nil),
+		(*ClientFrame_SetChannelMusic)(nil),
 		(*ClientFrame_RequestMediaCredentials)(nil),
 		(*ClientFrame_ChatSend)(nil),
 		(*ClientFrame_EditMessage)(nil),
 		(*ClientFrame_DeleteMessage)(nil),
 		(*ClientFrame_ChatHistory)(nil),
 		(*ClientFrame_MarkRead)(nil),
+		(*ClientFrame_SetTyping)(nil),
+		(*ClientFrame_ReactMessage)(nil),
 		(*ClientFrame_AdminAction)(nil),
 	}
 	file_rostalk_v1_protocol_proto_msgTypes[1].OneofWrappers = []any{

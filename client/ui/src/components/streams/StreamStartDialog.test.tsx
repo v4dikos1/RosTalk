@@ -65,6 +65,37 @@ describe("StreamStartDialog", () => {
     });
   });
 
+  it("tells about shared music and marks the share for the audio guard", async () => {
+    const state = structuredClone(fixtureState);
+    state.channels = state.channels.map((channel) =>
+      channel.id === 4
+        ? {
+            ...channel,
+            music: {
+              url: "https://soundcloud.com/artist/track",
+              startedBy: 2,
+              paused: false,
+              positionMs: 0,
+              revision: 1,
+            },
+          }
+        : channel,
+    );
+    useCoreStore.setState({ state, hydrated: true, pending: [], actionError: null });
+
+    render(
+      <StreamStartDialog open onOpenChange={() => {}} channelId={4} />,
+    );
+
+    expect(screen.getByTestId("stream-audio-hint")).toHaveTextContent(
+      /общая музыка/i,
+    );
+    await userEvent.click(screen.getByTestId("stream-start"));
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ sharedMusicActive: true }),
+    );
+  });
+
   it("keeps the experimental native mode off and unsupported outside the desktop shell", async () => {
     render(
       <StreamStartDialog open onOpenChange={() => {}} channelId={4} />,

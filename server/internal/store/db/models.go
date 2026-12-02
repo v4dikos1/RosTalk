@@ -107,6 +107,14 @@ type MessageMention struct {
 	UserID    int64
 }
 
+type MessageReaction struct {
+	MessageID int64
+	UserID    int64
+	Emoji     string
+	CreatedAt int64
+	Seq       sql.NullInt64
+}
+
 type NyDay struct {
 	Season      string
 	UserID      int64

@@ -21,6 +21,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
 	"github.com/v4dikos1/RosTalk/server/internal/chat"
 	"github.com/v4dikos1/RosTalk/server/internal/media"
+	"github.com/v4dikos1/RosTalk/server/internal/music"
 	"github.com/v4dikos1/RosTalk/server/internal/nickname"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -73,6 +74,10 @@ type Config struct {
 	// gif_enabled only when both are true. Nil means "not configured"; A3 wires
 	// it to the gifs service.
 	GIFConfigured func() bool
+	// Music is the shared-listening state of voice channels (stage P41). Nil
+	// creates an empty service; the server wiring shares one instance with the
+	// hub so ChannelUpdated always carries the current track.
+	Music *music.Service
 }
 
 // Plane is the authenticated control-plane request loop.
@@ -98,6 +103,11 @@ type Plane struct {
 	mediaURL   func() string
 	mediaGrace time.Duration
 	chat       *chat.Service
+	// music is the shared-listening state (stage P41). It has its own lock and
+	// never calls back into the hub, so the hub and Snapshot may read it while
+	// the hub lock is held.
+	music        *music.Service
+	musicLimiter *music.Limiter
 
 	// mediaMu guards muted, deafened and removals. It is never taken while the
 	// hub lock is held: media calls may block, and the hub must stay
@@ -154,6 +164,10 @@ func New(cfg Config) (*Plane, error) {
 	if gifConfigured == nil {
 		gifConfigured = func() bool { return false }
 	}
+	musicService := cfg.Music
+	if musicService == nil {
+		musicService = music.New(music.Config{})
+	}
 	return &Plane{
 		store:            cfg.Store,
 		channels:         cfg.Channels,
@@ -172,6 +186,8 @@ func New(cfg Config) (*Plane, error) {
 		mediaURL:         mediaURL,
 		mediaGrace:       grace,
 		chat:             cfg.Chat,
+		music:            musicService,
+		musicLimiter:     music.NewLimiter(music.DefaultRequestLimit, music.DefaultRequestWindow, now),
 		muted:            make(map[int64]struct{}),
 		deafened:         make(map[int64]struct{}),
 		removals:         make(map[int64]*time.Timer),
@@ -367,7 +383,7 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 			continue
 		}
 		visibleChannels[channelID] = true
-		snapshotChannels = append(snapshotChannels, channel.Proto(counts[channelID]))
+		snapshotChannels = append(snapshotChannels, p.channelProto(channel, counts[channelID]))
 		channelPermissions = append(channelPermissions, &rostalkv1.ChannelPermissions{
 			ChannelId: channelID,
 			Effective: &rostalkv1.PermissionSet{Permissions: p.roles.ChannelPermissions(userID, channelID)},
@@ -397,6 +413,10 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 		MaxAttachmentBytes: uint64(settings.MaxAttachmentBytesOrDefault()),
 		IconHash:           settings.ServerIconHash,
 		GifEnabled:         p.gifEnabled(settings),
+		// Stage P39 capabilities. Typing and reactions are implemented
+		// (A4, A5).
+		ChatTyping:    true,
+		ChatReactions: true,
 	}
 
 	roleList := p.roles.Roles()
@@ -427,6 +447,16 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 		Unread:  &rostalkv1.UnreadState{Conversations: unreadProtos},
 		Members: members,
 	}
+}
+
+// channelProto builds the wire form of a channel with its user count and the
+// current shared track (stage P41). Every Channel the control plane sends goes
+// through here, so a ChannelUpdated for a settings change or a move cannot
+// erase a track that is still playing.
+func (p *Plane) channelProto(channel channels.Channel, userCount uint32) *rostalkv1.Channel {
+	proto := channel.Proto(userCount)
+	proto.Music = p.music.ChannelMusic(uint64(channel.ID))
+	return proto
 }
 
 // visibleMembers finishes the roster with the online set: a member hidden only
@@ -490,6 +520,7 @@ func (p *Plane) disconnect(session *state.Session) {
 	p.removeEmptyTemporary(emptied)
 	p.forgetIdleChannelState(session.UserID())
 	p.clearModerationFlags(session.UserID())
+	p.musicLimiter.Forget(session.UserID())
 	p.scheduleMediaRemoval(session.UserID(), session.ChannelID())
 
 	// Serve has no request context left here. The write is short and bounded by
@@ -547,13 +578,16 @@ func (p *Plane) handle(ctx context.Context, session *state.Session, frame *rosta
 		p.handleSetVoiceState(session, requestID, payload.SetVoiceState)
 	case *rostalkv1.ClientFrame_SetWatching:
 		p.handleSetWatching(session, requestID, payload.SetWatching)
+	case *rostalkv1.ClientFrame_SetChannelMusic:
+		p.handleSetChannelMusic(session, requestID, payload.SetChannelMusic)
 	case *rostalkv1.ClientFrame_SetNickname:
 		p.handleSetNickname(ctx, session, requestID, payload.SetNickname)
 	case *rostalkv1.ClientFrame_RequestMediaCredentials:
 		p.handleRequestMediaCredentials(session, requestID, payload.RequestMediaCredentials)
 	case *rostalkv1.ClientFrame_ChatSend, *rostalkv1.ClientFrame_EditMessage,
 		*rostalkv1.ClientFrame_DeleteMessage, *rostalkv1.ClientFrame_ChatHistory,
-		*rostalkv1.ClientFrame_MarkRead:
+		*rostalkv1.ClientFrame_MarkRead, *rostalkv1.ClientFrame_SetTyping,
+		*rostalkv1.ClientFrame_ReactMessage:
 		// Chat is wired in production and in the chat tests; the control-plane
 		// unit tests that predate stage 4.1 run without it.
 		if p.chat == nil {
@@ -572,6 +606,10 @@ func (p *Plane) handle(ctx context.Context, session *state.Session, frame *rosta
 			p.handleChatHistory(ctx, session, requestID, chatPayload.ChatHistory)
 		case *rostalkv1.ClientFrame_MarkRead:
 			p.handleMarkRead(ctx, session, requestID, chatPayload.MarkRead)
+		case *rostalkv1.ClientFrame_SetTyping:
+			p.handleSetTyping(ctx, session, requestID, chatPayload.SetTyping)
+		case *rostalkv1.ClientFrame_ReactMessage:
+			p.handleReactMessage(ctx, session, requestID, chatPayload.ReactMessage)
 		}
 	case *rostalkv1.ClientFrame_AdminAction:
 		p.handleAdmin(ctx, session, requestID, payload.AdminAction)
@@ -776,6 +814,116 @@ func (p *Plane) handleSetWatching(session *state.Session, requestID uint64, req 
 		return
 	}
 	p.replyAck(session, requestID)
+}
+
+// handleSetChannelMusic applies one shared-listening action (stage P41). The
+// server is the authority: the caller must sit in a normal voice channel, the
+// action is rate limited per session, and only the starter or a moderator may
+// change a track that is already playing. The URL is never logged and never
+// echoed in an error message.
+func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, req *rostalkv1.SetChannelMusic) {
+	if !p.hub.IsCurrent(session) {
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_UNAUTHENTICATED,
+			"this session was replaced by a newer connection")
+		return
+	}
+	if !p.musicLimiter.Allow(session.UserID()) {
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_RATE_LIMITED,
+			"too many shared-listening requests")
+		return
+	}
+	channelID := session.ChannelID()
+	if channelID == 0 || p.channelIsAFK(channelID) {
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED,
+			"shared listening is not available in this channel")
+		return
+	}
+
+	actor := music.Actor{
+		UserID:    session.UserID(),
+		Moderator: p.roles.Can(session.UserID(), rostalkv1.Permission_PERMISSION_MUTE_MEMBERS, channelID),
+	}
+	var action string
+	var err error
+	switch payload := req.GetAction().(type) {
+	case *rostalkv1.SetChannelMusic_Start:
+		action = "start"
+		// A screen share that publishes the unfiltered WebView system audio
+		// would carry the widget playback back to its viewers (stage P41).
+		// Refuse the start until the streamer turns that audio off.
+		if p.hub.ChannelHasSystemAudio(channelID) {
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
+				"stop the screen-share system audio before starting shared listening")
+			return
+		}
+		if !p.roles.Can(session.UserID(), rostalkv1.Permission_PERMISSION_STREAM, channelID) {
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED,
+				"you may not start shared listening in this channel")
+			return
+		}
+		link, parseErr := music.ParseTrackURL(payload.Start.GetUrl())
+		if parseErr != nil {
+			if errors.Is(parseErr, music.ErrPrivateURL) {
+				p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+					"Приватные ссылки не поддерживаются")
+				return
+			}
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+				"paste a full SoundCloud track link; short links, sets and profiles are not supported")
+			return
+		}
+		err = p.music.Start(channelID, actor, link, payload.Start.GetPositionMs())
+	case *rostalkv1.SetChannelMusic_Pause:
+		action = "pause"
+		err = p.music.Pause(channelID, actor)
+	case *rostalkv1.SetChannelMusic_Resume:
+		action = "resume"
+		err = p.music.Resume(channelID, actor)
+	case *rostalkv1.SetChannelMusic_Seek:
+		action = "seek"
+		err = p.music.Seek(channelID, actor, payload.Seek.GetPositionMs())
+	case *rostalkv1.SetChannelMusic_Stop:
+		action = "stop"
+		err = p.music.Stop(channelID, actor, stopReason(payload.Stop.GetReason()))
+	default:
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"set_channel_music needs exactly one action")
+		return
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, music.ErrNoChannel), errors.Is(err, music.ErrForbidden):
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED,
+				"you may not change the shared track")
+		case errors.Is(err, music.ErrNoTrack), errors.Is(err, music.ErrConflict):
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
+				"the shared track cannot be changed right now")
+		default:
+			p.logger.Error("shared listening failed",
+				"channel_id", channelID, "user_id", session.UserID(), "action", action, "error", err)
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INTERNAL,
+				"could not change the shared track")
+		}
+		return
+	}
+
+	p.hub.BroadcastChannelUpdated(channelID)
+	p.logger.Info("shared listening changed",
+		"channel_id", channelID, "user_id", session.UserID(), "action", action)
+	p.replyAck(session, requestID)
+}
+
+// stopReason maps the wire reason to the state machine. An unset or unknown
+// reason is a normal stop, which both the starter and a moderator may send.
+func stopReason(reason rostalkv1.MusicStopReason) music.StopReason {
+	switch reason {
+	case rostalkv1.MusicStopReason_MUSIC_STOP_REASON_FINISHED:
+		return music.StopFinished
+	case rostalkv1.MusicStopReason_MUSIC_STOP_REASON_FAILED:
+		return music.StopFailed
+	default:
+		return music.StopStopped
+	}
 }
 
 func (p *Plane) handleSetNickname(ctx context.Context, session *state.Session, requestID uint64, req *rostalkv1.SetNickname) {
@@ -1220,7 +1368,7 @@ func (p *Plane) CreateChannel(ctx context.Context, params channels.CreateParams)
 	}
 	p.hub.Broadcast(&rostalkv1.Event{
 		Payload: &rostalkv1.Event_ChannelCreated{ChannelCreated: &rostalkv1.ChannelCreated{
-			Channel: channel.Proto(0),
+			Channel: p.channelProto(channel, 0),
 		}},
 	})
 	p.broadcastAllChannelsUpdated()
@@ -1337,6 +1485,8 @@ func (p *Plane) DeleteChannel(ctx context.Context, id int64) error {
 	ids := make([]uint64, 0, len(removed))
 	for _, removedID := range removed {
 		ids = append(ids, uint64(removedID))
+		// Shared listening ends with the channel (stage P41).
+		p.music.Clear(uint64(removedID))
 	}
 	// Nothing should be occupied after the check above; this covers a user who
 	// joined between the check and the delete.

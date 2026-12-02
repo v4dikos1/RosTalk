@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake SoundCloud player</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #121212;
+      }
+
+      #player {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 166px;
+        color: #f2f2f2;
+        font: 13px system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="player" data-testid="fake-soundcloud-player">
+      Fake SoundCloud player
+    </div>
+    <script src="https://w.soundcloud.com/player/api.js"></script>
+  </body>
+</html>

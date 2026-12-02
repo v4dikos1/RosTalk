@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
+import { coreApi } from "@/core";
 import type { AttachmentView, MessageView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { MAX_COPY_IMAGE_BYTES, MAX_COPY_IMAGE_PIXELS } from "@/lib/chat";
@@ -11,6 +12,26 @@ import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 
 import { MessageItem } from "./MessageItem";
+
+// TanStack Virtual needs DOM layout, which jsdom does not provide. The emoji
+// picker in the message toolbar mounts a virtualizer; the mock renders the
+// first rows so a pick is testable (the real windowing is a browser concern).
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({ count }: { count: number }) => {
+    const rows = Math.min(count, 8);
+    return {
+      getTotalSize: () => count * 26,
+      getVirtualItems: () =>
+        Array.from({ length: rows }, (_, index) => ({
+          index,
+          key: index,
+          start: index * 26,
+        })),
+      scrollToIndex: vi.fn(),
+      scrollToOffset: vi.fn(),
+    };
+  },
+}));
 
 const proxy = { baseUrl: "http://127.0.0.1:9", token: "proxy-token" };
 
@@ -57,9 +78,19 @@ function messageItem(
   authorColor: string | null = null,
   overrides: Partial<MessageView> = {},
 ) {
+  const view = message(attachments, senderId);
+  Object.assign(view, overrides);
+  return messageViewItem(view, proxyValue, authorColor);
+}
+
+function messageViewItem(
+  view: MessageView,
+  proxyValue: typeof proxy = proxy,
+  authorColor: string | null = null,
+) {
   return (
     <MessageItem
-      message={{ ...message(attachments, senderId), ...overrides }}
+      message={view}
       selfUserId={1}
       authorColor={authorColor}
       authorAvatarHash=""
@@ -608,5 +639,123 @@ describe("MessageItem body mentions", () => {
     expect(
       screen.queryByRole("button", { name: "@Anya" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers to play a SoundCloud link in the caller's voice room", () => {
+    useCoreStore.setState({ state: structuredClone(fixtureState) });
+    useAppStore.setState({ musicDialogOpen: false, musicDialogUrl: null });
+
+    render(
+      messageItem([], 2, proxy, null, {
+        body: "включаем https://soundcloud.com/artist/track",
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId("message-start-music"));
+    expect(useAppStore.getState().musicDialogOpen).toBe(true);
+    expect(useAppStore.getState().musicDialogUrl).toBe(
+      "https://soundcloud.com/artist/track",
+    );
+  });
+});
+
+describe("MessageItem reactions", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    void i18n.changeLanguage("ru");
+    useCoreStore.setState({
+      state: structuredClone(fixtureState),
+      hydrated: true,
+      pending: [],
+      actionError: null,
+      actionContext: null,
+    });
+    vi.spyOn(coreApi, "reactMessage").mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function renderWith(
+    reactions: MessageView["reactions"],
+    overrides: Partial<MessageView> = {},
+  ) {
+    const view = message([], 2);
+    Object.assign(view, overrides, { reactions });
+    return render(messageViewItem(view));
+  }
+
+  it("renders counts and marks own reaction pressed", () => {
+    renderWith([
+      { emoji: "👍", count: 2, userIds: [1, 3] },
+      { emoji: "🔥", count: 1, userIds: [2] },
+    ]);
+
+    const mine = screen.getByTestId("reaction-chip-👍");
+    expect(mine).toHaveAttribute("aria-pressed", "true");
+    expect(within(mine).getByTestId("reaction-count")).toHaveTextContent("2");
+    expect(screen.getByTestId("reaction-chip-🔥")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("toggles own reaction from the chip", async () => {
+    const reactMessage = vi.mocked(coreApi.reactMessage);
+    renderWith([{ emoji: "👍", count: 2, userIds: [1, 2] }]);
+
+    fireEvent.click(screen.getByTestId("reaction-chip-👍"));
+
+    await waitFor(() =>
+      expect(reactMessage).toHaveBeenCalledWith(1, "👍", false),
+    );
+  });
+
+  it("adds from the picker", async () => {
+    const reactMessage = vi.mocked(coreApi.reactMessage);
+    const user = userEvent.setup();
+    renderWith([]);
+
+    await user.click(screen.getByTestId("message-add-reaction"));
+    const search = await screen.findByTestId("emoji-search");
+    await user.type(search, "кот");
+    await user.click(await screen.findByTestId("emoji-🐱"));
+
+    await waitFor(() =>
+      expect(reactMessage).toHaveBeenCalledWith(1, "🐱", true),
+    );
+  });
+
+  it("lists who reacted in the tooltip", () => {
+    renderWith([{ emoji: "👍", count: 3, userIds: [2, 3, 1] }]);
+
+    const title =
+      screen.getByTestId("reaction-chip-👍").getAttribute("title") ?? "";
+    expect(title).toContain("Anya");
+    expect(title).toContain("Maxim");
+    expect(title).toContain("вы");
+  });
+
+  it("hides reactions on an old server", () => {
+    const state = structuredClone(fixtureState);
+    state.server = { ...state.server!, chatReactions: false };
+    useCoreStore.setState({ state, hydrated: true, pending: [] });
+
+    renderWith([{ emoji: "👍", count: 1, userIds: [2] }]);
+
+    expect(screen.queryByTestId("message-reactions")).toBeNull();
+    expect(screen.queryByTestId("message-add-reaction")).toBeNull();
+  });
+
+  it("disables chips while offline", () => {
+    const state = structuredClone(fixtureState);
+    state.connection = "disconnected";
+    useCoreStore.setState({ state, hydrated: true, pending: [] });
+
+    renderWith([{ emoji: "👍", count: 1, userIds: [2] }]);
+
+    expect(screen.getByTestId("reaction-chip-👍")).toBeDisabled();
+    expect(screen.getByTestId("message-add-reaction")).toBeDisabled();
   });
 });

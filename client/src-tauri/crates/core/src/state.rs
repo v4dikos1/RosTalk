@@ -162,7 +162,20 @@ impl StateStore {
                 Some(StateDelta::ChannelCreated(view))
             }
             proto::event::Payload::ChannelUpdated(updated) => {
-                let view = model::channel_view(updated.channel.as_ref()?);
+                let mut view = model::channel_view(updated.channel.as_ref()?);
+                // Several actions (pause, seek, resume) may be in flight at
+                // once; only the newest shared track wins, while the rest of
+                // the channel updates normally (stage P41).
+                let music = {
+                    let current = self
+                        .state
+                        .channels
+                        .iter()
+                        .find(|channel| channel.id == view.id)
+                        .and_then(|channel| channel.music.as_ref());
+                    model::accept_channel_music(current, view.music)
+                };
+                view.music = music;
                 self.upsert_channel(view.clone());
                 Some(StateDelta::ChannelUpdated(view))
             }
@@ -207,6 +220,30 @@ impl StateStore {
                     channel_id: message.channel_id,
                     sender_id: message.sender_id,
                     recipient_id: message.recipient_id,
+                }))
+            }
+            proto::event::Payload::TypingUpdated(typing) => {
+                // Typing is advisory: the core carries the frame's expiry and
+                // never stores the indicator. A delta lets the UI (P39 A8)
+                // replace its per-user timer for this conversation.
+                Some(StateDelta::TypingUpdated(model::TypingView {
+                    user_id: typing.user_id,
+                    channel_id: typing.channel_id,
+                    peer_user_id: typing.peer_user_id,
+                    typing: typing.typing,
+                    expires_in_ms: typing.expires_in_ms,
+                }))
+            }
+            proto::event::Payload::ReactionsUpdated(updated) => {
+                // The event carries the complete list, so the delta is a
+                // replacement, not a patch. A duplicate event is harmless: it
+                // produces the same delta, and the UI applies it again.
+                Some(StateDelta::ReactionsUpdated(model::ReactionsDelta {
+                    message_id: updated.message_id,
+                    channel_id: updated.channel_id,
+                    sender_id: updated.sender_id,
+                    recipient_id: updated.recipient_id,
+                    reactions: updated.reactions.iter().map(model::reaction_view).collect(),
                 }))
             }
             proto::event::Payload::UnreadUpdated(updated) => {
@@ -749,6 +786,7 @@ mod tests {
                 max_attachment_bytes: 25 << 20,
                 icon_hash: String::new(),
                 gif_enabled: false,
+                ..Default::default()
             }),
             roles: vec![proto::Role {
                 id: 1,
@@ -1271,6 +1309,65 @@ mod tests {
     }
 
     #[test]
+    fn channel_music_applies_and_ignores_a_stale_revision() {
+        let mut store = store();
+        let update = |revision: u64, url: &str| proto::Event {
+            payload: Some(proto::event::Payload::ChannelUpdated(
+                proto::ChannelUpdated {
+                    channel: Some(proto::Channel {
+                        id: 1,
+                        parent_id: 0,
+                        position: 0,
+                        name: "Lobby".to_owned(),
+                        kind: proto::ChannelKind::Voice as i32,
+                        music: Some(proto::ChannelMusic {
+                            url: url.to_owned(),
+                            started_by: 20,
+                            paused: false,
+                            position_ms: 1_000 * revision,
+                            revision,
+                        }),
+                        ..Default::default()
+                    }),
+                },
+            )),
+        };
+
+        store.apply_event(&update(2, "https://soundcloud.com/artist/two"));
+        let music = store.state().channels[0].music.clone().expect("track");
+        assert_eq!(music.revision, 2);
+        assert_eq!(music.url, "https://soundcloud.com/artist/two");
+
+        // A reply that arrives after a newer action must not rewind the track.
+        store.apply_event(&update(1, "https://soundcloud.com/artist/one"));
+        let music = store.state().channels[0].music.clone().expect("track");
+        assert_eq!(music.revision, 2);
+        assert_eq!(music.url, "https://soundcloud.com/artist/two");
+
+        store.apply_event(&update(3, "https://soundcloud.com/artist/three"));
+        let music = store.state().channels[0].music.clone().expect("track");
+        assert_eq!(music.revision, 3);
+        assert_eq!(music.url, "https://soundcloud.com/artist/three");
+
+        // A stop is a channel update without the field and clears the state.
+        store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::ChannelUpdated(
+                proto::ChannelUpdated {
+                    channel: Some(proto::Channel {
+                        id: 1,
+                        parent_id: 0,
+                        position: 0,
+                        name: "Lobby".to_owned(),
+                        kind: proto::ChannelKind::Voice as i32,
+                        ..Default::default()
+                    }),
+                },
+            )),
+        });
+        assert!(store.state().channels[0].music.is_none());
+    }
+
+    #[test]
     fn clear_session_keeps_bookmarks() {
         let mut store = store();
         store.set_bookmarks(vec![bookmark()]);
@@ -1321,6 +1418,8 @@ mod tests {
             max_attachment_bytes: 25 << 20,
             icon_hash: String::new(),
             gif_enabled: false,
+            chat_typing: false,
+            chat_reactions: false,
         }
     }
 
@@ -1575,6 +1674,156 @@ mod tests {
                 .iter()
                 .any(|item| item.channel_id == 6 && item.peer_user_id == 0),
             "a different channel keeps its own counter"
+        );
+    }
+
+    fn reaction(emoji: &str, count: u32, users: Vec<u64>) -> proto::Reaction {
+        proto::Reaction {
+            emoji: emoji.to_owned(),
+            count,
+            user_ids: users,
+        }
+    }
+
+    fn reactions_event(
+        message_id: u64,
+        sender_id: u64,
+        reactions: Vec<proto::Reaction>,
+    ) -> proto::Event {
+        proto::Event {
+            payload: Some(proto::event::Payload::ReactionsUpdated(
+                proto::ReactionsUpdated {
+                    message_id,
+                    channel_id: 3,
+                    sender_id,
+                    recipient_id: 0,
+                    reactions,
+                },
+            )),
+        }
+    }
+
+    #[test]
+    fn typing_event_becomes_delta() {
+        let mut store = store();
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::TypingUpdated(proto::TypingUpdated {
+                user_id: 20,
+                channel_id: 3,
+                peer_user_id: 0,
+                typing: true,
+                expires_in_ms: 6000,
+            })),
+        });
+        assert_eq!(
+            delta,
+            Some(StateDelta::TypingUpdated(model::TypingView {
+                user_id: 20,
+                channel_id: 3,
+                peer_user_id: 0,
+                typing: true,
+                expires_in_ms: 6000,
+            }))
+        );
+
+        // A direct message carries the typist as the peer of the recipient.
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::TypingUpdated(proto::TypingUpdated {
+                user_id: 21,
+                channel_id: 0,
+                peer_user_id: 21,
+                typing: false,
+                expires_in_ms: 6000,
+            })),
+        });
+        let Some(StateDelta::TypingUpdated(view)) = delta else {
+            panic!("typing event did not become a delta");
+        };
+        assert_eq!(view.channel_id, 0);
+        assert_eq!(view.peer_user_id, 21);
+        assert!(!view.typing);
+    }
+
+    #[test]
+    fn reactions_event_replaces_list() {
+        let mut store = store();
+        let first = reactions_event(40, 20, vec![reaction("👍", 1, vec![21])]);
+        let delta = store.apply_event(&first).expect("first reaction delta");
+        let StateDelta::ReactionsUpdated(view) = &delta else {
+            panic!("reactions event did not become a delta");
+        };
+        assert_eq!(view.message_id, 40);
+        assert_eq!(view.reactions.len(), 1);
+        assert_eq!(view.reactions[0].emoji, "👍");
+        assert_eq!(view.reactions[0].count, 1);
+
+        // The second event is the whole new list: the thumb keeps its user and
+        // gains one, and an emoji the client has never seen arrives untouched.
+        let second = reactions_event(
+            40,
+            20,
+            vec![reaction("👍", 2, vec![21, 22]), reaction("🦄", 1, vec![23])],
+        );
+        let delta = store.apply_event(&second).expect("replacement delta");
+        let StateDelta::ReactionsUpdated(view) = &delta else {
+            panic!("reactions event did not become a delta");
+        };
+        assert_eq!(view.reactions.len(), 2);
+        assert_eq!(view.reactions[0].count, 2);
+        assert_eq!(view.reactions[0].user_ids, vec![21, 22]);
+        assert_eq!(view.reactions[1].emoji, "🦄");
+
+        // The same event again produces the same delta; the core is a mirror
+        // without reaction state, so a duplicate cannot accumulate counts.
+        let repeated = store.apply_event(&second).expect("duplicate delta");
+        assert_eq!(repeated, delta);
+
+        // A removal is another full replacement: the unicorn disappears and the
+        // thumb loses a user, without a merge with the previous list.
+        let removed = store
+            .apply_event(&reactions_event(40, 20, vec![reaction("👍", 1, vec![21])]))
+            .expect("removal delta");
+        let StateDelta::ReactionsUpdated(view) = &removed else {
+            panic!("removal did not become a delta");
+        };
+        assert_eq!(view.reactions.len(), 1);
+        assert_eq!(view.reactions[0].count, 1);
+        assert_eq!(view.reactions[0].user_ids, vec![21]);
+    }
+
+    #[test]
+    fn unknown_event_is_ignored() {
+        // An event the wire left empty (a newer server variant an older client
+        // cannot parse) changes nothing and emits nothing.
+        let mut store = store();
+        assert_eq!(store.apply_event(&proto::Event { payload: None }), None);
+    }
+
+    #[test]
+    fn deleting_a_message_identifies_it_for_reaction_cleanup() {
+        // Reactions live in the UI cache (A9); the delete delta must carry the
+        // id so the cache can drop the entry and its reaction list together.
+        let mut store = store();
+        let delta = store.apply_event(&proto::Event {
+            payload: Some(proto::event::Payload::MessageDeleted(
+                proto::MessageDeleted {
+                    message: Some(proto::Message {
+                        id: 40,
+                        channel_id: 3,
+                        sender_id: 20,
+                        ..Default::default()
+                    }),
+                },
+            )),
+        });
+        assert_eq!(
+            delta,
+            Some(StateDelta::MessageDeleted(model::MessageDeletedDelta {
+                message_id: 40,
+                channel_id: 3,
+                sender_id: 20,
+                recipient_id: 0,
+            }))
         );
     }
 }

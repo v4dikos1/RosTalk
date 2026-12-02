@@ -45,6 +45,13 @@ export function StreamStartDialog({
 }: StreamStartDialogProps) {
   const { t } = useTranslation();
   const permissions = useCoreStore((core) => core.state?.permissions);
+  // Shared playback runs in this client's WebView, so the unfiltered system
+  // audio would retransmit it (stage P41).
+  const sharedMusicActive = useCoreStore((core) =>
+    (core.state?.channels ?? []).some(
+      (channel) => channel.id === channelId && channel.music !== null,
+    ),
+  );
   const error = useStreamStore((stream) => stream.error);
   const streaming = useStreamStore((stream) => stream.local.streaming);
   const nativeStatus = useStreamStore((stream) => stream.local.nativeStatus);
@@ -176,7 +183,12 @@ export function StreamStartDialog({
   const submit = async (useNative = native) => {
     setBusy(true);
     try {
-      await start({ preset, includeAudio: audio, native: useNative });
+      await start({
+        preset,
+        includeAudio: audio,
+        native: useNative,
+        ...(sharedMusicActive ? { sharedMusicActive } : {}),
+      });
     } finally {
       setBusy(false);
     }
@@ -278,18 +290,20 @@ export function StreamStartDialog({
                 data-testid="stream-audio-hint"
                 className={cn(
                   "block text-[11px]",
-                  coreAudio === "no" && isDesktop && audio
+                  (coreAudio === "no" || sharedMusicActive) && isDesktop && audio
                     ? "text-warning"
                     : "text-faint",
                 )}
               >
-                {coreAudio === "checking"
-                  ? t("streams.computerAudioChecking")
-                  : coreAudio === "yes"
-                    ? t("streams.computerAudioHint")
-                    : isDesktop
-                      ? t("streams.systemAudioFallback")
-                      : t("streams.systemAudioHint")}
+                {sharedMusicActive && coreAudio !== "yes"
+                  ? t("streams.sharedMusicAudio")
+                  : coreAudio === "checking"
+                    ? t("streams.computerAudioChecking")
+                    : coreAudio === "yes"
+                      ? t("streams.computerAudioHint")
+                      : isDesktop
+                        ? t("streams.systemAudioFallback")
+                        : t("streams.systemAudioHint")}
               </span>
             </span>
             <Switch

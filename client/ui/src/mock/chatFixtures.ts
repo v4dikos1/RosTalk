@@ -125,11 +125,12 @@ export function fixtureAttachmentUrl(id: number): string {
 
 /**
  * Long read-only history for scroll checks: `?fixtures=1&longChat=1` appends
- * forty messages to the open conversation. Only the browser preview and
+ * forty messages to the open conversation, `longChat=450` appends that many
+ * (used to cross the 400-message cache cap). Only the browser preview and
  * Playwright read this; the desktop client never loads the fixture adapter.
  */
-function fixtureLongMessages(target: ChatTarget): MessageView[] {
-  return Array.from({ length: 40 }, (_, index) => ({
+function fixtureLongMessages(target: ChatTarget, count: number): MessageView[] {
+  return Array.from({ length: count }, (_, index) => ({
     id: 9_000 + index,
     channelId: target.kind === "channel" ? target.channelId : 0,
     senderId: index % 2 === 0 ? 2 : 1,
@@ -143,9 +144,20 @@ function fixtureLongMessages(target: ChatTarget): MessageView[] {
   }));
 }
 
-const longChat =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("longChat") === "1";
+/** `longChat` absent (0) or its message count; any value ≤ 1 means the default 40. */
+function longChatCount(): number {
+  if (typeof window === "undefined") {
+    return 0;
+  }
+  const raw = new URLSearchParams(window.location.search).get("longChat");
+  if (raw === null) {
+    return 0;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 1 ? parsed : 40;
+}
+
+const longChat = longChatCount();
 
 /** Chat history for the fixture adapter: no network and no server. */
 export function fixtureChatHistory(
@@ -164,8 +176,8 @@ export function fixtureChatHistory(
         (message.senderId === target.peerId ||
           message.recipientId === target.peerId),
   );
-  if (longChat) {
-    all.push(...fixtureLongMessages(target));
+  if (longChat > 0) {
+    all.push(...fixtureLongMessages(target, longChat));
   }
   all.sort((a, b) => a.id - b.id);
   const before = cursor ? Number(cursor) : Number.MAX_SAFE_INTEGER;

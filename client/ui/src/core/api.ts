@@ -37,6 +37,39 @@ export type ChannelKindView = "voice" | "text";
 /** Per-channel Opus/APM preset. */
 export type VoiceProfileView = "voice" | "voiceHq" | "music";
 
+/** Shared SoundCloud track of one voice channel (stage P41). */
+export interface ChannelMusicView {
+  /** Canonical `https://soundcloud.com/<user>/<track>` link. */
+  url: string;
+  /** User id of the participant who started the track. */
+  startedBy: number;
+  paused: boolean;
+  /** Position at the moment the server built the frame, milliseconds. */
+  positionMs: number;
+  /**
+   * Monotonic revision of the shared track. A delta whose revision is not newer
+   * than the one already held is stale and must be ignored.
+   */
+  revision: number;
+}
+
+/** Action requested through `setChannelMusic` (stage P41). */
+export type ChannelMusicAction = "start" | "pause" | "resume" | "seek" | "stop";
+
+/** Why a shared track stopped (stage P41). */
+export type MusicStopReason = "stopped" | "finished" | "failed";
+
+/**
+ * One `setChannelMusic` request. `url` is used by `start`, `positionMs` by
+ * `start`, `pause`, `resume` and `seek`, and `reason` by `stop`.
+ */
+export interface ChannelMusicRequest {
+  action: ChannelMusicAction;
+  url?: string;
+  positionMs?: number;
+  reason?: MusicStopReason;
+}
+
 /** Failure categories of the core itself. */
 export type CoreErrorCode =
   | "invalidLink"
@@ -124,6 +157,10 @@ export interface ServerView {
   iconHash: string;
   /** The server's GIF catalogue is on and has a usable key (P37). */
   gifEnabled: boolean;
+  /** The server relays typing indicators (P39); older cores omit it. */
+  chatTyping?: boolean;
+  /** The server stores and relays reactions (P39); older cores omit it. */
+  chatReactions?: boolean;
 }
 
 export interface ChannelView {
@@ -141,6 +178,8 @@ export interface ChannelView {
   voiceProfile: VoiceProfileView;
   /** Server's idle channel: its occupants are muted by the server (ADR 0009). */
   afk: boolean;
+  /** Shared track of the channel (stage P41); `null` when nothing plays. */
+  music: ChannelMusicView | null;
 }
 
 export interface VoiceStateView {
@@ -161,6 +200,8 @@ export interface UserView {
   channelId: number;
   voice: VoiceStateView;
   streaming: boolean;
+  /** True while this user's share publishes the unfiltered system-audio fallback. */
+  streamSystemAudio: boolean;
   /**
    * Screen shares this user watches, by streamer id (stage P12). Only live
    * shares of the same voice channel appear here; the server clears the list
@@ -227,6 +268,19 @@ export interface MessageView {
   editedAtUnixMs: number;
   attachments: AttachmentView[];
   mentionUserIds: number[];
+  /**
+   * Reactions in first-use order (P39). Older cores omit the field; history
+   * normalisation uses `reactions ?? []`.
+   */
+  reactions?: ReactionView[];
+}
+
+/** One emoji reaction with the users who chose it (P39). */
+export interface ReactionView {
+  emoji: string;
+  /** Authoritative count; `userIds` may be truncated to 100. */
+  count: number;
+  userIds: number[];
 }
 
 /** Unread and mention counters of one conversation. */
@@ -252,6 +306,12 @@ export type ChatTarget =
 export interface ChatProxyView {
   baseUrl: string;
   token: string;
+  /**
+   * Fixture-only override for the token-free music host page. The desktop core
+   * serves it under `baseUrl`; the browser gallery has no loopback proxy and
+   * points this at a Playwright route instead. Never set by the Rust core.
+   */
+  musicHostUrl?: string | null;
 }
 
 /**
@@ -441,6 +501,28 @@ export interface ResetDelta {
   clientVersion: string;
 }
 
+/** Somebody started or stopped typing in a conversation (P39). */
+export interface TypingView {
+  userId: number;
+  /** Channel conversation, 0 for a direct message. */
+  channelId: number;
+  /** Direct message: the other participant as seen by the recipient. */
+  peerUserId: number;
+  typing: boolean;
+  /** The UI drops the indicator after this, even without a stop event. */
+  expiresInMs: number;
+}
+
+/** The complete reaction list of one message (P39). */
+export interface ReactionsDelta {
+  messageId: number;
+  channelId: number;
+  senderId: number;
+  recipientId: number;
+  /** Full replacement list in first-use order. */
+  reactions: ReactionView[];
+}
+
 /** One incremental change of the mirrored state. */
 export type StateDelta =
   | { type: "connection"; payload: ConnectionDelta }
@@ -460,6 +542,8 @@ export type StateDelta =
   | { type: "messageCreated"; payload: MessageView }
   | { type: "messageUpdated"; payload: MessageView }
   | { type: "messageDeleted"; payload: MessageDeletedDelta }
+  | { type: "typingUpdated"; payload: TypingView }
+  | { type: "reactionsUpdated"; payload: ReactionsDelta }
   | { type: "unreadUpdated"; payload: UnreadView }
   | { type: "bookmarks"; payload: ServerBookmark[] }
   | { type: "profile"; payload: ProfileView };
@@ -566,6 +650,17 @@ export interface DiagnosticsSettings {
   consent: DiagnosticsConsent;
 }
 
+/** Which chat messages may produce a Windows toast (P39, ADR 0052). */
+export type NotificationScope = "directAndMentions" | "all";
+
+/** Chat toast notifications, decided and shown by the core (P39). */
+export interface NotificationSettings {
+  enabled: boolean;
+  scope: NotificationScope;
+  /** Include the message body; otherwise the toast names the conversation. */
+  showText: boolean;
+}
+
 /** How the microphone is gated before transmission. */
 export type GateSettings =
   | { mode: "continuous" }
@@ -610,6 +705,22 @@ export interface CueSettings {
   connection: boolean;
   /** Push-to-talk pressed/released; off by default. */
   pushToTalk: boolean;
+}
+
+/** Local playback of the shared channel music (stage P41). */
+/** Whether this installation may load the external SoundCloud widget (P41). */
+export type MusicConsent = "unset" | "accepted" | "declined";
+
+export interface MusicSettings {
+  /** Playback volume of the widget, 0..100 %. */
+  volume: number;
+  /** Lower the music to 40 % of the slider while somebody speaks. */
+  ducking: boolean;
+  /**
+   * The one-time disclosure answer. `unset` shows it before the first external
+   * request, `declined` keeps the player hidden behind an enable button.
+   */
+  listenerConsent: MusicConsent;
 }
 
 /** Actions that can be bound to a shortcut. */
@@ -674,6 +785,8 @@ export interface VoiceSettings {
    */
   backgroundKeyboard: boolean;
   sounds: CueSettings;
+  /** Local volume and ducking of the shared channel music (stage P41). */
+  music: MusicSettings;
   hotkeys: HotkeyBinding[];
   /** Keys that toggle one participant's manual mute in the focused window. */
   userHotkeys: UserHotkey[];
@@ -713,6 +826,7 @@ export interface ClientSettings {
   selfDeafened: boolean;
   appearance: AppearanceSettings;
   diagnostics: DiagnosticsSettings;
+  notifications: NotificationSettings;
   plugins: PluginSettings;
   /** Update source: https URL to latest.json or a local directory. */
   updateSource: string | null;
@@ -1047,6 +1161,19 @@ export interface CoreApi {
   /** Advances the read marker of a conversation. */
   markRead(target: ChatTarget, upToMessageId: number): Promise<void>;
   /**
+   * Tells a conversation the caller is typing or stopped (P39). Best effort:
+   * an old server that does not advertise the capability is not sent anything.
+   */
+  setTyping(target: ChatTarget, typing: boolean): Promise<void>;
+  /** Adds or removes the caller's reaction on a message (P39). */
+  reactMessage(messageId: number, emoji: string, add: boolean): Promise<void>;
+  /**
+   * Tells the core which conversation the UI shows (P39). The core suppresses
+   * a Windows toast for the active conversation of a focused window; `null`
+   * means no conversation is open (settings, server list, tray).
+   */
+  setChatFocus(target: ChatTarget | null): Promise<void>;
+  /**
    * Loopback proxy for history, uploads and attachment reads, `null` while
    * disconnected. The server session token and the pinned certificate never
    * reach the page.
@@ -1068,6 +1195,13 @@ export interface CoreApi {
    * participant as `watchingUserIds`.
    */
   setWatching(streamerIds: number[]): Promise<void>;
+
+  /**
+   * Starts, pauses, resumes, seeks or stops the shared track of the caller's
+   * voice channel (stage P41). The core replies after the server accepted the
+   * request; the track itself arrives as a `channelUpdated` delta.
+   */
+  setChannelMusic(request: ChannelMusicRequest): Promise<void>;
 
   /** Whether the optional native WGC publisher can run on this Windows build. */
   nativeStreamSupport(): Promise<NativeStreamSupport>;

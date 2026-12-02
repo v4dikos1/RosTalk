@@ -31,6 +31,7 @@ export function ChatNotices() {
 function Notice({ notice }: { notice: ChatNotice }) {
   const { t } = useTranslation();
   const dismiss = useChatStore((state) => state.dismissNotice);
+  const forgetScroll = useChatStore((state) => state.forgetScroll);
   const openDm = useAppStore((state) => state.openDm);
   const selectChannel = useAppStore((state) => state.selectChannel);
   const setView = useAppStore((state) => state.setView);
@@ -57,6 +58,9 @@ function Notice({ notice }: { notice: ChatNotice }) {
       return;
     }
     const target = targetFromKey(notice.key);
+    // A notice is about the newest messages, not about the place the reader
+    // left last time: open the conversation with them visible (P39).
+    forgetScroll(notice.key);
     if (target.kind === "dm") {
       openDm(target.peerId);
     } else {

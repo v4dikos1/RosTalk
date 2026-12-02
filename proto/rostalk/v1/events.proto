@@ -53,6 +53,11 @@ message Event {
     MemberUpdated member_updated = 15;
     // A member left the directory (stage P35).
     MemberRemoved member_removed = 16;
+    // A participant started or stopped typing (stage P39). Sent to the
+    // conversation without the author.
+    TypingUpdated typing_updated = 17;
+    // The full reaction list of one message changed (stage P39).
+    ReactionsUpdated reactions_updated = 18;
   }
 }
 

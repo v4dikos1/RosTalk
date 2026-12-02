@@ -25,6 +25,7 @@ function user(id: number, patch: Partial<UserView> = {}): UserView {
       prioritySpeaker: false,
     },
     streaming: false,
+    streamSystemAudio: false,
     watchingUserIds: [],
     connectedAtUnixMs: 0,
     avatarHash: "",

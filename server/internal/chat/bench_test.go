@@ -107,3 +107,21 @@ func BenchmarkSendChannelMessage(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkHistoryPage measures one newest page of 50 messages. Stage P39 A5
+// added a reaction query per message to this path; run the same benchmark on the
+// tip before that change to compare the cost.
+func BenchmarkHistoryPage(b *testing.B) {
+	service, alice, ids := benchmarkUnreadFixture(b)
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		page, _, _, err := service.History(ctx, alice, Conversation{ChannelID: ids[0]}, "", 50)
+		if err != nil {
+			b.Fatalf("History: %v", err)
+		}
+		if len(page) != 50 {
+			b.Fatalf("page = %d messages, want 50", len(page))
+		}
+	}
+}

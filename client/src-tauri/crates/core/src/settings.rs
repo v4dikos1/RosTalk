@@ -246,6 +246,46 @@ pub struct DiagnosticsSettings {
     pub consent: DiagnosticsConsent,
 }
 
+/// Which chat messages may produce a Windows toast (stage P39, ADR 0052).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationScope {
+    /// Direct messages and channel messages that mention the caller.
+    #[default]
+    DirectAndMentions,
+    /// Every message in every conversation.
+    All,
+}
+
+/// Chat toast notifications (stage P39, ADR 0052).
+///
+/// The core shows the toast, not the WebView: it has to work while the window
+/// is in the tray or the WebView is destroyed by economy mode. `show_text`
+/// keeps the message body out of Windows when the user prefers the generic
+/// line; the title (conversation name) is shown either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    /// Off until the user turns it on. The feature ships off pending the live
+    /// Vanguard gate (ADR 0052); a settings file without the field stays off.
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub scope: NotificationScope,
+    #[serde(default = "default_true")]
+    pub show_text: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            scope: NotificationScope::DirectAndMentions,
+            show_text: true,
+        }
+    }
+}
+
 /// Interface language. Russian and English are the supported locales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -391,6 +431,50 @@ impl Default for CueSettings {
             mentions: true,
             connection: true,
             push_to_talk: false,
+        }
+    }
+}
+
+/// Whether this installation may load the SoundCloud widget (stage P41).
+///
+/// The widget is an external document: loading it reveals the listener's IP
+/// address to SoundCloud. Every installation must see the one-time disclosure
+/// and accept it before the first request; `Declined` keeps the player hidden
+/// behind an explicit "enable" action.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MusicConsent {
+    /// The disclosure has not been answered yet.
+    #[default]
+    Unset,
+    /// The user agreed to load the external widget.
+    Accepted,
+    /// The user refused; the card stays hidden until they enable it.
+    Declined,
+}
+
+/// Local playback of the shared channel music (stage P41).
+///
+/// These are per-listener values: every participant plays the track in its own
+/// widget, so the volume and the ducking switch never leave this client. A file
+/// written before P41 has no `music` object and gets the defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MusicSettings {
+    /// Playback volume of the widget, 0..=100 %.
+    pub volume: u8,
+    /// Lower the music to 40 % of the slider while somebody speaks.
+    pub ducking: bool,
+    /// Whether the external SoundCloud widget may load on this installation.
+    pub listener_consent: MusicConsent,
+}
+
+impl Default for MusicSettings {
+    fn default() -> Self {
+        Self {
+            volume: 70,
+            ducking: true,
+            listener_consent: MusicConsent::Unset,
         }
     }
 }
@@ -745,6 +829,9 @@ pub struct VoiceSettings {
     #[serde(default = "default_background_keyboard")]
     pub background_keyboard: bool,
     pub sounds: CueSettings,
+    /// Local volume and ducking of the shared channel music (stage P41).
+    #[serde(default)]
+    pub music: MusicSettings,
     pub hotkeys: Vec<HotkeyBinding>,
     /// Keys that toggle one participant's manual local mute while the RosTalk
     /// window is focused (P36). Empty in every file written before the field
@@ -771,6 +858,7 @@ impl Default for VoiceSettings {
             level_voices: default_level_voices(),
             background_keyboard: default_background_keyboard(),
             sounds: CueSettings::default(),
+            music: MusicSettings::default(),
             hotkeys: default_hotkeys(),
             user_hotkeys: Vec::new(),
             custom_sounds: Vec::new(),
@@ -890,6 +978,11 @@ fn default_economy_mode() -> bool {
     true
 }
 
+/// The toast text is on once the user enables notifications (stage P39).
+fn default_true() -> bool {
+    true
+}
+
 /// Minutes in the tray before the WebView is destroyed.
 fn default_economy_minutes() -> u32 {
     5
@@ -1004,6 +1097,10 @@ pub struct ClientSettings {
     pub appearance: AppearanceSettings,
     /// Local diagnostics consent and nothing else.
     pub diagnostics: DiagnosticsSettings,
+    /// Chat toast notifications (stage P39). A settings file written before
+    /// P39 has no section and gets the defaults.
+    #[serde(default)]
+    pub notifications: NotificationSettings,
     pub plugins: PluginSettings,
     pub voice: VoiceSettings,
     pub participants: Vec<ParticipantSettings>,
@@ -1057,6 +1154,8 @@ struct ClientSettingsWire {
     #[serde(default)]
     diagnostics: Option<DiagnosticsSettings>,
     #[serde(default)]
+    notifications: NotificationSettings,
+    #[serde(default)]
     plugins: Option<PluginSettings>,
     voice: VoiceSettings,
     #[serde(default)]
@@ -1091,6 +1190,7 @@ impl<'de> Deserialize<'de> for ClientSettings {
             self_deafened: wire.self_deafened,
             appearance: wire.appearance.unwrap_or_default(),
             diagnostics: wire.diagnostics.unwrap_or_default(),
+            notifications: wire.notifications,
             plugins: wire.plugins.unwrap_or_default(),
             voice: wire.voice,
             participants: wire.participants,
@@ -1122,6 +1222,7 @@ impl Default for ClientSettings {
             self_deafened: false,
             appearance: AppearanceSettings::default(),
             diagnostics: DiagnosticsSettings::default(),
+            notifications: NotificationSettings::default(),
             plugins: PluginSettings::default(),
             voice: VoiceSettings::default(),
             participants: Vec::new(),
@@ -1183,6 +1284,7 @@ impl ClientSettings {
         }
         self.voice.output_volume = self.voice.output_volume.min(200);
         self.voice.sounds.volume = self.voice.sounds.volume.min(100);
+        self.voice.music.volume = self.voice.music.volume.min(100);
         self.voice.gate = self.voice.gate.sanitized();
         self.voice.activation_threshold_db = self.voice.activation_threshold_db.clamp(-80.0, 0.0);
         if let GateSettings::VoiceActivation { threshold_db, .. } = self.voice.gate {
@@ -2411,6 +2513,70 @@ mod tests {
     }
 
     #[test]
+    fn an_old_settings_file_without_music_gets_volume_70_and_ducking_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        // A file written before P41 has no `voice.music` object at all.
+        value["version"] = Value::from(4);
+        let voice = value["voice"].as_object_mut().expect("voice object");
+        assert!(voice.remove("music").is_some());
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            serde_json::to_vec(&value).expect("json"),
+        )
+        .expect("write");
+
+        let settings = SettingsStore::open(dir.path()).settings();
+        assert_eq!(settings.version, SETTINGS_FORMAT_VERSION);
+        assert_eq!(settings.voice.music.volume, 70);
+        assert!(settings.voice.music.ducking);
+    }
+
+    #[test]
+    fn music_volume_is_clamped_and_ducking_is_kept() {
+        let mut settings = ClientSettings::default();
+        settings.voice.music = MusicSettings {
+            volume: 255,
+            ducking: false,
+            listener_consent: MusicConsent::Declined,
+        };
+        let settings = settings.sanitized();
+        assert_eq!(settings.voice.music.volume, 100);
+        assert!(!settings.voice.music.ducking);
+    }
+
+    #[test]
+    fn music_consent_defaults_to_unset_and_round_trips() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        value["voice"]["music"]
+            .as_object_mut()
+            .expect("music object")
+            .remove("listenerConsent");
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            serde_json::to_vec(&value).expect("json"),
+        )
+        .expect("write");
+
+        let settings = SettingsStore::open(dir.path()).settings();
+        assert_eq!(settings.voice.music.listener_consent, MusicConsent::Unset);
+
+        let mut store = SettingsStore::open(dir.path());
+        let mut declined = store.settings();
+        declined.voice.music.listener_consent = MusicConsent::Declined;
+        store.replace(declined).expect("save");
+        assert_eq!(
+            SettingsStore::open(dir.path())
+                .settings()
+                .voice
+                .music
+                .listener_consent,
+            MusicConsent::Declined
+        );
+    }
+
+    #[test]
     fn a_version_6_file_is_still_reset() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
@@ -3185,5 +3351,42 @@ mod tests {
             .expect("remove")
             .is_empty());
         assert!(store.clear_custom_sounds().expect("clear").is_empty());
+    }
+
+    #[test]
+    fn a_settings_file_without_notifications_gets_the_defaults() {
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        assert!(value
+            .as_object_mut()
+            .expect("object")
+            .remove("notifications")
+            .is_some());
+        let restored: ClientSettings =
+            serde_json::from_value(value).expect("a file written before P39");
+        // The feature ships off: an old file must not enable Windows toasts.
+        assert!(!restored.notifications.enabled);
+        assert_eq!(
+            restored.notifications.scope,
+            NotificationScope::DirectAndMentions
+        );
+        assert!(restored.notifications.show_text);
+    }
+
+    #[test]
+    fn a_notification_section_without_enabled_stays_off() {
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        let notifications = value
+            .as_object_mut()
+            .expect("object")
+            .get_mut("notifications")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("notification section");
+        assert!(notifications.remove("enabled").is_some());
+
+        let restored: ClientSettings =
+            serde_json::from_value(value).expect("a section from the beta");
+
+        assert!(!restored.notifications.enabled);
+        assert!(restored.notifications.show_text);
     }
 }

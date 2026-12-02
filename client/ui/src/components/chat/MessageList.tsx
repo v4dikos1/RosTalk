@@ -1,6 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { ArrowDown, Loader2 } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/common/EmptyState";
@@ -8,7 +15,12 @@ import { Button } from "@/components/ui/button";
 import { coreApi } from "@/core";
 import type { ChatTarget } from "@/core/api";
 import { conversationKey } from "@/lib/chat";
-import { buildFeedRows, readAnchor } from "@/lib/chatFeed";
+import { buildFeedRows, readAnchor, type FeedRow } from "@/lib/chatFeed";
+import {
+  captureAnchor,
+  resolveAnchor,
+  type ScrollMemory,
+} from "@/lib/chatScroll";
 import type { DayLabel } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/store/chatStore";
@@ -68,21 +80,21 @@ export function MessageList({
 
   const parentRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
-  const previousCount = useRef(0);
-  // Set only when the feed is about to be hidden; restoring it by hand is the
-  // only reliable way across `display: none` (P31 tab switch).
+  // The floating "to the latest" button (P39): shown once the reader is more
+  // than a screen away from the newest message, with a count of messages that
+  // arrived meanwhile.
+  const [showJump, setShowJump] = useState(false);
+  const [jumpCount, setJumpCount] = useState(0);
+  // P31 fallback: when a hide happened before any scroll could be remembered,
+  // the raw offset still restores the streams-tab round-trip exactly.
   const savedOffset = useRef<number | null>(null);
   const visible = useRef(active);
-  // The tab switch commits `display: none` after this render, so the last
-  // visible offset has to be read here, before the browser drops it. Scrolling
-  // itself does not need to update the ref: the next hide captures the value.
-  if (active !== visible.current) {
-    const element = parentRef.current;
-    if (!active && element && element.clientHeight > 0) {
-      savedOffset.current = element.scrollTop;
-    }
-    visible.current = active;
-  }
+  // True while the feed is placing itself at a remembered anchor. Programmatic
+  // scrolling must not overwrite the memory it is restoring from.
+  const restoring = useRef(false);
+  const rememberFrame = useRef(0);
+  const restoreFrame = useRef(0);
+  const rowsRef = useRef<FeedRow[]>([]);
   const messages = useMemo(
     () => conversation?.messages ?? [],
     [conversation?.messages],
@@ -91,6 +103,8 @@ export function MessageList({
     () => buildFeedRows(messages, lastReadMessageId, locale),
     [messages, lastReadMessageId, locale],
   );
+  const oldestMessageId = messages[0]?.id ?? 0;
+  rowsRef.current = rows;
 
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual owns its memoization.
   const virtualizer = useVirtualizer({
@@ -100,11 +114,158 @@ export function MessageList({
     overscan: 10,
     getItemKey: (index) => rows[index]?.key ?? index,
   });
+  // The feed is remounted per conversation, but the virtualizer object changes
+  // on every render of this instance. The callbacks below talk to the latest
+  // one through a ref, so their identity stays stable across renders.
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+
+  // The tab switch commits `display: none` after this render, so the last
+  // visible offset has to be read here, before the browser drops it. Scrolling
+  // itself is remembered continuously; this is only the P31 fallback.
+  if (active !== visible.current) {
+    const element = parentRef.current;
+    if (!active && element && element.clientHeight > 0) {
+      savedOffset.current = element.scrollTop;
+    }
+    visible.current = active;
+  }
+
+  /** The position this conversation was left at, if any. */
+  const readMemory = useCallback(
+    (): ScrollMemory | null => useChatStore.getState().scroll[key] ?? null,
+    [key],
+  );
+
+  /** Stores the current reading position without triggering a render. */
+  const rememberNow = useCallback(() => {
+    const element = parentRef.current;
+    // After a server change the conversation is gone with the cache: do not
+    // resurrect a position for a feed that belonged to the old server. A
+    // pending frame must also not read a `display: none` scroller: it reports
+    // zero height and a zero offset.
+    if (
+      !element ||
+      element.clientHeight === 0 ||
+      !useChatStore.getState().conversations[key]?.loaded
+    ) {
+      return;
+    }
+    const memory = captureAnchor(
+      rowsRef.current,
+      virtualizerRef.current.getVirtualItems(),
+      element.scrollTop,
+      nearBottom.current,
+    );
+    if (memory) {
+      useChatStore.getState().rememberScroll(key, memory);
+    }
+  }, [key]);
+
+  const scrollToBottom = useCallback(() => {
+    const count = rowsRef.current.length;
+    if (count === 0) {
+      return;
+    }
+    nearBottom.current = true;
+    restoring.current = false;
+    cancelAnimationFrame(restoreFrame.current);
+    // An explicit "bottom" is a position too: a reader who left the feed at
+    // its lower edge wants the messages that arrived meanwhile.
+    useChatStore
+      .getState()
+      .rememberScroll(key, { anchorId: 0, offsetPx: 0, atBottom: true });
+    restoreFrame.current = requestAnimationFrame(() => {
+      restoreFrame.current = 0;
+      virtualizerRef.current.scrollToIndex(count - 1, { align: "end" });
+    });
+  }, [key]);
+
+  /**
+   * The floating button: go to the newest message now, without smooth
+   * scrolling (smooth makes a long jump look like a lost position). A stale
+   * cache reloads its first page on the way, as any other forced move does.
+   */
+  const jumpToLatest = useCallback(() => {
+    setShowJump(false);
+    setJumpCount(0);
+    scrollToBottom();
+    if (conversation?.stale) {
+      void ensureLoaded(target);
+    }
+  }, [conversation?.stale, ensureLoaded, scrollToBottom, target]);
+
+  /**
+   * Places one message row at the offset it was remembered at. The virtualizer
+   * measures rows lazily, so the target is re-applied for a few frames until
+   * the row starts stay put; `restoring` keeps those frames from being stored
+   * as a new position.
+   */
+  const applyAnchor = useCallback(
+    (resolved: { index: number; offsetPx: number }) => {
+      const element = parentRef.current;
+      if (!element) {
+        return;
+      }
+      nearBottom.current = false;
+      restoring.current = true;
+      cancelAnimationFrame(restoreFrame.current);
+      virtualizerRef.current.measure();
+      virtualizerRef.current.scrollToIndex(resolved.index, { align: "start" });
+      let attempts = 0;
+      let quiet = 0;
+      const settle = () => {
+        const node = parentRef.current;
+        if (!node) {
+          restoring.current = false;
+          return;
+        }
+        const item = virtualizerRef.current
+          .getVirtualItems()
+          .find((entry) => entry.index === resolved.index);
+        if (item) {
+          const target = Math.max(0, item.start - resolved.offsetPx);
+          const settled = Math.abs(node.scrollTop - target) <= 1;
+          if (!settled) {
+            node.scrollTop = target;
+          }
+          quiet = settled ? quiet + 1 : 0;
+        } else {
+          // The row is still estimated or outside the rendered window.
+          virtualizerRef.current.measure();
+          quiet = 0;
+        }
+        attempts += 1;
+        if (attempts >= 20 || quiet >= 2) {
+          restoring.current = false;
+          return;
+        }
+        restoreFrame.current = requestAnimationFrame(settle);
+      };
+      settle();
+    },
+    [],
+  );
+
+  const restore = useCallback(
+    (memory: ScrollMemory | null) => {
+      if (rowsRef.current.length === 0) {
+        return;
+      }
+      const resolved = memory ? resolveAnchor(rowsRef.current, memory) : "bottom";
+      if (resolved === "bottom") {
+        scrollToBottom();
+        return;
+      }
+      applyAnchor(resolved);
+    },
+    [applyAnchor, scrollToBottom],
+  );
 
   // `display: none` drops the offset of a real browser scroller, and the
   // virtualizer measures a zero-height viewport while the streams tab is open.
   // Restore before paint, then retry for a few frames until the measured rows
-  // give the scroller enough height to accept the offset (P31).
+  // give the scroller enough height to accept the position (P31).
   useLayoutEffect(() => {
     if (!active) {
       return;
@@ -113,40 +274,59 @@ export function MessageList({
     if (!element) {
       return;
     }
-    const offset = savedOffset.current;
-    const atBottom = nearBottom.current;
+    if (!conversation?.loaded || rowsRef.current.length === 0) {
+      return;
+    }
+    const memory = readMemory();
+    if (memory) {
+      savedOffset.current = null;
+      restore(memory);
+      return;
+    }
     // A first page that finished while hidden has no captured offset, and a
     // feed that sat at its lower edge should follow messages that arrived in
     // the meantime. Only a scrolled-up feed gets its exact offset back.
-    if (offset === null || atBottom) {
-      if (conversation?.loaded && rows.length > 0) {
-        const frame = requestAnimationFrame(() => {
-          virtualizer.measure();
-          virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
-          nearBottom.current = true;
-        });
-        return () => cancelAnimationFrame(frame);
-      }
-      if (offset === null) {
-        return;
-      }
+    const offset = savedOffset.current;
+    if (offset === null) {
+      restore(null);
+      return;
+    }
+    savedOffset.current = null;
+    if (nearBottom.current) {
+      restore(null);
+      return;
     }
     let frame = 0;
     let attempts = 0;
-    const restore = () => {
+    const restoreOffset = () => {
       element.scrollTop = offset;
       if (Math.abs(element.scrollTop - offset) > 1 && attempts < 20) {
         attempts += 1;
-        virtualizer.measure();
-        frame = requestAnimationFrame(restore);
+        virtualizerRef.current.measure();
+        frame = requestAnimationFrame(restoreOffset);
       }
     };
-    restore();
+    restoreOffset();
     return () => cancelAnimationFrame(frame);
-    // The loaded rows are read on the show transition only; adding them would
-    // re-run the effect on every delivered message and fight the reader.
+    // The loaded state is read on the show transition only; adding it would
+    // restore twice for a page that arrived while the feed was already open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, virtualizer]);
+  }, [active, readMemory, restore]);
+
+  // A remounted conversation restores from the same memory as a streams-tab
+  // round-trip. This also runs when the first page arrives after mount. A
+  // conversation without a memory (`null`) opens at its newest message.
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    if (conversation?.loaded && rows.length > 0) {
+      restore(readMemory());
+    }
+    // Only the first successful load matters here; a later show is handled by
+    // the layout effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation?.loaded, key]);
 
   const stale = conversation?.stale ?? false;
   useEffect(() => {
@@ -161,23 +341,6 @@ export function MessageList({
       void ensureLoaded(target);
     }
   }, [active, ensureLoaded, key, target, stale, conversation?.loaded]);
-
-  // Scroll to the newest row after the first page arrives. If the page lands
-  // while the feed is hidden, the show-time layout effect above takes over.
-  useEffect(() => {
-    if (!active) {
-      return;
-    }
-    if (conversation?.loaded && rows.length > 0) {
-      requestAnimationFrame(() => {
-        virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
-        nearBottom.current = true;
-      });
-    }
-    // Only the first successful load matters here; a later show is handled by
-    // the restore effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversation?.loaded, key]);
 
   // A read marker only moves while the feed is visible and at its lower edge.
   // Reading history must not clear the unread counter of messages the user has
@@ -208,23 +371,114 @@ export function MessageList({
 
   // Auto-scroll on messages that arrive after the page was shown. A hidden
   // feed does not move; the show-time layout effect puts it back or follows
-  // the newest row.
+  // the newest row. A reader who is scrolled up keeps their place: the newest
+  // row is only followed by someone who was already at the bottom, or by the
+  // author of the message. Incoming messages above the reader are counted for
+  // the jump button instead. The newest id, not the array length, says what is
+  // new: at the 400-message cap one arrival also drops one old row.
+  const previousNewestId = useRef(0);
   useEffect(() => {
-    const count = messages.length;
-    if (!active) {
-      previousCount.current = count;
+    const previous = previousNewestId.current;
+    previousNewestId.current = newestId;
+    if (!newestId || newestId <= previous || previous === 0) {
       return;
     }
-    if (count > previousCount.current && previousCount.current > 0) {
-      const newest = messages[count - 1];
-      if (nearBottom.current || newest?.senderId === selfUserId) {
-        requestAnimationFrame(() => {
-          virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
-        });
+    const added = messages.filter((message) => message.id > previous);
+    const incoming = added.filter(
+      (message) => message.senderId !== selfUserId,
+    ).length;
+    const own = incoming < added.length;
+    if (!active) {
+      // Behind the streams tab the feed does not move. The count still grows
+      // for a reader who will return to a scrolled-up position.
+      if (!nearBottom.current && incoming > 0) {
+        setJumpCount((value) => value + incoming);
       }
+      return;
     }
-    previousCount.current = count;
-  }, [active, messages, rows.length, selfUserId, virtualizer]);
+    if ((nearBottom.current || own) && !restoring.current) {
+      setShowJump(false);
+      setJumpCount(0);
+      cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = requestAnimationFrame(() => {
+        restoreFrame.current = 0;
+        virtualizerRef.current.scrollToIndex(rows.length - 1, {
+          align: "end",
+        });
+      });
+      return;
+    }
+    if (!nearBottom.current && incoming > 0) {
+      setJumpCount((value) => value + incoming);
+    }
+  }, [active, messages, rows.length, selfUserId, newestId]);
+
+  // Trimming the 400-message cache at the top, or prepending an older page,
+  // moves every row above the viewport. The stored anchor still names the same
+  // message, so it is re-applied at the message's new index. Only a reader who
+  // is scrolled up notices; at the bottom the new messages win.
+  const previousOldest = useRef(oldestMessageId);
+  useLayoutEffect(() => {
+    const previous = previousOldest.current;
+    previousOldest.current = oldestMessageId;
+    if (previous === oldestMessageId) {
+      return;
+    }
+    if (!active || !conversation?.loaded || nearBottom.current) {
+      return;
+    }
+    const memory = readMemory();
+    if (memory) {
+      restore(memory);
+    }
+  }, [oldestMessageId, active, conversation?.loaded, readMemory, restore]);
+
+  // A width change rewraps messages above the viewport: pixel offsets stop
+  // meaning what they meant, the anchored message does not. Re-apply it only
+  // for a reader who is not at the bottom.
+  useEffect(() => {
+    const element = parentRef.current;
+    if (!element || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const next = element.clientWidth;
+      if (Math.abs(next - width) < 1) {
+        return;
+      }
+      width = next;
+      if (!active || nearBottom.current) {
+        return;
+      }
+      const memory = readMemory();
+      if (memory && !memory.atBottom) {
+        restore(memory);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [active, conversation?.loaded, readMemory, restore]);
+
+  // The last scroll before a click can still be waiting for its frame when the
+  // conversation unmounts. Layout cleanup still sees the attached scroller.
+  useLayoutEffect(() => {
+    return () => {
+      cancelAnimationFrame(rememberFrame.current);
+      cancelAnimationFrame(restoreFrame.current);
+      rememberNow();
+    };
+  }, [rememberNow]);
+
+  const rememberSoon = useCallback(() => {
+    if (rememberFrame.current !== 0) {
+      return;
+    }
+    rememberFrame.current = requestAnimationFrame(() => {
+      rememberFrame.current = 0;
+      rememberNow();
+    });
+  }, [rememberNow]);
 
   const onScroll = useCallback(() => {
     const element = parentRef.current;
@@ -235,6 +489,14 @@ export function MessageList({
       element.scrollHeight - element.scrollTop - element.clientHeight;
     const wasNearBottom = nearBottom.current;
     nearBottom.current = distanceToBottom < 120;
+    // The button appears only after a full screen of history is above the
+    // viewport, and disappears once the reader is back at the lower edge.
+    if (distanceToBottom > element.clientHeight) {
+      setShowJump(true);
+    } else if (distanceToBottom < 120) {
+      setShowJump(false);
+      setJumpCount(0);
+    }
     if (
       active &&
       !wasNearBottom &&
@@ -244,27 +506,30 @@ export function MessageList({
     ) {
       void markRead(target, newestId);
     }
+    // A frame of programmatic scrolling belongs to a restore, not to a new
+    // position: storing it would overwrite the anchor being restored.
+    if (!restoring.current && conversation?.loaded) {
+      rememberSoon();
+    }
     if (element.scrollTop < 100 && conversation?.hasMore && !conversation.loading) {
-      const before = element.scrollHeight;
-      void loadOlder(target).then(() => {
-        // Keep the reading position: the prepended page grows the content
-        // above the viewport, so add the same amount to scrollTop.
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const after = element.scrollHeight;
-            element.scrollTop += after - before;
-          });
-        });
-      });
+      // Capture before the page is prepended; the trim effect then places the
+      // same message back where it was instead of guessing with scrollHeight.
+      if (!restoring.current) {
+        rememberNow();
+      }
+      void loadOlder(target);
     }
   }, [
     active,
     conversation?.hasMore,
     conversation?.loading,
+    conversation?.loaded,
     loadOlder,
     target,
     newestId,
     markRead,
+    rememberNow,
+    rememberSoon,
   ]);
 
   if (!conversation) {
@@ -307,74 +572,107 @@ export function MessageList({
   }
 
   return (
-    <div
-      ref={parentRef}
-      onScroll={onScroll}
-      tabIndex={0}
-      role="region"
-      aria-label={t("chat.messagesLabel")}
-      className="chat-surface flex min-h-0 flex-1 flex-col overflow-y-auto bg-background select-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
-      data-testid="message-list"
-      data-conversation={key}
-    >
-      {conversation.loading && messages.length > 0 ? (
-        <div className="flex items-center justify-center gap-1.5 py-2 text-[11px] text-faint">
-          <Loader2 className="size-3 animate-spin" aria-hidden />
-          {t("chat.loadingOlder")}
-        </div>
-      ) : null}
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
-        data-testid="message-column"
-        className="relative mt-auto w-full"
-        style={{ height: `${virtualizer.getTotalSize()}px` }}
+        ref={parentRef}
+        onScroll={onScroll}
+        tabIndex={0}
+        role="region"
+        aria-label={t("chat.messagesLabel")}
+        className="chat-surface flex min-h-0 flex-1 flex-col overflow-y-auto bg-background select-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+        data-testid="message-list"
+        data-conversation={key}
       >
-        {virtualizer.getVirtualItems().map((item) => {
-          const row = rows[item.index];
-          if (!row) {
-            return null;
-          }
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              ref={virtualizer.measureElement}
-              className={cn("absolute left-0 top-0 w-full")}
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              {row.kind === "date" ? (
-                <DaySeparator label={row.label} />
-              ) : row.kind === "new" ? (
-                <FeedSeparator tone="accent" text={t("chat.newMessages")} />
-              ) : (
-                <MessageItem
-                  message={row.message}
-                  continued={row.continued}
-                  selfUserId={selfUserId}
-                  authorColor={
-                    state?.users.find((user) => user.id === row.message.senderId)
-                      ?.color ?? null
-                  }
-                  authorAvatarHash={
-                    state?.users.find((user) => user.id === row.message.senderId)
-                      ?.avatarHash ?? ""
-                  }
-                  serverId={serverId}
-                  proxy={proxy}
-                  canManage={canManage}
-                  onEdit={async (messageId, body) => {
-                    await runCoreAction(() =>
-                      coreApi.editMessage(messageId, body),
-                    );
-                  }}
-                  onDelete={async (messageId) => {
-                    await runCoreAction(() => coreApi.deleteMessage(messageId));
-                  }}
-                />
-              )}
-            </div>
-          );
-        })}
+        {conversation.loading && messages.length > 0 ? (
+          <div className="flex items-center justify-center gap-1.5 py-2 text-[11px] text-faint">
+            <Loader2 className="size-3 animate-spin" aria-hidden />
+            {t("chat.loadingOlder")}
+          </div>
+        ) : null}
+        <div
+          data-testid="message-column"
+          className="relative mt-auto w-full"
+          style={{ height: `${virtualizer.getTotalSize()}px` }}
+        >
+          {virtualizer.getVirtualItems().map((item) => {
+            const row = rows[item.index];
+            if (!row) {
+              return null;
+            }
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+                className={cn("absolute left-0 top-0 w-full")}
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                {row.kind === "date" ? (
+                  <DaySeparator label={row.label} />
+                ) : row.kind === "new" ? (
+                  <FeedSeparator tone="accent" text={t("chat.newMessages")} />
+                ) : (
+                  <MessageItem
+                    message={row.message}
+                    continued={row.continued}
+                    selfUserId={selfUserId}
+                    authorColor={
+                      state?.users.find(
+                        (user) => user.id === row.message.senderId,
+                      )?.color ?? null
+                    }
+                    authorAvatarHash={
+                      state?.users.find(
+                        (user) => user.id === row.message.senderId,
+                      )?.avatarHash ?? ""
+                    }
+                    serverId={serverId}
+                    proxy={proxy}
+                    canManage={canManage}
+                    onEdit={async (messageId, body) => {
+                      await runCoreAction(() =>
+                        coreApi.editMessage(messageId, body),
+                      );
+                    }}
+                    onDelete={async (messageId) => {
+                      await runCoreAction(() =>
+                        coreApi.deleteMessage(messageId),
+                      );
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
+      {/* The button sits right after the feed in DOM order, so Tab reaches it
+          after the message list; it fades instead of unmounting (P39). */}
+      <Button
+        type="button"
+        size={jumpCount > 0 ? "sm" : "icon"}
+        variant="secondary"
+        aria-label={t("chat.jumpLatest")}
+        aria-hidden={!showJump}
+        tabIndex={showJump ? 0 : -1}
+        data-testid="chat-jump-latest"
+        data-visible={showJump ? "true" : "false"}
+        onClick={jumpToLatest}
+        className={cn(
+          "absolute bottom-3 right-3 z-10 h-8 rounded-full border-border/80 bg-surface/95 shadow-panel backdrop-blur-sm transition-opacity duration-150",
+          showJump ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+      >
+        <ArrowDown className="size-4" aria-hidden />
+        {jumpCount > 0 ? (
+          <span
+            data-testid="chat-jump-count"
+            className="text-[11px] font-medium leading-none"
+          >
+            {t("chat.jumpNew", { count: jumpCount })}
+          </span>
+        ) : null}
+      </Button>
     </div>
   );
 }

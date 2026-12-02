@@ -1150,6 +1150,25 @@ export const en: typeof ru = {
     today: "Today",
     yesterday: "Yesterday",
     newMessages: "New messages",
+    jumpLatest: "Jump to latest messages",
+    jumpNew: "{{count}} new",
+    jumpNew_one: "{{count}} new",
+    jumpNew_few: "{{count}} new",
+    jumpNew_many: "{{count}} new",
+    jumpNew_other: "{{count}} new",
+    typingOne: "{{a}} is typing…",
+    typingTwo: "{{a}} and {{b}} are typing…",
+    typingFew: "{{a}}, {{b}} and {{count}} more are typing…",
+    typingMany: "Several people are typing…",
+    addReaction: "Add reaction",
+    reactionChip: "{{emoji}}: {{count}}",
+    reactionChipMine: "{{emoji}}: {{count}}. You reacted",
+    reactionYou: "you",
+    reactionParticipant: "participant",
+    reactionNamesTwo: "{{a}} and {{b}}",
+    reactionNamesThree: "{{a}}, {{b}} and {{c}}",
+    reactionNamesMore: "{{a}}, {{b}} and {{count}} more",
+    reactionOffline: "Not connected to the server",
     loadingSkeleton: "Loading history",
     sendDirect: "Message",
     membersTab: "Members: {{count}}",
@@ -1243,6 +1262,8 @@ export const en: typeof ru = {
     computerAudioHint: "Games, music and the browser go into the stream. Friends' voices and RosTalk sounds do not.",
     computerAudioChecking: "Checking sound capture…",
     systemAudioFallback: "Capture without RosTalk is unavailable. Friends will hear themselves.",
+    sharedMusicAudio:
+      "Shared music is playing and capture without RosTalk is unavailable. The share will have no system audio; stop the music to share sound.",
     noPermission: "You cannot share the screen in this channel.",
     noSource: "The screen was not captured. Pick a source and resolution.",
     startFailed: "The stream did not start: {{message}}",
@@ -1273,6 +1294,58 @@ export const en: typeof ru = {
     withAudio: "with sound",
     videoOnly: "no sound",
     withAudioEcho: "with system sound: friends hear themselves",
+  },
+  music: {
+    action: {
+      start: "Play music",
+      startFromMessage: "Play in channel",
+    },
+    dialog: {
+      hint: "Paste a track link. Everyone hears it in their own player; the sound does not travel through the voice channel.",
+      linkLabel: "Track link",
+      placeholder: "SoundCloud track link",
+    },
+    error: {
+      shortLink:
+        "Short links don't work. Open the track in a browser and copy the full address.",
+      playlist:
+        "Playlists aren't supported yet. Paste a link to a single track.",
+      profile:
+        "This is a profile, not a track. Open the track and copy its link.",
+      notSoundCloud: "Use a track link from soundcloud.com.",
+      private: "Private links are not supported",
+      invalid: "The link could not be parsed. Copy the track address from a browser.",
+    },
+    busy:
+      "{{name}} is playing a track. Only {{name}} or a moderator can change it.",
+    shareAudioBlocked:
+      "A screen share with system audio is running and would retransmit RosTalk's sound. Ask for its system audio to be turned off, then start the music.",
+    card: {
+      unavailable:
+        "This track won't play for you: SoundCloud isn't serving it.",
+      network: "The player did not load. Check your connection.",
+      widget: "The player did not start. Try another track.",
+      needsClick: "Click to listen along",
+      loading: "Loading track",
+    },
+    disclosureTitle: "SoundCloud player",
+    disclosureText:
+      "To play the track we load the player from SoundCloud's servers, so SoundCloud will see your IP address. The sound plays only on this device and does not travel through the voice channel.",
+    disclosureListen: "Listen",
+    disclosureDecline: "Not now",
+    hidden: "The SoundCloud player is hidden: you did not allow it to load.",
+    enable: "Enable",
+    copyLink: "Copy link",
+    copied: "Link copied",
+    mute: "Mute music",
+    unmute: "Unmute music",
+    stop: "Stop",
+    volume: "Music volume",
+    notice:
+      "Everyone hears the track in their own SoundCloud player; the sound doesn't travel through the voice channel. The player loads from SoundCloud's servers, so SoundCloud will see your IP address. With speakers the music can leak into your microphone, so headphones work best.",
+    startedBy: "Started by {{name}}",
+    startedByUnknown: "a participant",
+    widgetTitle: "Music player",
   },
   controls: {
     mic: "Microphone",
@@ -1349,6 +1422,7 @@ export const en: typeof ru = {
       profile: "Profile",
       general: "General",
       appearance: "Appearance",
+      notifications: "Notifications",
       voice: "Voice",
       streams: "Streams",
       hotkeys: "Hotkeys",
@@ -1427,6 +1501,24 @@ export const en: typeof ru = {
       onboarding: "First run",
       restartOnboarding: "Show the wizard again",
       restartOnboardingHint: "The wizard opens on the next launch",
+    },
+    notifications: {
+      title: "Notifications",
+      enabled: "Pop-up notifications",
+      enabledHint:
+        "Windows notifications about new messages while the RosTalk window is not focused. They also work while the window is in the tray.",
+      offNote:
+        "Off by default: turn it on to get Windows notifications. The feature ships off while the platform check is pending.",
+      scope: "Show",
+      scopeHint:
+        "“Direct messages and mentions” covers private messages and tags; “All messages” also includes regular channel messages.",
+      scopeDirect: "Direct messages and mentions",
+      scopeAll: "All messages",
+      showText: "Show message text",
+      showTextHint: "Off — the toast shows only the conversation name.",
+      dndTitle: "Do not disturb",
+      dndHint:
+        "Do Not Disturb and full-screen games hide banners through Windows; the notification stays in the notification centre.",
     },
     diagnostics: {
       title: "Error log",

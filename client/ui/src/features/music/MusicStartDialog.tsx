@@ -1,0 +1,262 @@
+import { Music2 } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import type { ChannelView } from "@/core/api";
+import { coreApi } from "@/core";
+import {
+  parseSoundCloudUrl,
+  type SoundCloudError,
+} from "@/lib/soundcloudUrl";
+import { hasPermission } from "@/lib/permissions";
+import { useCoreStore, runCoreAction } from "@/store/coreStore";
+import { useSettingsStore } from "@/store/settingsStore";
+
+export interface MusicStartDialogProps {
+  channel: ChannelView;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Link from a chat message, prefilled when the dialog opens from a row. */
+  initialUrl?: string | null;
+}
+
+/** The heads-up about IP and speakers is shown once per installation. */
+const MUSIC_NOTICE_KEY = "rostalk.music.noticeSeen";
+
+function errorKey(error: SoundCloudError): string {
+  switch (error) {
+    case "shortLink":
+      return "music.error.shortLink";
+    case "playlist":
+      return "music.error.playlist";
+    case "profile":
+      return "music.error.profile";
+    case "notSoundCloud":
+      return "music.error.notSoundCloud";
+    case "private":
+      return "music.error.private";
+    case "empty":
+    case "invalid":
+      return "music.error.invalid";
+  }
+}
+
+/**
+ * Starts or replaces the shared track of the caller's voice channel.
+ *
+ * The dialog only collects a link; the core and the server own validation and
+ * permissions. A second start is offered only to the starter and to a
+ * moderator, and says who is already playing the track otherwise.
+ *
+ * The fields are mounted only while the dialog is open, so closing it drops the
+ * draft and the next open starts from the link it was opened with.
+ */
+export function MusicStartDialog({
+  channel,
+  open,
+  onOpenChange,
+  initialUrl = null,
+}: MusicStartDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="w-[min(460px,92vw)] space-y-3 p-5"
+        data-testid="music-start-dialog"
+      >
+        {open ? (
+          <MusicStartFields
+            channel={channel}
+            initialUrl={initialUrl}
+            onOpenChange={onOpenChange}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface MusicStartFieldsProps {
+  channel: ChannelView;
+  initialUrl: string | null;
+  onOpenChange: (open: boolean) => void;
+}
+
+function MusicStartFields({
+  channel,
+  initialUrl,
+  onOpenChange,
+}: MusicStartFieldsProps) {
+  const { t } = useTranslation();
+  const state = useCoreStore((store) => store.state);
+  const [url, setUrl] = useState(initialUrl?.trim() ?? "");
+  const [error, setError] = useState<SoundCloudError | null>(() => {
+    const initial = initialUrl?.trim() ?? "";
+    if (!initial) {
+      return null;
+    }
+    const parsed = parseSoundCloudUrl(initial);
+    return parsed.ok ? null : parsed.error;
+  });
+  const [busy, setBusy] = useState(false);
+  const [showNotice] = useState(() => {
+    try {
+      const seen = window.localStorage.getItem(MUSIC_NOTICE_KEY) === "1";
+      if (!seen) {
+        window.localStorage.setItem(MUSIC_NOTICE_KEY, "1");
+      }
+      return !seen;
+    } catch {
+      // A locked storage only means the notice cannot be remembered.
+      return true;
+    }
+  });
+
+  const music = channel.music;
+  const selfId = state?.selfUserId ?? 0;
+  const permissions =
+    state?.permissions?.channels.find((entry) => entry.channelId === channel.id)
+      ?.permissions ??
+    state?.permissions?.server ??
+    [];
+  const canModerate = hasPermission(permissions, "muteMembers");
+  const isStarter = music !== null && music.startedBy === selfId;
+  const canReplace = music === null || isStarter || canModerate;
+  // A share that publishes the unfiltered system audio would send the widget
+  // back to its viewers; the server refuses the start as well (stage P41).
+  const unfilteredShare = (state?.users ?? []).find(
+    (user) => user.channelId === channel.id && user.streamSystemAudio,
+  );
+  const canStart = canReplace && unfilteredShare === undefined;
+  const currentStarter =
+    state?.users.find((user) => user.id === music?.startedBy) ??
+    state?.members.find((member) => member.id === music?.startedBy) ??
+    null;
+  const currentName = currentStarter?.nickname || t("music.startedByUnknown");
+
+  function submit() {
+    if (busy || !canStart) {
+      return;
+    }
+    const parsed = parseSoundCloudUrl(url);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    void runCoreAction(
+      () => coreApi.setChannelMusic({ action: "start", url: parsed.url }),
+      t("music.action.start"),
+    ).then((ok) => {
+      setBusy(false);
+      if (ok) {
+        // Starting a track is the moment this installation agrees to load the
+        // external widget; later listeners on the same install inherit it.
+        const settings = useSettingsStore.getState().settings;
+        if (settings) {
+          void useSettingsStore.getState().updateVoice({
+            music: { ...settings.voice.music, listenerConsent: "accepted" },
+          });
+        }
+        onOpenChange(false);
+      }
+    });
+  }
+
+  return (
+    <>
+      <DialogTitle className="flex items-center gap-2">
+        <Music2 className="size-4" aria-hidden />
+        {t("music.action.start")}
+      </DialogTitle>
+      <DialogDescription>{t("music.dialog.hint")}</DialogDescription>
+
+      {!canReplace ? (
+        <p
+          role="status"
+          className="rounded-md border border-border bg-raised px-3 py-2 text-[12px] text-muted"
+          data-testid="music-busy"
+        >
+          {t("music.busy", { name: currentName })}
+        </p>
+      ) : null}
+
+      {unfilteredShare !== undefined ? (
+        <p
+          role="status"
+          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning"
+          data-testid="music-share-audio-blocked"
+        >
+          {t("music.shareAudioBlocked")}
+        </p>
+      ) : null}
+
+      <label className="mt-1 block text-[12px] font-medium text-foreground">
+        {t("music.dialog.linkLabel")}
+        <input
+          type="url"
+          value={url}
+          autoFocus
+          disabled={!canStart || busy}
+          onChange={(event) => {
+            setUrl(event.target.value);
+            setError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              submit();
+            }
+          }}
+          placeholder={t("music.dialog.placeholder")}
+          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-[13px] text-foreground outline-none placeholder:text-faint focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
+          aria-invalid={error !== null}
+          aria-describedby={error ? "music-start-error" : undefined}
+          data-testid="music-start-input"
+        />
+      </label>
+
+      {error ? (
+        <p
+          id="music-start-error"
+          role="alert"
+          className="text-[12px] text-danger"
+          data-testid="music-start-error"
+        >
+          {t(errorKey(error))}
+        </p>
+      ) : null}
+
+      {showNotice ? (
+        <p className="rounded-md bg-raised px-3 py-2 text-[11px] leading-relaxed text-muted">
+          {t("music.notice")}
+        </p>
+      ) : null}
+
+      <div className="flex items-center justify-end gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onOpenChange(false)}
+        >
+          {t("common.cancel")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy || !canStart || url.trim().length === 0}
+          onClick={submit}
+          data-testid="music-start-submit"
+        >
+          {t("music.action.start")}
+        </Button>
+      </div>
+    </>
+  );
+}

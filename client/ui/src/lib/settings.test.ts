@@ -496,6 +496,19 @@ describe("default settings", () => {
     ).toBe("X1/X2");
   });
 
+  it("keeps toast notifications off until the file says the user enabled them", () => {
+    expect(DEFAULT_SETTINGS.notifications.enabled).toBe(false);
+
+    // A beta file carries the section but no switch: it must stay off.
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    Reflect.deleteProperty(legacy.notifications, "enabled");
+    expect(clampSettings(legacy).notifications.enabled).toBe(false);
+
+    const enabled = structuredClone(DEFAULT_SETTINGS);
+    enabled.notifications.enabled = true;
+    expect(clampSettings(enabled).notifications.enabled).toBe(true);
+  });
+
   it("drops an old GIF section and keeps the rest of the file", () => {
     const legacy = {
       ...structuredClone(DEFAULT_SETTINGS),

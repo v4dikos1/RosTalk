@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CoreEvent, CoreState, MessageView } from "@/core/api";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
@@ -6,6 +6,7 @@ import { fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useTypingStore } from "@/store/typingStore";
 
 import { startChatMirror } from "./chatMirror";
 
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   chatProxy: vi.fn(),
   markRead: vi.fn(),
   playVoiceSound: vi.fn(),
+  setChatFocus: vi.fn(),
 }));
 
 vi.mock("@/core", () => ({ coreApi: mocks }));
@@ -97,6 +99,7 @@ describe("chat mirror", () => {
     mocks.chatProxy.mockReset();
     mocks.markRead.mockReset();
     mocks.playVoiceSound.mockReset();
+    mocks.setChatFocus.mockReset();
     mocks.chatProxy.mockResolvedValue({
       baseUrl: "http://127.0.0.1:9",
       token: "proxy",
@@ -107,6 +110,7 @@ describe("chat mirror", () => {
     });
     mocks.markRead.mockResolvedValue(undefined);
     mocks.playVoiceSound.mockResolvedValue(undefined);
+    mocks.setChatFocus.mockResolvedValue(undefined);
     useCoreStore.setState({
       state: structuredClone(fixtureState),
       hydrated: true,
@@ -120,6 +124,14 @@ describe("chat mirror", () => {
     });
     // A missing settings object means the defaults: sounds enabled.
     useSettingsStore.setState({ settings: null });
+    useTypingStore.getState().reset();
+    // jsdom has no window focus; the in-app notice requires it (P39).
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("keeps conversations but marks them stale on a reset of the same server", () => {
@@ -192,13 +204,13 @@ describe("chat mirror", () => {
     stop();
   });
 
-  it("sounds a direct message in the core and keeps the system notification silent", () => {
-    const notifications: { title: string; options?: NotificationOptions }[] = [];
+  it("never creates a web notification", () => {
+    const construct = vi.fn();
     class FakeNotification {
       static permission: NotificationPermission = "granted";
       static requestPermission = vi.fn(async () => "granted" as NotificationPermission);
-      constructor(title: string, options?: NotificationOptions) {
-        notifications.push(options ? { title, options } : { title });
+      constructor(...args: unknown[]) {
+        construct(...args);
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
@@ -219,10 +231,48 @@ describe("chat mirror", () => {
     });
 
     expect(mocks.playVoiceSound).toHaveBeenCalledWith("directMessage");
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0]?.options?.silent).toBe(true);
+    expect(construct).not.toHaveBeenCalled();
+    expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
+    // The focused window still gets the in-app notice.
+    expect(useChatStore.getState().notices).toHaveLength(1);
     stop();
-    vi.unstubAllGlobals();
+  });
+
+  it("shows an in-app notice only while the window is focused", () => {
+    const stop = startChatMirror();
+    listener(snapshot("server-a"));
+
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    listener(created({ id: 20, mentionUserIds: [1] }));
+    expect(useChatStore.getState().notices).toHaveLength(0);
+
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    listener(created({ id: 21, mentionUserIds: [1] }));
+    expect(useChatStore.getState().notices).toHaveLength(1);
+    expect(useChatStore.getState().notices[0]?.key).toBe("channel:1");
+
+    // The conversation on screen counts as read: another notice is noise.
+    useChatStore.getState().setActive("channel:1");
+    listener(created({ id: 22, mentionUserIds: [1] }));
+    expect(useChatStore.getState().notices).toHaveLength(1);
+    stop();
+  });
+
+  it("reports the active conversation to the core", () => {
+    useChatStore.getState().setActive("channel:1");
+    expect(mocks.setChatFocus).toHaveBeenLastCalledWith({
+      kind: "channel",
+      channelId: 1,
+    });
+
+    useChatStore.getState().setActive("dm:2");
+    expect(mocks.setChatFocus).toHaveBeenLastCalledWith({
+      kind: "dm",
+      peerId: 2,
+    });
+
+    useChatStore.getState().setActive(null);
+    expect(mocks.setChatFocus).toHaveBeenLastCalledWith(null);
   });
 
   function created(overrides: Partial<MessageView>): CoreEvent {
@@ -348,6 +398,46 @@ describe("chat mirror", () => {
     listener(snapshot("server-a"));
 
     expect(mocks.playVoiceSound).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("applies typing and clears it on a message, a leave and a reset", () => {
+    const stop = startChatMirror();
+    listener(snapshot("server-a"));
+
+    const typing = (userId: number): CoreEvent => ({
+      type: "delta",
+      payload: {
+        type: "typingUpdated",
+        payload: {
+          userId,
+          channelId: 1,
+          peerUserId: 0,
+          typing: true,
+          expiresInMs: 6000,
+        },
+      },
+    });
+
+    listener(typing(2));
+    expect(useTypingStore.getState().typists["channel:1"]?.[2]).toBeDefined();
+
+    listener({
+      type: "delta",
+      payload: { type: "messageCreated", payload: message(3) },
+    });
+    expect(useTypingStore.getState().typists["channel:1"]?.[2]).toBeUndefined();
+
+    listener(typing(3));
+    listener({
+      type: "delta",
+      payload: { type: "userLeft", payload: { userId: 3 } },
+    });
+    expect(useTypingStore.getState().typists["channel:1"]?.[3]).toBeUndefined();
+
+    listener(typing(4));
+    listener(reset("server-a"));
+    expect(useTypingStore.getState().typists).toEqual({});
     stop();
   });
 });

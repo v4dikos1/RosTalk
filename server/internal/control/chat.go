@@ -118,6 +118,33 @@ func (p *Plane) handleMarkRead(ctx context.Context, session *state.Session, requ
 	p.replyAck(session, requestID)
 }
 
+func (p *Plane) handleSetTyping(ctx context.Context, session *state.Session, requestID uint64, req *rostalkv1.SetTyping) {
+	conversation, ok := chatConversation(req.GetTarget())
+	if !ok {
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"the typing target must be a channel or a user")
+		return
+	}
+	if err := p.chat.Typing(ctx, session.UserID(), conversation, req.GetTyping()); err != nil {
+		p.replyChatError(session, requestID, err)
+		return
+	}
+	p.replyAck(session, requestID)
+}
+
+func (p *Plane) handleReactMessage(ctx context.Context, session *state.Session, requestID uint64, req *rostalkv1.ReactMessage) {
+	if req.GetMessageId() == 0 {
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"message_id must not be zero")
+		return
+	}
+	if err := p.chat.React(ctx, session.UserID(), int64(req.GetMessageId()), req.GetEmoji(), req.GetAdd()); err != nil {
+		p.replyChatError(session, requestID, err)
+		return
+	}
+	p.replyAck(session, requestID)
+}
+
 func (p *Plane) replyChatError(session *state.Session, requestID uint64, err error) {
 	switch {
 	case errors.Is(err, chat.ErrNotFound), errors.Is(err, chat.ErrInvalidTarget):
@@ -131,7 +158,8 @@ func (p *Plane) replyChatError(session *state.Session, requestID uint64, err err
 			"you are sending messages too quickly")
 	case errors.Is(err, chat.ErrEmptyBody), errors.Is(err, chat.ErrBodyTooLong),
 		errors.Is(err, chat.ErrTooManyAttachments), errors.Is(err, chat.ErrAttachmentInvalid),
-		errors.Is(err, chat.ErrInvalidCursor):
+		errors.Is(err, chat.ErrInvalidCursor), errors.Is(err, chat.ErrInvalidReaction),
+		errors.Is(err, chat.ErrTooManyReactions):
 		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST, err.Error())
 	default:
 		p.logger.Error("chat request failed", "error", err)

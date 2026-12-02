@@ -369,6 +369,7 @@ export function channelView(channel: Channel): ChannelView {
     userCount: channel.userCount,
     voiceProfile: voiceProfileName(channel.voiceProfile),
     afk: channel.afk,
+    music: null,
   };
 }
 

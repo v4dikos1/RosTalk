@@ -18,7 +18,10 @@ function channel(overrides: Partial<ChannelView> = {}): ChannelView {
   return fixtureChannel(4, 101, 1, longName, longTopic, "voice", overrides);
 }
 
-function renderHeader(overrides: Partial<ChannelView> = {}) {
+function renderHeader(
+  overrides: Partial<ChannelView> = {},
+  music?: { canStart: boolean; onStart: () => void },
+) {
   const onWatch = vi.fn();
   const onToggle = vi.fn();
   render(
@@ -32,6 +35,9 @@ function renderHeader(overrides: Partial<ChannelView> = {}) {
         onWatchStreams={onWatch}
         onStartStream={() => {}}
         onStopStream={() => {}}
+        {...(music
+          ? { canStartMusic: music.canStart, onStartMusic: music.onStart }
+          : {})}
         membersOpen
         onToggleMembers={onToggle}
       />
@@ -76,6 +82,27 @@ describe("ChannelHeader", () => {
     expect(onWatch).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByTestId("toggle-members"));
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the music action only when the caller may start it", async () => {
+    const { unmount } = render(
+      <TooltipProvider delayDuration={0}>
+        <ChannelHeader
+          channel={channel()}
+          memberCount={6}
+          connected
+          onJoin={() => {}}
+          canStartMusic={false}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByTestId("start-music")).toBeNull();
+    unmount();
+
+    const onStart = vi.fn();
+    renderHeader({}, { canStart: true, onStart });
+    await userEvent.click(screen.getByTestId("start-music"));
+    expect(onStart).toHaveBeenCalledTimes(1);
   });
 
   it("no longer duplicates invite or leaving from the header", () => {

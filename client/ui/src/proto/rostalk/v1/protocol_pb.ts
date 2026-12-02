@@ -22,9 +22,9 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { AdminAction, AdminResult } from "./admin_pb";
 import { file_rostalk_v1_admin } from "./admin_pb";
-import type { JoinChannel, LeaveChannel, MediaCredentials, RequestMediaCredentials, SetNickname, SetVoiceState, SetWatching } from "./channels_pb";
+import type { JoinChannel, LeaveChannel, MediaCredentials, RequestMediaCredentials, SetChannelMusic, SetNickname, SetVoiceState, SetWatching } from "./channels_pb";
 import { file_rostalk_v1_channels } from "./channels_pb";
-import type { ChatHistoryPage, ChatHistoryRequest, ChatSend, DeleteMessage, EditMessage, MarkRead, Message as Message$1 } from "./chat_pb";
+import type { ChatHistoryPage, ChatHistoryRequest, ChatSend, DeleteMessage, EditMessage, MarkRead, Message as Message$1, ReactMessage, SetTyping } from "./chat_pb";
 import { file_rostalk_v1_chat } from "./chat_pb";
 import type { Error } from "./error_pb";
 import { file_rostalk_v1_error } from "./error_pb";
@@ -38,7 +38,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/protocol.proto.
  */
 export const file_rostalk_v1_protocol: GenFile = /*@__PURE__*/
-  fileDesc("Chlyb3N0YWxrL3YxL3Byb3RvY29sLnByb3RvEgpyb3N0YWxrLnYxIu0FCgtDbGllbnRGcmFtZRISCgpyZXF1ZXN0X2lkGAEgASgEEiIKBWhlbGxvGAogASgLMhEucm9zdGFsay52MS5IZWxsb0gAEjAKDGF1dGhlbnRpY2F0ZRgLIAEoCzIYLnJvc3RhbGsudjEuQXV0aGVudGljYXRlSAASLwoMam9pbl9jaGFubmVsGBQgASgLMhcucm9zdGFsay52MS5Kb2luQ2hhbm5lbEgAEjEKDWxlYXZlX2NoYW5uZWwYFSABKAsyGC5yb3N0YWxrLnYxLkxlYXZlQ2hhbm5lbEgAEjQKD3NldF92b2ljZV9zdGF0ZRgWIAEoCzIZLnJvc3RhbGsudjEuU2V0Vm9pY2VTdGF0ZUgAEi8KDHNldF9uaWNrbmFtZRgXIAEoCzIXLnJvc3RhbGsudjEuU2V0Tmlja25hbWVIABIvCgxzZXRfd2F0Y2hpbmcYGCABKAsyFy5yb3N0YWxrLnYxLlNldFdhdGNoaW5nSAASSAoZcmVxdWVzdF9tZWRpYV9jcmVkZW50aWFscxgeIAEoCzIjLnJvc3RhbGsudjEuUmVxdWVzdE1lZGlhQ3JlZGVudGlhbHNIABIpCgljaGF0X3NlbmQYKCABKAsyFC5yb3N0YWxrLnYxLkNoYXRTZW5kSAASLwoMZWRpdF9tZXNzYWdlGCkgASgLMhcucm9zdGFsay52MS5FZGl0TWVzc2FnZUgAEjMKDmRlbGV0ZV9tZXNzYWdlGCogASgLMhkucm9zdGFsay52MS5EZWxldGVNZXNzYWdlSAASNgoMY2hhdF9oaXN0b3J5GCsgASgLMh4ucm9zdGFsay52MS5DaGF0SGlzdG9yeVJlcXVlc3RIABIpCgltYXJrX3JlYWQYLCABKAsyFC5yb3N0YWxrLnYxLk1hcmtSZWFkSAASLwoMYWRtaW5fYWN0aW9uGDIgASgLMhcucm9zdGFsay52MS5BZG1pbkFjdGlvbkgAQgkKB3BheWxvYWQirwMKC1NlcnZlckZyYW1lEhAKCHJlcGx5X3RvGAEgASgEEiIKBWVycm9yGAIgASgLMhEucm9zdGFsay52MS5FcnJvckgAEh4KA2FjaxgDIAEoCzIPLnJvc3RhbGsudjEuQWNrSAASKgoJY2hhbGxlbmdlGAogASgLMhUucm9zdGFsay52MS5DaGFsbGVuZ2VIABImCgd3ZWxjb21lGAsgASgLMhMucm9zdGFsay52MS5XZWxjb21lSAASOQoRbWVkaWFfY3JlZGVudGlhbHMYFCABKAsyHC5yb3N0YWxrLnYxLk1lZGlhQ3JlZGVudGlhbHNIABIvCgxhZG1pbl9yZXN1bHQYFSABKAsyFy5yb3N0YWxrLnYxLkFkbWluUmVzdWx0SAASJgoHbWVzc2FnZRgWIAEoCzITLnJvc3RhbGsudjEuTWVzc2FnZUgAEjMKDGNoYXRfaGlzdG9yeRgXIAEoCzIbLnJvc3RhbGsudjEuQ2hhdEhpc3RvcnlQYWdlSAASIgoFZXZlbnQYZCABKAsyES5yb3N0YWxrLnYxLkV2ZW50SABCCQoHcGF5bG9hZCIFCgNBY2tCP1o9Z2l0aHViLmNvbS92NGRpa29zMS9Sb3NUYWxrL3Byb3RvL2dlbi9nby9yb3N0YWxrL3YxO3Jvc3RhbGt2MWIGcHJvdG8z", [file_rostalk_v1_admin, file_rostalk_v1_channels, file_rostalk_v1_chat, file_rostalk_v1_error, file_rostalk_v1_events, file_rostalk_v1_handshake]);
+  fileDesc("Chlyb3N0YWxrL3YxL3Byb3RvY29sLnByb3RvEgpyb3N0YWxrLnYxIocHCgtDbGllbnRGcmFtZRISCgpyZXF1ZXN0X2lkGAEgASgEEiIKBWhlbGxvGAogASgLMhEucm9zdGFsay52MS5IZWxsb0gAEjAKDGF1dGhlbnRpY2F0ZRgLIAEoCzIYLnJvc3RhbGsudjEuQXV0aGVudGljYXRlSAASLwoMam9pbl9jaGFubmVsGBQgASgLMhcucm9zdGFsay52MS5Kb2luQ2hhbm5lbEgAEjEKDWxlYXZlX2NoYW5uZWwYFSABKAsyGC5yb3N0YWxrLnYxLkxlYXZlQ2hhbm5lbEgAEjQKD3NldF92b2ljZV9zdGF0ZRgWIAEoCzIZLnJvc3RhbGsudjEuU2V0Vm9pY2VTdGF0ZUgAEi8KDHNldF9uaWNrbmFtZRgXIAEoCzIXLnJvc3RhbGsudjEuU2V0Tmlja25hbWVIABIvCgxzZXRfd2F0Y2hpbmcYGCABKAsyFy5yb3N0YWxrLnYxLlNldFdhdGNoaW5nSAASOAoRc2V0X2NoYW5uZWxfbXVzaWMYGSABKAsyGy5yb3N0YWxrLnYxLlNldENoYW5uZWxNdXNpY0gAEkgKGXJlcXVlc3RfbWVkaWFfY3JlZGVudGlhbHMYHiABKAsyIy5yb3N0YWxrLnYxLlJlcXVlc3RNZWRpYUNyZWRlbnRpYWxzSAASKQoJY2hhdF9zZW5kGCggASgLMhQucm9zdGFsay52MS5DaGF0U2VuZEgAEi8KDGVkaXRfbWVzc2FnZRgpIAEoCzIXLnJvc3RhbGsudjEuRWRpdE1lc3NhZ2VIABIzCg5kZWxldGVfbWVzc2FnZRgqIAEoCzIZLnJvc3RhbGsudjEuRGVsZXRlTWVzc2FnZUgAEjYKDGNoYXRfaGlzdG9yeRgrIAEoCzIeLnJvc3RhbGsudjEuQ2hhdEhpc3RvcnlSZXF1ZXN0SAASKQoJbWFya19yZWFkGCwgASgLMhQucm9zdGFsay52MS5NYXJrUmVhZEgAEisKCnNldF90eXBpbmcYLSABKAsyFS5yb3N0YWxrLnYxLlNldFR5cGluZ0gAEjEKDXJlYWN0X21lc3NhZ2UYLiABKAsyGC5yb3N0YWxrLnYxLlJlYWN0TWVzc2FnZUgAEi8KDGFkbWluX2FjdGlvbhgyIAEoCzIXLnJvc3RhbGsudjEuQWRtaW5BY3Rpb25IAEIJCgdwYXlsb2FkIq8DCgtTZXJ2ZXJGcmFtZRIQCghyZXBseV90bxgBIAEoBBIiCgVlcnJvchgCIAEoCzIRLnJvc3RhbGsudjEuRXJyb3JIABIeCgNhY2sYAyABKAsyDy5yb3N0YWxrLnYxLkFja0gAEioKCWNoYWxsZW5nZRgKIAEoCzIVLnJvc3RhbGsudjEuQ2hhbGxlbmdlSAASJgoHd2VsY29tZRgLIAEoCzITLnJvc3RhbGsudjEuV2VsY29tZUgAEjkKEW1lZGlhX2NyZWRlbnRpYWxzGBQgASgLMhwucm9zdGFsay52MS5NZWRpYUNyZWRlbnRpYWxzSAASLwoMYWRtaW5fcmVzdWx0GBUgASgLMhcucm9zdGFsay52MS5BZG1pblJlc3VsdEgAEiYKB21lc3NhZ2UYFiABKAsyEy5yb3N0YWxrLnYxLk1lc3NhZ2VIABIzCgxjaGF0X2hpc3RvcnkYFyABKAsyGy5yb3N0YWxrLnYxLkNoYXRIaXN0b3J5UGFnZUgAEiIKBWV2ZW50GGQgASgLMhEucm9zdGFsay52MS5FdmVudEgAQgkKB3BheWxvYWQiBQoDQWNrQj9aPWdpdGh1Yi5jb20vdjRkaWtvczEvUm9zVGFsay9wcm90by9nZW4vZ28vcm9zdGFsay92MTtyb3N0YWxrdjFiBnByb3RvMw", [file_rostalk_v1_admin, file_rostalk_v1_channels, file_rostalk_v1_chat, file_rostalk_v1_error, file_rostalk_v1_events, file_rostalk_v1_handshake]);
 
 /**
  * ClientFrame is a single message sent by the client to the server.
@@ -119,6 +119,15 @@ export type ClientFrame = Message<"rostalk.v1.ClientFrame"> & {
     case: "setWatching";
   } | {
     /**
+     * Start, pause, resume, seek or stop the shared track of the caller's
+     * voice channel. Reply: Ack for every action.
+     *
+     * @generated from field: rostalk.v1.SetChannelMusic set_channel_music = 25;
+     */
+    value: SetChannelMusic;
+    case: "setChannelMusic";
+  } | {
+    /**
      * Ask for media-plane credentials for a channel (voice or screen share).
      *
      * @generated from field: rostalk.v1.RequestMediaCredentials request_media_credentials = 30;
@@ -165,6 +174,22 @@ export type ClientFrame = Message<"rostalk.v1.ClientFrame"> & {
      */
     value: MarkRead;
     case: "markRead";
+  } | {
+    /**
+     * Tell a conversation that the caller is typing or stopped (stage P39).
+     *
+     * @generated from field: rostalk.v1.SetTyping set_typing = 45;
+     */
+    value: SetTyping;
+    case: "setTyping";
+  } | {
+    /**
+     * Add or remove the caller's reaction on a message (stage P39).
+     *
+     * @generated from field: rostalk.v1.ReactMessage react_message = 46;
+     */
+    value: ReactMessage;
+    case: "reactMessage";
   } | {
     /**
      * Administrative action: roles, overrides, invites, settings, moderation.

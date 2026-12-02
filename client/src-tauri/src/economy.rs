@@ -152,6 +152,7 @@ mod tests {
             channel_id,
             voice: VoiceStateView::default(),
             streaming,
+            stream_system_audio: false,
             watching_user_ids: Vec::new(),
             connected_at_unix_ms: 0,
             avatar_hash: String::new(),

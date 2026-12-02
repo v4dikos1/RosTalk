@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Bell,
   Download,
   Fingerprint,
   Info,
@@ -32,6 +33,7 @@ import {
 } from "@/components/settings/hotkeyScope";
 import { PluginSettings } from "@/plugins/new-year/PluginSettings";
 import { DiagnosticsSection } from "@/components/settings/DiagnosticsSection";
+import { NotificationsSection } from "@/components/settings/NotificationsSection";
 import {
   SettingRow,
   SectionTitle,
@@ -92,6 +94,7 @@ const sections: {
   { id: "profile", icon: UserRound },
   { id: "general", icon: Settings2 },
   { id: "appearance", icon: Palette },
+  { id: "notifications", icon: Bell },
   { id: "voice", icon: Mic },
   { id: "hotkeys", icon: Keyboard },
   { id: "identity", icon: Fingerprint },
@@ -1826,6 +1829,7 @@ export function SettingsDialog() {
             {section === "profile" ? <ProfileSection /> : null}
             {section === "general" ? <GeneralSection /> : null}
             {section === "appearance" ? <AppearanceSection /> : null}
+            {section === "notifications" ? <NotificationsSection /> : null}
             {section === "voice" ? <VoiceSection /> : null}
             {section === "hotkeys" ? <HotkeysSection /> : null}
             {section === "identity" ? <IdentitySection /> : null}

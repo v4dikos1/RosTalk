@@ -81,6 +81,10 @@ type Presence struct {
 	ChannelID uint64
 	Voice     VoiceState
 	Streaming bool
+	// StreamSystemAudio is true while the user's screen share publishes the
+	// unfiltered WebView system-audio fallback (stage P41). Such a mix carries
+	// RosTalk's own output, so shared listening may not start in the channel.
+	StreamSystemAudio bool
 	// Watching lists the screen shares the user watches, by streamer id
 	// (stage P12). It never contains a stream outside the user's channel: the
 	// hub keeps only live shares of the same channel and clears the list when
@@ -134,6 +138,7 @@ func (p Presence) Proto() *rostalkv1.User {
 			Away:           p.Voice.Away,
 		},
 		Streaming:         p.Streaming,
+		StreamSystemAudio: p.StreamSystemAudio,
 		WatchingUserIds:   append([]uint64(nil), p.Watching...),
 		ConnectedAtUnixMs: p.ConnectedAt.UnixMilli(),
 		AvatarHash:        p.AvatarHash,
@@ -174,6 +179,9 @@ type Session struct {
 	tenure    uint64 // protected by the Hub lock
 	voice     VoiceState
 	streaming bool
+	// streamSystemAudio is true while the user's screen share publishes the
+	// unfiltered WebView system-audio fallback (stage P41).
+	streamSystemAudio bool
 	// watching lists the screen shares the user watches, by streamer id. It is
 	// kept sorted and deduplicated (stage P12).
 	watching []uint64
@@ -284,22 +292,31 @@ func (s *Session) Streaming() bool {
 	return s.streaming
 }
 
+// StreamSystemAudio reports whether the user's screen share publishes the
+// unfiltered WebView system-audio fallback (stage P41).
+func (s *Session) StreamSystemAudio() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.streamSystemAudio
+}
+
 // Presence returns a copy of the session state.
 func (s *Session) Presence() Presence {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return Presence{
-		UserID:      s.userID,
-		Nickname:    s.nickname,
-		Admin:       s.admin,
-		RoleIDs:     append([]int64(nil), s.roleIDs...),
-		ChannelID:   s.channelID,
-		Voice:       s.voice,
-		Streaming:   s.streaming,
-		Watching:    append([]uint64(nil), s.watching...),
-		ConnectedAt: s.connectedAt,
-		AvatarHash:  s.avatarHash,
-		IP:          s.ip,
+		UserID:            s.userID,
+		Nickname:          s.nickname,
+		Admin:             s.admin,
+		RoleIDs:           append([]int64(nil), s.roleIDs...),
+		ChannelID:         s.channelID,
+		Voice:             s.voice,
+		Streaming:         s.streaming,
+		StreamSystemAudio: s.streamSystemAudio,
+		Watching:          append([]uint64(nil), s.watching...),
+		ConnectedAt:       s.connectedAt,
+		AvatarHash:        s.avatarHash,
+		IP:                s.ip,
 	}
 }
 
@@ -471,6 +488,17 @@ type ChannelSource interface {
 	View(id uint64) (*rostalkv1.Channel, bool)
 }
 
+// MusicSource supplies the shared-listening state of a channel (stage P41) and
+// clears it when the starter leaves. The hub fills Channel.music on every
+// ChannelUpdated it builds; the state machine itself lives in internal/music.
+// Implementations must not call back into the hub.
+type MusicSource interface {
+	// ChannelMusic returns the current wire state of a channel, or nil.
+	ChannelMusic(channelID uint64) *rostalkv1.ChannelMusic
+	// ClearOwnedBy removes the track when userID started it.
+	ClearOwnedBy(channelID uint64, userID int64) bool
+}
+
 // Visibility reports whether a user may see a channel. It is implemented by
 // the role model; a nil Visibility makes every channel visible.
 type Visibility interface {
@@ -484,6 +512,9 @@ type Config struct {
 	QueueSize  int
 	Channels   ChannelSource
 	Visibility Visibility
+	// Music fills Channel.music on ChannelUpdated events and clears the track
+	// when its starter leaves (stage P41). Nil disables shared listening.
+	Music MusicSource
 	// Tokens issues the short-lived HTTP session tokens handed out in Welcome
 	// (stage 4.1). Nil disables them, which tests that only use the control
 	// plane rely on.
@@ -502,6 +533,7 @@ type Hub struct {
 	queueSize  int
 	channels   ChannelSource
 	visibility Visibility
+	music      MusicSource
 	tokens     *sessionauth.Registry
 	logger     *slog.Logger
 }
@@ -522,6 +554,7 @@ func NewHub(cfg Config) *Hub {
 		queueSize:  queueSize,
 		channels:   cfg.Channels,
 		visibility: cfg.Visibility,
+		music:      cfg.Music,
 		tokens:     cfg.Tokens,
 		logger:     logger,
 	}
@@ -795,6 +828,11 @@ func (h *Hub) UnregisterSession(s *Session) ([]uint64, bool) {
 			break
 		}
 	}
+	// Shared listening ends with the user who started it (stage P41): the
+	// track belongs to the presence, not to a listener who may remain.
+	if h.music != nil {
+		h.music.ClearOwnedBy(channelID, s.UserID())
+	}
 	emptied := h.channelBecameEmptyLocked(channelID)
 
 	h.broadcastLocked(&rostalkv1.ServerFrame{
@@ -846,6 +884,11 @@ func (h *Hub) EvictFromChannels(channelIDs []uint64) []int64 {
 		s.watching = nil
 		s.mu.Unlock()
 		evicted = append(evicted, userID)
+		// A removed channel cannot keep a shared track, and the evicted user
+		// may be the starter (stage P41).
+		if h.music != nil {
+			h.music.ClearOwnedBy(from, userID)
+		}
 		h.broadcastLocked(&rostalkv1.ServerFrame{
 			Payload: &rostalkv1.ServerFrame_Event{Event: &rostalkv1.Event{
 				Payload: &rostalkv1.Event_UserMoved{UserMoved: &rostalkv1.UserMoved{
@@ -861,6 +904,7 @@ func (h *Hub) EvictFromChannels(channelIDs []uint64) []int64 {
 		} else if watchingReset {
 			h.broadcastUserUpdatedLocked(s)
 		}
+		h.broadcastChannelCountsLocked(from)
 	}
 	return evicted
 }
@@ -954,6 +998,12 @@ func (h *Hub) moveLocked(userID int64, channelID uint64, userLimit uint32) (Move
 		s.watching = nil
 	}
 	s.mu.Unlock()
+
+	// Shared listening belongs to the channel where it started: leaving that
+	// channel stops the track for everyone who stays (stage P41).
+	if from != channelID && h.music != nil {
+		h.music.ClearOwnedBy(from, userID)
+	}
 
 	result := MoveResult{Moved: true, FromChannelID: from, ToChannelID: channelID}
 	h.broadcastLocked(&rostalkv1.ServerFrame{
@@ -1104,6 +1154,45 @@ func (h *Hub) SetStreaming(userID int64, streaming bool) (bool, error) {
 		h.clearWatchersLocked(userID)
 	}
 	return true, nil
+}
+
+// SetStreamSystemAudio marks whether the user's screen share publishes the
+// unfiltered WebView system-audio fallback (stage P41) and announces it. Such a
+// mix contains RosTalk's own output, so shared listening may not start in the
+// channel while the flag is set.
+func (h *Hub) SetStreamSystemAudio(userID int64, on bool) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[userID]
+	if !ok {
+		return false, ErrNotOnline
+	}
+	s.mu.Lock()
+	changed := s.streamSystemAudio != on
+	s.streamSystemAudio = on
+	s.mu.Unlock()
+	if !changed {
+		return false, nil
+	}
+	h.broadcastUserUpdatedLocked(s)
+	return true, nil
+}
+
+// ChannelHasSystemAudio reports whether any user in the channel publishes the
+// unfiltered system-audio fallback. The control plane refuses to start shared
+// music while a share like that runs (stage P41).
+func (h *Hub) ChannelHasSystemAudio(channelID uint64) bool {
+	if channelID == 0 {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.sessions {
+		if s.ChannelID() == channelID && s.StreamSystemAudio() {
+			return true
+		}
+	}
+	return false
 }
 
 // SetWatching replaces the set of screen shares the user watches and announces
@@ -1386,6 +1475,9 @@ func (h *Hub) broadcastChannelCountsLocked(channelIDs ...uint64) {
 			continue
 		}
 		view.UserCount = uint32(h.countLocked(id))
+		if h.music != nil {
+			view.Music = h.music.ChannelMusic(id)
+		}
 		h.broadcastLocked(&rostalkv1.ServerFrame{
 			Payload: &rostalkv1.ServerFrame_Event{Event: &rostalkv1.Event{
 				Payload: &rostalkv1.Event_ChannelUpdated{ChannelUpdated: &rostalkv1.ChannelUpdated{

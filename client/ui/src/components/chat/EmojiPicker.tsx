@@ -40,6 +40,13 @@ function loadEmojiSource(): Promise<EmojiSource> {
 export interface EmojiPickerProps {
   /** Inserts the chosen glyph at the caret of the composer. */
   onSelect: (char: string) => void;
+  /**
+   * `reaction` turns the trigger into the message action button (stage P39):
+   * the same popover, smaller icon and the "add reaction" label.
+   */
+  trigger?: "composer" | "reaction";
+  /** Disables the action trigger while the session is not connected. */
+  disabled?: boolean;
 }
 
 /**
@@ -49,9 +56,18 @@ export interface EmojiPickerProps {
  * chunk stays small. Radix Popover owns Escape, outside-click and collision
  * handling; the grid is virtualized by rows, because the set has ~4000
  * entries. Category labels come from i18n; keywords are ru/en data.
+ *
+ * Stage P39 reuses it for message reactions: the trigger is then the action
+ * button inside the message toolbar, and picking an emoji calls the caller's
+ * `onSelect` with the glyph.
  */
-export function EmojiPicker({ onSelect }: EmojiPickerProps) {
+export function EmojiPicker({
+  onSelect,
+  trigger = "composer",
+  disabled = false,
+}: EmojiPickerProps) {
   const { t } = useTranslation();
+  const reaction = trigger === "reaction";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<string | null>(null);
@@ -205,10 +221,17 @@ export function EmojiPicker({ onSelect }: EmojiPickerProps) {
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={t("chat.emoji")}
-          data-testid="chat-emoji"
+          className={reaction ? "size-6" : undefined}
+          aria-label={t(reaction ? "chat.addReaction" : "chat.emoji")}
+          title={
+            reaction
+              ? t(disabled ? "chat.reactionOffline" : "chat.addReaction")
+              : undefined
+          }
+          disabled={disabled}
+          data-testid={reaction ? "message-add-reaction" : "chat-emoji"}
         >
-          <Smile className="size-4" aria-hidden />
+          <Smile className={reaction ? "size-3" : "size-4"} aria-hidden />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -218,11 +241,13 @@ export function EmojiPicker({ onSelect }: EmojiPickerProps) {
         className="w-80 p-2"
         data-testid="emoji-picker"
         onCloseAutoFocus={(event) => {
-          // After a pick the composer takes focus; on Escape Radix returns it
-          // to the trigger as usual.
+          // After a pick the composer takes focus; in the message toolbar the
+          // trigger gets it back so the keyboard stays on the same message.
           if (picked.current) {
             picked.current = false;
-            event.preventDefault();
+            if (!reaction) {
+              event.preventDefault();
+            }
           }
         }}
       >

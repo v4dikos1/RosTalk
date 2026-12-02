@@ -81,6 +81,12 @@ message ServerInfo {
   // itself never leaves the server. When false clients must not show the GIF
   // picker.
   bool gif_enabled = 11;
+
+  // True when the server relays typing indicators (stage P39).
+  bool chat_typing = 12;
+
+  // True when the server stores and relays message reactions (stage P39).
+  bool chat_reactions = 13;
 }
 
 // LoginMode is the server admission policy.
@@ -165,6 +171,33 @@ message Channel {
   // the channel restores the user's own microphone setting. Clients show the
   // flag and must not offer to unmute while the user is in the channel.
   bool afk = 12;
+
+  // Shared track currently playing in this voice channel (stage P41), unset
+  // when nothing plays. Every listener plays it in its own SoundCloud widget;
+  // the audio never travels through the server or the media plane.
+  ChannelMusic music = 13;
+}
+
+// ChannelMusic is the shared track of one voice channel (stage P41).
+message ChannelMusic {
+  // Canonical SoundCloud track link, https://soundcloud.com/<user>/<track>.
+  string url = 1;
+
+  // User id of the participant who started the track. It may stop the track
+  // and report FINISHED or FAILED; a moderator may also stop or replace it.
+  uint64 started_by = 2;
+
+  // True while playback is paused.
+  bool paused = 3;
+
+  // Playback position in milliseconds at the moment this frame was built.
+  // Clients compare it with their own elapsed time and correct drift with a
+  // seek instead of relying on a shared clock.
+  uint64 position_ms = 4;
+
+  // Monotonically increasing revision of the channel music state. A client
+  // ignores any Channel.music with a revision not newer than the one it holds.
+  uint64 revision = 5;
 }
 
 // ChannelKind distinguishes voice rooms from text channels.
@@ -210,6 +243,13 @@ message User {
 
   // True while the user publishes a screen share.
   bool streaming = 6;
+
+  // True while the user's screen share publishes the unfiltered WebView
+  // system-audio fallback (stage P41). Such a mix contains RosTalk's own
+  // output, so shared listening must not start in the same channel while it
+  // runs. The core capture path publishes from the voice participant and never
+  // sets this flag.
+  bool stream_system_audio = 10;
 
   // Unix timestamp in milliseconds when the user connected to this server.
   int64 connected_at_unix_ms = 7;

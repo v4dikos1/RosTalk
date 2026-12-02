@@ -27,8 +27,9 @@ use crate::error::{CoreError, CoreErrorCode, ServerErrorCode};
 use crate::identity::IdentityProvider;
 use crate::link::{self, InviteLink};
 use crate::model::{
-    self, BookmarkLogin, ChatProxyView, ChatTarget, ConnectionPhase, CoreEvent, CoreState,
-    ReconnectInfo, ServerProbeView, StateDelta,
+    self, BookmarkLogin, ChannelMusicAction, ChannelMusicRequest, ChatProxyView, ChatTarget,
+    ConnectionPhase, CoreEvent, CoreState, MusicStopReason, ReconnectInfo, ServerProbeView,
+    StateDelta,
 };
 use crate::proto;
 use crate::protocol::{self, HelloParams, Incoming, Session};
@@ -334,6 +335,9 @@ struct Inner {
     /// registered by the server later, so a `SESSION_REPLACED` inside
     /// [`LATE_HANDSHAKE_GRACE`] can be the client's own stale attempt.
     late_handshakes: Mutex<Vec<Instant>>,
+    /// Set when the server answered `SetTyping` with `INVALID_REQUEST`: the
+    /// core stops sending typing frames until the next snapshot (stage P39).
+    typing_denied: AtomicBool,
 }
 
 impl Inner {
@@ -348,6 +352,8 @@ impl Inner {
         *self.stream_target.lock() = None;
         *self.stream_secret.lock() = None;
         self.last_channel.store(0, Ordering::SeqCst);
+        // A different server may support typing again.
+        self.typing_denied.store(false, Ordering::SeqCst);
         let delta = {
             let mut state = self.state.write();
             state.clear_session();
@@ -497,6 +503,7 @@ impl CoreHandle {
                     u64::try_from(protocol::HANDSHAKE_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
                 ),
                 late_handshakes: Mutex::new(Vec::new()),
+                typing_denied: AtomicBool::new(false),
             }),
         })
     }
@@ -773,6 +780,56 @@ impl CoreHandle {
         .await
     }
 
+    /// Tells a conversation that the caller is typing or stopped (stage P39).
+    ///
+    /// Typing is advisory and best effort. A server that does not advertise
+    /// `chat_typing` gets no frame, and a server that still answers
+    /// `INVALID_REQUEST` marks the capability off until the next snapshot,
+    /// without a toast: an old server simply has no typing indicator.
+    pub async fn set_typing(&self, target: ChatTarget, typing: bool) -> Result<(), CoreError> {
+        if self.inner.typing_denied.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let supported = {
+            let state = self.inner.state.read();
+            state
+                .state()
+                .server
+                .as_ref()
+                .is_some_and(|server| server.chat_typing)
+        };
+        if !supported {
+            return Ok(());
+        }
+        match self
+            .request(typing_payload(target, typing), RequestKind::Generic)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(error) if invalid_request(&error) => {
+                self.inner.typing_denied.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Adds or removes the caller's reaction on a message (stage P39). The
+    /// server answers with an Ack and sends the new full list to every
+    /// participant as a `reactionsUpdated` delta.
+    pub async fn react_message(
+        &self,
+        message_id: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), CoreError> {
+        self.request(
+            reaction_payload(message_id, emoji, add),
+            RequestKind::Generic,
+        )
+        .await
+    }
+
     /// Coordinates of the loopback chat proxy, `None` while disconnected.
     ///
     /// The page uses this URL for history, uploads and attachment reads; the
@@ -848,6 +905,55 @@ impl CoreHandle {
     pub async fn set_watching(&self, streamer_ids: Vec<u64>) -> Result<(), CoreError> {
         self.request(
             proto::client_frame::Payload::SetWatching(proto::SetWatching { streamer_ids }),
+            RequestKind::Generic,
+        )
+        .await
+    }
+
+    /// Starts, pauses, resumes, seeks or stops the shared track of the caller's
+    /// voice channel (stage P41). The server owns the state and the position and
+    /// replies with an `Ack`; every listener receives the new `Channel.music`
+    /// in a `ChannelUpdated` delta.
+    pub async fn set_channel_music(&self, request: ChannelMusicRequest) -> Result<(), CoreError> {
+        let action = match request.action {
+            ChannelMusicAction::Start => {
+                let url = request.url.trim().to_owned();
+                if url.is_empty() {
+                    return Err(CoreError::new(
+                        CoreErrorCode::InvalidRequest,
+                        "a SoundCloud track link is required",
+                    ));
+                }
+                proto::set_channel_music::Action::Start(proto::MusicStart {
+                    url,
+                    position_ms: request.position_ms,
+                })
+            }
+            ChannelMusicAction::Pause => {
+                proto::set_channel_music::Action::Pause(proto::MusicPause {
+                    position_ms: request.position_ms,
+                })
+            }
+            ChannelMusicAction::Resume => {
+                proto::set_channel_music::Action::Resume(proto::MusicResume {
+                    position_ms: request.position_ms,
+                })
+            }
+            ChannelMusicAction::Seek => proto::set_channel_music::Action::Seek(proto::MusicSeek {
+                position_ms: request.position_ms,
+            }),
+            ChannelMusicAction::Stop => proto::set_channel_music::Action::Stop(proto::MusicStop {
+                reason: match request.reason {
+                    MusicStopReason::Stopped => proto::MusicStopReason::Stopped as i32,
+                    MusicStopReason::Finished => proto::MusicStopReason::Finished as i32,
+                    MusicStopReason::Failed => proto::MusicStopReason::Failed as i32,
+                },
+            }),
+        };
+        self.request(
+            proto::client_frame::Payload::SetChannelMusic(proto::SetChannelMusic {
+                action: Some(action),
+            }),
             RequestKind::Generic,
         )
         .await
@@ -1575,6 +1681,9 @@ impl Worker {
             state.set_bookmarks(servers);
             state.set_active_server(active);
         }
+        // A reconnect is a fresh session: the server may support typing now,
+        // even if the previous one rejected it (stage P39).
+        self.inner.typing_denied.store(false, Ordering::SeqCst);
         // The profile keeps the last accepted nickname, so the first login asks
         // once and the profile screen can pre-fill it after a restart.
         if !nickname.trim().is_empty() {
@@ -2462,6 +2571,30 @@ fn chat_target(target: ChatTarget) -> proto::ChatTarget {
     }
 }
 
+/// Maps a typing command to its wire frame. Split out so the command mapping is
+/// testable without a live session.
+fn typing_payload(target: ChatTarget, typing: bool) -> proto::client_frame::Payload {
+    proto::client_frame::Payload::SetTyping(proto::SetTyping {
+        target: Some(chat_target(target)),
+        typing,
+    })
+}
+
+/// Maps a reaction toggle to its wire frame.
+fn reaction_payload(message_id: u64, emoji: String, add: bool) -> proto::client_frame::Payload {
+    proto::client_frame::Payload::ReactMessage(proto::ReactMessage {
+        message_id,
+        emoji,
+        add,
+    })
+}
+
+/// True when a server rejected a request as unknown for its version.
+fn invalid_request(error: &CoreError) -> bool {
+    error.code == CoreErrorCode::ServerError
+        && error.server_code == Some(ServerErrorCode::InvalidRequest)
+}
+
 fn voice_flags_request(prefs: VoicePreferences) -> Option<proto::SetVoiceState> {
     (prefs.self_muted || prefs.self_deafened).then_some(proto::SetVoiceState {
         self_muted: Some(prefs.self_muted),
@@ -2490,6 +2623,80 @@ mod tests {
         let core =
             CoreHandle::new(Arc::new(vault), dir.path(), Arc::new(|_| {}), "1.2.3").expect("core");
         assert_eq!(core.state().client_version, "1.2.3");
+    }
+
+    fn target_from_payload(payload: proto::client_frame::Payload) -> (u64, bool) {
+        let proto::client_frame::Payload::SetTyping(frame) = payload else {
+            panic!("not a SetTyping payload");
+        };
+        let id = match frame.target.and_then(|target| target.target) {
+            Some(proto::chat_target::Target::ChannelId(id)) => id,
+            Some(proto::chat_target::Target::PeerUserId(id)) => id,
+            None => panic!("SetTyping has no target"),
+        };
+        (id, frame.typing)
+    }
+
+    #[test]
+    fn typing_command_maps_target_and_flag() {
+        assert_eq!(
+            target_from_payload(typing_payload(ChatTarget::Channel { channel_id: 3 }, true)),
+            (3, true)
+        );
+        assert_eq!(
+            target_from_payload(typing_payload(ChatTarget::Dm { peer_id: 9 }, false)),
+            (9, false)
+        );
+    }
+
+    #[test]
+    fn reaction_command_maps_message_emoji_and_toggle() {
+        let proto::client_frame::Payload::ReactMessage(frame) =
+            reaction_payload(42, "👍".to_owned(), true)
+        else {
+            panic!("not a ReactMessage payload");
+        };
+        assert_eq!(frame.message_id, 42);
+        assert_eq!(frame.emoji, "👍");
+        assert!(frame.add);
+
+        let proto::client_frame::Payload::ReactMessage(frame) =
+            reaction_payload(42, "🔥".to_owned(), false)
+        else {
+            panic!("not a ReactMessage payload");
+        };
+        assert_eq!(frame.emoji, "🔥");
+        assert!(!frame.add);
+    }
+
+    #[tokio::test]
+    async fn set_typing_is_skipped_on_old_server() {
+        let (core, _dir) = test_core();
+        let target = ChatTarget::Channel { channel_id: 3 };
+        {
+            let mut state = core.inner.state.write();
+            // Proto defaults are exactly what a pre-P39 server reports.
+            state.state_mut().server = Some(model::server_view(&proto::ServerInfo::default()));
+        }
+        core.set_typing(target, true)
+            .await
+            .expect("typing on an old server is a silent no-op");
+
+        // With the capability on, the core does try to send; without a worker
+        // the request fails as not connected, which proves the guard above
+        // was what skipped the old-server call.
+        {
+            let mut state = core.inner.state.write();
+            state.state_mut().server = Some(model::server_view(&proto::ServerInfo {
+                chat_typing: true,
+                ..Default::default()
+            }));
+        }
+        let error = core
+            .set_typing(target, true)
+            .await
+            .expect_err("a typing frame needs a session");
+        assert_eq!(error.code, CoreErrorCode::NotConnected);
     }
 
     #[test]
@@ -2872,6 +3079,7 @@ mod tests {
             channel_id,
             voice: model::VoiceStateView::default(),
             streaming: false,
+            stream_system_audio: false,
             watching_user_ids: Vec::new(),
             connected_at_unix_ms: 0,
             avatar_hash: String::new(),

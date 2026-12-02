@@ -1,4 +1,5 @@
 import type {
+  ChannelMusicRequest,
   ChatProxyView,
   ChatTarget,
   ClientSettings,
@@ -119,6 +120,18 @@ export const tauriCoreApi: CoreApi = {
     await commands.markRead(toBindingTarget(target), upToMessageId);
   },
 
+  async setTyping(target: ChatTarget, typing: boolean): Promise<void> {
+    await commands.setTyping(toBindingTarget(target), typing);
+  },
+
+  async reactMessage(messageId: number, emoji: string, add: boolean): Promise<void> {
+    await commands.reactMessage(messageId, emoji, add);
+  },
+
+  async setChatFocus(target: ChatTarget | null): Promise<void> {
+    await commands.setChatFocus(target ? toBindingTarget(target) : null);
+  },
+
   async chatProxy(): Promise<ChatProxyView | null> {
     return commands.chatProxy();
   },
@@ -131,6 +144,10 @@ export const tauriCoreApi: CoreApi = {
 
   async setWatching(streamerIds: number[]): Promise<void> {
     await commands.setWatching(streamerIds);
+  },
+
+  async setChannelMusic(request: ChannelMusicRequest): Promise<void> {
+    await commands.setChannelMusic(request);
   },
 
   async nativeStreamSupport(): Promise<NativeStreamSupport> {

@@ -355,6 +355,20 @@ export interface HistoryPage {
   hasMore: boolean;
 }
 
+/**
+ * A message from a server older than P39 has no `reactions` field. The cache
+ * and the UI always see an array, so history and the fixture adapter normalise
+ * it here once (stage P39).
+ */
+function normalizeHistory(page: HistoryPage): HistoryPage {
+  return {
+    ...page,
+    messages: page.messages.map((message) =>
+      message.reactions ? message : { ...message, reactions: [] },
+    ),
+  };
+}
+
 /** One page of history through the loopback proxy. */
 export async function fetchHistory(
   proxy: ChatProxyView,
@@ -363,7 +377,7 @@ export async function fetchHistory(
   limit = 50,
 ): Promise<HistoryPage> {
   if (isFixture(proxy)) {
-    return fixtureChatHistory(target, cursor, limit);
+    return normalizeHistory(fixtureChatHistory(target, cursor, limit));
   }
   const params = new URLSearchParams();
   if (target.kind === "channel") {
@@ -381,7 +395,7 @@ export async function fetchHistory(
   if (!response.ok) {
     throw await proxyError(response);
   }
-  return (await response.json()) as HistoryPage;
+  return normalizeHistory((await response.json()) as HistoryPage);
 }
 
 export interface UploadOptions {

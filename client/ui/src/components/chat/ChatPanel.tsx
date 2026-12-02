@@ -11,6 +11,7 @@ import { useCoreStore } from "@/store/coreStore";
 
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
+import { TypingIndicator } from "./TypingIndicator";
 import { useChatUploads } from "./useChatUploads";
 
 export interface ChatPanelProps {
@@ -153,6 +154,7 @@ export function ChatPanel({
         canManage={canManage}
         active={active}
       />
+      <TypingIndicator target={target} />
       <MessageComposer
         target={target}
         placeholder={placeholder}

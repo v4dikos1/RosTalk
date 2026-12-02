@@ -1,4 +1,4 @@
-import { Copy, Download, Loader2, Pencil, Trash2, X } from "lucide-react";
+import { Copy, Download, Loader2, Music2, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,8 +11,10 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { coreApi } from "@/core";
 import type {
   AttachmentView,
+  ChannelView,
   ChatProxyView,
   MessageView,
   UserView,
@@ -26,15 +28,24 @@ import {
   MAX_COPY_IMAGE_PIXELS,
 } from "@/lib/chat";
 import { Markup } from "@/lib/markup";
+import { canStartMusicInChannel } from "@/lib/musicAccess";
 import { roleNameStyle } from "@/lib/roles";
+import {
+  findSoundCloudLink,
+  findSoundCloudTrack,
+} from "@/lib/soundcloudUrl";
 import { formatClock } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
-import { useCoreStore } from "@/store/coreStore";
+import { runCoreAction, useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+
+import { EmojiPicker } from "./EmojiPicker";
+import { MessageReactions } from "./MessageReactions";
 
 /** Stable empty list for a not-yet-hydrated core state. */
 const NO_USERS: UserView[] = [];
+const NO_CHANNELS: ChannelView[] = [];
 
 export interface MessageItemProps {
   message: MessageView;
@@ -72,7 +83,36 @@ export function MessageItem({
   const { t } = useTranslation();
   const locale = useSettingsStore((store) => store.settings?.locale ?? "ru");
   const users = useCoreStore((store) => store.state?.users ?? NO_USERS);
+  const channels = useCoreStore((store) => store.state?.channels ?? NO_CHANNELS);
+  const permissions = useCoreStore((store) => store.state?.permissions ?? null);
+  const connection = useCoreStore((store) => store.state?.connection);
   const author = users.find((user) => user.id === message.senderId) ?? null;
+  const soundcloudLink = useMemo(
+    () => findSoundCloudTrack(message.body) ?? findSoundCloudLink(message.body),
+    [message.body],
+  );
+  const selfUser = users.find((user) => user.id === selfUserId);
+  const voiceChannel = channels.find(
+    (channel) =>
+      channel.id === selfUser?.channelId &&
+      channel.kind === "voice" &&
+      !channel.afk,
+  );
+  const channelPermissions =
+    permissions?.channels.find((entry) => entry.channelId === voiceChannel?.id)
+      ?.permissions ??
+    permissions?.server ??
+    [];
+  const canStartMusic =
+    soundcloudLink !== null &&
+    message.channelId > 0 &&
+    message.recipientId === 0 &&
+    canStartMusicInChannel(
+      voiceChannel,
+      selfUser?.channelId ?? 0,
+      connection === "connected",
+      channelPermissions,
+    );
   // Only a nickname the server recorded as a mention of this message may link
   // to a user menu; an arbitrary "@word" in the body stays plain text.
   const mentionMap = useMemo(() => {
@@ -90,6 +130,14 @@ export function MessageItem({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  // The server owns the reaction switch; without it the toolbar has no
+  // reaction button and no chips are drawn (stage P39).
+  const reactionsEnabled = useCoreStore(
+    (store) => store.state?.server?.chatReactions === true,
+  );
+  const connected = useCoreStore(
+    (store) => store.state?.connection === "connected",
+  );
 
   function revealActions() {
     toolbarRef.current
@@ -148,13 +196,17 @@ export function MessageItem({
       data-message-id={message.id}
       tabIndex={-1}
       onContextMenu={(event) => {
-        if (editable || deletable) {
+        if (editable || deletable || reactionsEnabled || canStartMusic) {
           event.preventDefault();
           revealActions();
         }
       }}
       onKeyDown={(event) => {
-        if (event.shiftKey && event.key === "F10" && (editable || deletable)) {
+        if (
+          event.shiftKey &&
+          event.key === "F10" &&
+          (editable || deletable || reactionsEnabled || canStartMusic)
+        ) {
           event.preventDefault();
           revealActions();
         }
@@ -348,9 +400,11 @@ export function MessageItem({
             ))}
           </div>
         ) : null}
+
+        <MessageReactions message={message} selfUserId={selfUserId} />
       </div>
 
-      {editable || deletable ? (
+      {editable || deletable || reactionsEnabled || canStartMusic ? (
         <div
           ref={toolbarRef}
           role="toolbar"
@@ -360,6 +414,21 @@ export function MessageItem({
             confirming && "pointer-events-auto opacity-100",
           )}
         >
+          {canStartMusic && soundcloudLink ? (
+            <Button
+              size="icon-sm"
+              className="size-6"
+              variant="ghost"
+              aria-label={t("music.action.startFromMessage")}
+              title={t("music.action.startFromMessage")}
+              onClick={() =>
+                useAppStore.getState().openMusicDialog(soundcloudLink)
+              }
+              data-testid="message-start-music"
+            >
+              <Music2 className="size-3" aria-hidden />
+            </Button>
+          ) : null}
           {editable && message.body ? (
             <Button
               size="icon-sm" className="size-6"
@@ -408,6 +477,17 @@ export function MessageItem({
                 <Trash2 className="size-3" aria-hidden />
               </Button>
             )
+          ) : null}
+          {reactionsEnabled && !confirming ? (
+            <EmojiPicker
+              trigger="reaction"
+              disabled={!connected}
+              onSelect={(emoji) => {
+                void runCoreAction(() =>
+                  coreApi.reactMessage(message.id, emoji, true),
+                );
+              }}
+            />
           ) : null}
         </div>
       ) : null}

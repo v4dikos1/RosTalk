@@ -122,12 +122,19 @@ func (f *fixture) user(t testing.TB, key byte, nickname, roleName string) int64 
 // among connected users, so a test of a namesake needs one record online.
 func (f *fixture) onlineUser(t testing.TB, userID int64, nickname string) {
 	t.Helper()
+	f.onlineUserWith(t, userID, nickname, nopTransport{})
+}
+
+// onlineUserWith is onlineUser over a caller-chosen transport. A recording
+// transport lets a test observe the events the hub delivers to the session.
+func (f *fixture) onlineUserWith(t testing.TB, userID int64, nickname string, transport state.Transport) {
+	t.Helper()
 	session, err := state.NewSession(state.SessionParams{
 		UserID:      userID,
 		PublicKeyID: fmt.Sprintf("online-%d", userID),
 		Nickname:    nickname,
 		ConnectedAt: f.now,
-		Transport:   nopTransport{},
+		Transport:   transport,
 	})
 	if err != nil {
 		t.Fatalf("new session: %v", err)
@@ -158,6 +165,125 @@ func (nopTransport) Read(ctx context.Context) (*rostalkv1.ClientFrame, error) {
 func (nopTransport) Write(context.Context, *rostalkv1.ServerFrame) error { return nil }
 
 func (nopTransport) Close() error { return nil }
+
+// recordingTransport captures the frames the session writer emits, so tests
+// can observe what the hub delivered without a socket.
+type recordingTransport struct {
+	mu     sync.Mutex
+	frames []*rostalkv1.ServerFrame
+}
+
+func (t *recordingTransport) Read(ctx context.Context) (*rostalkv1.ClientFrame, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (t *recordingTransport) Write(_ context.Context, frame *rostalkv1.ServerFrame) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.frames = append(t.frames, frame)
+	return nil
+}
+
+func (t *recordingTransport) Close() error { return nil }
+
+// typingEvents returns the typing events delivered so far, in order.
+func (t *recordingTransport) typingEvents() []*rostalkv1.TypingUpdated {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]*rostalkv1.TypingUpdated, 0, len(t.frames))
+	for _, frame := range t.frames {
+		event := frame.GetEvent()
+		if event == nil || event.GetTypingUpdated() == nil {
+			continue
+		}
+		out = append(out, event.GetTypingUpdated())
+	}
+	return out
+}
+
+// waitForTyping waits until the transport has delivered want typing events.
+func waitForTyping(t *testing.T, transport *recordingTransport, want int) []*rostalkv1.TypingUpdated {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		events := transport.typingEvents()
+		if len(events) >= want {
+			return events
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("got %d typing events, want %d", len(events), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// requireNoTyping gives the writer a moment and fails if a typing event
+// arrives. The enqueue is synchronous, so a short wait is enough to catch a
+// wrongly addressed event.
+func requireNoTyping(t *testing.T, transport *recordingTransport) {
+	t.Helper()
+	time.Sleep(20 * time.Millisecond)
+	if events := transport.typingEvents(); len(events) != 0 {
+		t.Fatalf("unexpected typing events: %+v", events)
+	}
+}
+
+// reactionEvents returns the ReactionsUpdated events delivered so far, in
+// order.
+func (t *recordingTransport) reactionEvents() []*rostalkv1.ReactionsUpdated {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]*rostalkv1.ReactionsUpdated, 0, len(t.frames))
+	for _, frame := range t.frames {
+		event := frame.GetEvent()
+		if event == nil || event.GetReactionsUpdated() == nil {
+			continue
+		}
+		out = append(out, event.GetReactionsUpdated())
+	}
+	return out
+}
+
+// waitForReactions waits until the transport has delivered want reaction
+// events.
+func waitForReactions(t *testing.T, transport *recordingTransport, want int) []*rostalkv1.ReactionsUpdated {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		events := transport.reactionEvents()
+		if len(events) >= want {
+			return events
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("got %d reaction events, want %d", len(events), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// reactionSummary turns a wire list into comparable strings: emoji, count and
+// the user ids in order.
+func reactionSummary(reactions []*rostalkv1.Reaction) []string {
+	out := make([]string, 0, len(reactions))
+	for _, reaction := range reactions {
+		out = append(out, fmt.Sprintf("%s:%d:%v",
+			reaction.GetEmoji(), reaction.GetCount(), reaction.GetUserIds()))
+	}
+	return out
+}
+
+func sameSummary(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
 
 func TestSendHistoryAndCursors(t *testing.T) {
 	f := newFixture(t)
@@ -1062,4 +1188,621 @@ func smallPNG(t *testing.T) []byte {
 		t.Fatalf("encode png: %v", err)
 	}
 	return buffer.Bytes()
+}
+
+func TestTypingFanOutExcludesAuthor(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	author := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+
+	authorOut := &recordingTransport{}
+	bobOut := &recordingTransport{}
+	carolOut := &recordingTransport{}
+	f.onlineUserWith(t, author, "Alice", authorOut)
+	f.onlineUserWith(t, bob, "Bob", bobOut)
+	f.onlineUserWith(t, carol, "Carol", carolOut)
+
+	if err := f.service.Typing(ctx, author, Conversation{ChannelID: f.channel}, true); err != nil {
+		t.Fatalf("Typing: %v", err)
+	}
+
+	for _, recipient := range []*recordingTransport{bobOut, carolOut} {
+		events := waitForTyping(t, recipient, 1)
+		if len(events) != 1 {
+			t.Fatalf("got %d typing events, want 1", len(events))
+		}
+		event := events[0]
+		if event.GetUserId() != uint64(author) {
+			t.Fatalf("typing user = %d, want %d", event.GetUserId(), author)
+		}
+		if event.GetChannelId() != f.channel {
+			t.Fatalf("typing channel = %d, want %d", event.GetChannelId(), f.channel)
+		}
+		if event.GetPeerUserId() != 0 {
+			t.Fatalf("channel typing carried peer %d", event.GetPeerUserId())
+		}
+		if !event.GetTyping() {
+			t.Fatal("typing event is not a start")
+		}
+		if event.GetExpiresInMs() != 6000 {
+			t.Fatalf("expires_in_ms = %d, want 6000", event.GetExpiresInMs())
+		}
+	}
+	// The author is the sender of the event, not one of its recipients.
+	requireNoTyping(t, authorOut)
+	// One frame must produce one event per recipient, never two.
+	for _, recipient := range []*recordingTransport{bobOut, carolOut} {
+		if events := recipient.typingEvents(); len(events) != 1 {
+			t.Fatalf("recipient got %d typing events, want 1", len(events))
+		}
+	}
+}
+
+func TestTypingDirectMessageReachesOnlyPeer(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+
+	aliceOut := &recordingTransport{}
+	bobOut := &recordingTransport{}
+	carolOut := &recordingTransport{}
+	f.onlineUserWith(t, alice, "Alice", aliceOut)
+	f.onlineUserWith(t, bob, "Bob", bobOut)
+	f.onlineUserWith(t, carol, "Carol", carolOut)
+
+	if err := f.service.Typing(ctx, alice, Conversation{PeerID: bob}, false); err != nil {
+		t.Fatalf("Typing: %v", err)
+	}
+
+	events := waitForTyping(t, bobOut, 1)
+	if len(events) != 1 {
+		t.Fatalf("peer got %d typing events, want 1", len(events))
+	}
+	event := events[0]
+	if event.GetUserId() != uint64(alice) {
+		t.Fatalf("typing user = %d, want %d", event.GetUserId(), alice)
+	}
+	if event.GetChannelId() != 0 {
+		t.Fatalf("direct typing carried channel %d", event.GetChannelId())
+	}
+	if event.GetPeerUserId() != uint64(alice) {
+		t.Fatalf("direct typing peer = %d, want %d", event.GetPeerUserId(), alice)
+	}
+	if event.GetTyping() {
+		t.Fatal("typing event is not a stop")
+	}
+	// A third online user is not a participant of the direct conversation.
+	requireNoTyping(t, aliceOut)
+	requireNoTyping(t, carolOut)
+}
+
+func TestTypingRequiresSendPermission(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	guest := f.user(t, 1, "Guest", roles.GuestName)
+	member := f.user(t, 2, "Alice", roles.MemberName)
+
+	memberOut := &recordingTransport{}
+	guestOut := &recordingTransport{}
+	f.onlineUserWith(t, member, "Alice", memberOut)
+	f.onlineUserWith(t, guest, "Guest", guestOut)
+
+	err := f.service.Typing(ctx, guest, Conversation{ChannelID: f.channel}, true)
+	if !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("guest typing = %v, want ErrPermissionDenied", err)
+	}
+	requireNoTyping(t, memberOut)
+	requireNoTyping(t, guestOut)
+}
+
+func TestTypingThrottleDropsSilently(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	author := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	bobOut := &recordingTransport{}
+	f.onlineUserWith(t, bob, "Bob", bobOut)
+
+	// The burst is three frames; the fourth must be dropped without an error
+	// and without an event.
+	for index := 0; index < typingBurst+1; index++ {
+		if err := f.service.Typing(ctx, author, Conversation{ChannelID: f.channel}, true); err != nil {
+			t.Fatalf("Typing %d: %v", index, err)
+		}
+	}
+	events := waitForTyping(t, bobOut, typingBurst)
+	if len(events) != typingBurst {
+		t.Fatalf("got %d typing events, want %d", len(events), typingBurst)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if events := bobOut.typingEvents(); len(events) != typingBurst {
+		t.Fatalf("throttled frame was delivered: %d events", len(events))
+	}
+}
+
+func TestTypingSixtyUsersFanOut(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const users = 60
+	ids := make([]int64, 0, users)
+	outs := make([]*recordingTransport, 0, users)
+	for index := 0; index < users; index++ {
+		nickname := fmt.Sprintf("User%02d", index)
+		id := f.user(t, byte(index+1), nickname, roles.MemberName)
+		out := &recordingTransport{}
+		f.onlineUserWith(t, id, nickname, out)
+		ids = append(ids, id)
+		outs = append(outs, out)
+	}
+
+	if err := f.service.Typing(ctx, ids[0], Conversation{ChannelID: f.channel}, true); err != nil {
+		t.Fatalf("Typing: %v", err)
+	}
+
+	for index := 1; index < users; index++ {
+		if events := waitForTyping(t, outs[index], 1); len(events) != 1 {
+			t.Fatalf("user %d got %d typing events, want 1", ids[index], len(events))
+		}
+	}
+	requireNoTyping(t, outs[0])
+	// Exactly one event per recipient: a fan-out loop must not double-send.
+	for index := 1; index < users; index++ {
+		if events := outs[index].typingEvents(); len(events) != 1 {
+			t.Fatalf("user %d got %d typing events, want 1", ids[index], len(events))
+		}
+	}
+}
+
+// post stores a channel message for the reaction tests and fails the test on an
+// error.
+func (f *fixture) post(t testing.TB, author int64, body string) Message {
+	t.Helper()
+	message, err := f.service.Send(context.Background(), author,
+		Conversation{ChannelID: f.channel}, body, nil)
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	return message
+}
+
+// advanceServiceClock replaces the fixed fixture clock with one that moves one
+// second per call, so "first use" and reaction-time ordering are observable.
+func (f *fixture) advanceServiceClock() {
+	current := f.now
+	f.service.now = func() time.Time {
+		current = current.Add(time.Second)
+		return current
+	}
+}
+
+func TestReactAddRemoveIsIdempotent(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	bobOut := &recordingTransport{}
+	f.onlineUserWith(t, alice, "Alice", &recordingTransport{})
+	f.onlineUserWith(t, bob, "Bob", bobOut)
+	message := f.post(t, alice, "hello")
+
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	events := waitForReactions(t, bobOut, 1)
+	if len(events) != 1 {
+		t.Fatalf("events after add = %d, want 1", len(events))
+	}
+	reactions := events[0].GetReactions()
+	if len(reactions) != 1 || reactions[0].GetEmoji() != "👍" ||
+		reactions[0].GetCount() != 1 || len(reactions[0].GetUserIds()) != 1 ||
+		reactions[0].GetUserIds()[0] != uint64(bob) {
+		t.Fatalf("unexpected reactions after add: %+v", reactions)
+	}
+
+	// The same add changes nothing and sends nothing.
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("repeated add: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if events := bobOut.reactionEvents(); len(events) != 1 {
+		t.Fatalf("repeated add sent %d events, want 1", len(events))
+	}
+
+	if err := f.service.React(ctx, bob, message.ID, "👍", false); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	events = waitForReactions(t, bobOut, 2)
+	if len(events) != 2 {
+		t.Fatalf("events after remove = %d, want 2", len(events))
+	}
+	if list := events[1].GetReactions(); len(list) != 0 {
+		t.Fatalf("reactions after remove: %+v", list)
+	}
+
+	// Removing an absent reaction is a no-op as well.
+	if err := f.service.React(ctx, bob, message.ID, "👍", false); err != nil {
+		t.Fatalf("repeated remove: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if events := bobOut.reactionEvents(); len(events) != 2 {
+		t.Fatalf("repeated remove sent %d events, want 2", len(events))
+	}
+}
+
+func TestReactionsBroadcastFullList(t *testing.T) {
+	f := newFixture(t)
+	f.advanceServiceClock()
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+	aliceOut := &recordingTransport{}
+	bobOut := &recordingTransport{}
+	carolOut := &recordingTransport{}
+	f.onlineUserWith(t, alice, "Alice", aliceOut)
+	f.onlineUserWith(t, bob, "Bob", bobOut)
+	f.onlineUserWith(t, carol, "Carol", carolOut)
+	message := f.post(t, alice, "hello")
+
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("bob add: %v", err)
+	}
+	if err := f.service.React(ctx, carol, message.ID, "❤", true); err != nil {
+		t.Fatalf("carol add: %v", err)
+	}
+
+	want := []string{
+		fmt.Sprintf("👍:1:[%d]", bob),
+		fmt.Sprintf("❤:1:[%d]", carol),
+	}
+	for name, out := range map[string]*recordingTransport{
+		"author":  aliceOut,
+		"reactor": bobOut,
+		"other":   carolOut,
+	} {
+		events := waitForReactions(t, out, 2)
+		if len(events) != 2 {
+			t.Fatalf("%s got %d reaction events, want 2", name, len(events))
+		}
+		first := events[0]
+		if got := reactionSummary(first.GetReactions()); len(got) != 1 {
+			t.Fatalf("%s first event list = %v, want one emoji", name, got)
+		}
+		last := events[len(events)-1]
+		if last.GetMessageId() != uint64(message.ID) ||
+			last.GetChannelId() != f.channel ||
+			last.GetSenderId() != uint64(alice) ||
+			last.GetRecipientId() != 0 {
+			t.Fatalf("%s event identifies another message: %+v", name, last)
+		}
+		if got := reactionSummary(last.GetReactions()); !sameSummary(got, want) {
+			t.Fatalf("%s final list = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestReactionsOrderedByFirstUse(t *testing.T) {
+	f := newFixture(t)
+	f.advanceServiceClock()
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	// Fire first, then a thumb, then a second thumb and a heart: the final list
+	// must keep the first-use order and the reaction-time order inside an emoji.
+	for _, step := range []struct {
+		user  int64
+		emoji string
+	}{
+		{bob, "🔥"},
+		{bob, "👍"},
+		{carol, "👍"},
+		{carol, "❤"},
+	} {
+		if err := f.service.React(ctx, step.user, message.ID, step.emoji, true); err != nil {
+			t.Fatalf("react %s: %v", step.emoji, err)
+		}
+	}
+
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil {
+		t.Fatalf("load message: %v", err)
+	}
+	want := []string{
+		"🔥:1:[" + fmt.Sprint(bob) + "]",
+		"👍:2:[" + fmt.Sprint(bob) + " " + fmt.Sprint(carol) + "]",
+		"❤:1:[" + fmt.Sprint(carol) + "]",
+	}
+	if got := reactionSummary(loaded.Proto().GetReactions()); !sameSummary(got, want) {
+		t.Fatalf("reactions = %v, want %v", got, want)
+	}
+}
+
+// Two emoji added within the same millisecond must keep their insertion order.
+// The fixture clock is fixed, so both rows share created_at; the second
+// reaction deliberately belongs to the smaller user id, which is what the old
+// "order by created_at, user_id" tie-break got wrong.
+func TestReactionsInsertionOrderBreaksTimestampTies(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	early := f.user(t, 2, "Two", roles.MemberName)
+	late := f.user(t, 9, "Nine", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	if err := f.service.React(ctx, late, message.ID, "🔥", true); err != nil {
+		t.Fatalf("late user add: %v", err)
+	}
+	if err := f.service.React(ctx, early, message.ID, "👍", true); err != nil {
+		t.Fatalf("early user add: %v", err)
+	}
+
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil {
+		t.Fatalf("load message: %v", err)
+	}
+	want := []string{
+		"🔥:1:[" + fmt.Sprint(late) + "]",
+		"👍:1:[" + fmt.Sprint(early) + "]",
+	}
+	if got := reactionSummary(loaded.Proto().GetReactions()); !sameSummary(got, want) {
+		t.Fatalf("same-millisecond reactions = %v, want insertion order %v", got, want)
+	}
+
+	// The row carries the persistent counter that produced that order, so the
+	// result also survives a restart (a fresh query on the same store).
+	rows, err := f.store.Queries().ListMessageReactions(ctx, message.ID)
+	if err != nil {
+		t.Fatalf("list reaction rows: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("reaction rows = %d, want 2", len(rows))
+	}
+	if !rows[0].Seq.Valid || !rows[1].Seq.Valid || rows[0].Seq.Int64 >= rows[1].Seq.Int64 {
+		t.Fatalf("reaction seq order = %+v, %+v", rows[0], rows[1])
+	}
+}
+
+func TestReactRequiresViewAndSend(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	guest := f.user(t, 2, "Guest", roles.GuestName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+	noView, err := f.roles.Create(ctx, roles.System, roles.CreateParams{
+		Name:        "NoView",
+		Permissions: []rostalkv1.Permission{rostalkv1.Permission_PERMISSION_SEND_MESSAGES},
+	})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	dana := f.user(t, 4, "Dana", noView.Name)
+
+	aliceOut := &recordingTransport{}
+	carolOut := &recordingTransport{}
+	f.onlineUserWith(t, alice, "Alice", aliceOut)
+	f.onlineUserWith(t, carol, "Carol", carolOut)
+	message := f.post(t, alice, "hello")
+
+	// View without send: a guest may read but not react.
+	if err := f.service.React(ctx, guest, message.ID, "👍", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("guest reaction = %v, want ErrNotFound", err)
+	}
+	// Send without view: the channel must not even look visible.
+	if err := f.service.React(ctx, dana, message.ID, "👍", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no-view reaction = %v, want ErrNotFound", err)
+	}
+	// A direct message is closed to anyone but its two participants.
+	direct, err := f.service.Send(ctx, alice, Conversation{PeerID: carol}, "dm", nil)
+	if err != nil {
+		t.Fatalf("send direct: %v", err)
+	}
+	if err := f.service.React(ctx, dana, direct.ID, "👍", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stranger reaction in a DM = %v, want ErrNotFound", err)
+	}
+
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil || len(loaded.Reactions) != 0 {
+		t.Fatalf("refused reactions changed the message: %+v, %v", loaded.Reactions, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if events := aliceOut.reactionEvents(); len(events) != 0 {
+		t.Fatalf("refused reactions were broadcast: %+v", events)
+	}
+}
+
+func TestReactRejectsNonEmoji(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	for _, value := range []string{"<b>", "abc", strings.Repeat("👍", 8) + "x"} {
+		if err := f.service.React(ctx, bob, message.ID, value, true); !errors.Is(err, ErrInvalidReaction) {
+			t.Fatalf("reaction %q = %v, want ErrInvalidReaction", value, err)
+		}
+	}
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil || len(loaded.Reactions) != 0 {
+		t.Fatalf("invalid reactions were stored: %+v, %v", loaded.Reactions, err)
+	}
+
+	// A real emoji goes through, so the validator is not rejecting everything.
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("valid reaction: %v", err)
+	}
+}
+
+func TestReactLimitTwentyKinds(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	reactors := make([]int64, 0, MaxReactionKinds+1)
+	emoji := make([]string, 0, MaxReactionKinds+1)
+	for index := 0; index <= MaxReactionKinds; index++ {
+		reactors = append(reactors, f.user(t, byte(10+index),
+			fmt.Sprintf("Reactor%02d", index), roles.MemberName))
+		emoji = append(emoji, string(rune(0x1F600+index)))
+	}
+	for index := 0; index < MaxReactionKinds; index++ {
+		if err := f.service.React(ctx, reactors[index], message.ID, emoji[index], true); err != nil {
+			t.Fatalf("reaction %d: %v", index, err)
+		}
+	}
+	if err := f.service.React(ctx, reactors[MaxReactionKinds], message.ID,
+		emoji[MaxReactionKinds], true); !errors.Is(err, ErrTooManyReactions) {
+		t.Fatalf("reaction 21 = %v, want ErrTooManyReactions", err)
+	}
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil || len(loaded.Reactions) != MaxReactionKinds {
+		t.Fatalf("kinds = %d, want %d (err %v)", len(loaded.Reactions), MaxReactionKinds, err)
+	}
+}
+
+func TestReactRateLimited(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	for index := 0; index < reactionBurst; index++ {
+		if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+			t.Fatalf("reaction %d: %v", index, err)
+		}
+	}
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("reaction over the burst = %v, want ErrRateLimited", err)
+	}
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil || len(loaded.Reactions) != 1 {
+		t.Fatalf("reactions after the throttle = %d, want 1 (err %v)",
+			len(loaded.Reactions), err)
+	}
+}
+
+func TestDeleteMessageCascadesReactions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("react: %v", err)
+	}
+	if err := f.service.Delete(ctx, alice, message.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	rows, err := f.store.Queries().ListMessageReactions(ctx, message.ID)
+	if err != nil {
+		t.Fatalf("list reactions: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("reactions survived the deleted message: %d", len(rows))
+	}
+	if _, err := f.store.Queries().GetMessage(ctx, message.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("message still exists: %v", err)
+	}
+}
+
+func TestHistoryIncludesReactions(t *testing.T) {
+	f := newFixture(t)
+	f.advanceServiceClock()
+	ctx := context.Background()
+	alice := f.user(t, 1, "Alice", roles.MemberName)
+	bob := f.user(t, 2, "Bob", roles.MemberName)
+	carol := f.user(t, 3, "Carol", roles.MemberName)
+	message := f.post(t, alice, "hello")
+
+	if err := f.service.React(ctx, bob, message.ID, "👍", true); err != nil {
+		t.Fatalf("bob react: %v", err)
+	}
+	if err := f.service.React(ctx, carol, message.ID, "❤", true); err != nil {
+		t.Fatalf("carol react: %v", err)
+	}
+
+	page, _, _, err := f.service.History(ctx, alice, Conversation{ChannelID: f.channel}, "", 50)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	var found *Message
+	for index := range page {
+		if page[index].ID == message.ID {
+			found = &page[index]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("the message is missing from history")
+	}
+	want := []string{
+		fmt.Sprintf("👍:1:[%d]", bob),
+		fmt.Sprintf("❤:1:[%d]", carol),
+	}
+	if got := reactionSummary(found.Proto().GetReactions()); !sameSummary(got, want) {
+		t.Fatalf("history reactions = %v, want %v", got, want)
+	}
+}
+
+func TestConcurrentReactionsConverge(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const users = 20
+	ids := make([]int64, 0, users)
+	outs := make([]*recordingTransport, 0, users)
+	for index := 0; index < users; index++ {
+		nickname := fmt.Sprintf("User%02d", index)
+		id := f.user(t, byte(index+1), nickname, roles.MemberName)
+		out := &recordingTransport{}
+		f.onlineUserWith(t, id, nickname, out)
+		ids = append(ids, id)
+		outs = append(outs, out)
+	}
+	message := f.post(t, ids[0], "hello")
+
+	var group sync.WaitGroup
+	failures := make(chan error, users)
+	for index := 0; index < users; index++ {
+		group.Add(1)
+		go func(position int) {
+			defer group.Done()
+			emoji := string(rune(0x1F600 + position))
+			if err := f.service.React(ctx, ids[position], message.ID, emoji, true); err != nil {
+				failures <- err
+			}
+		}(index)
+	}
+	group.Wait()
+	close(failures)
+	for err := range failures {
+		t.Fatalf("concurrent reaction: %v", err)
+	}
+
+	loaded, err := f.service.loadMessage(ctx, message.ID)
+	if err != nil {
+		t.Fatalf("load message: %v", err)
+	}
+	want := reactionSummary(loaded.Proto().GetReactions())
+	if len(want) != users {
+		t.Fatalf("final kinds = %d, want %d", len(want), users)
+	}
+	for index, out := range outs {
+		events := waitForReactions(t, out, users)
+		if len(events) != users {
+			t.Fatalf("recipient %d got %d events, want %d", ids[index], len(events), users)
+		}
+		if got := reactionSummary(events[len(events)-1].GetReactions()); !sameSummary(got, want) {
+			t.Fatalf("recipient %d final list = %v, want %v", ids[index], got, want)
+		}
+	}
 }

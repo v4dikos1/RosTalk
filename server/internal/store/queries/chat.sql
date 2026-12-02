@@ -163,6 +163,37 @@ INSERT OR IGNORE INTO message_mentions (message_id, user_id) VALUES (?, ?);
 -- name: ListMessageMentions :many
 SELECT user_id FROM message_mentions WHERE message_id = ? ORDER BY user_id;
 
+-- name: InsertReaction :execrows
+-- Idempotent: the primary key (message, user, emoji) makes a repeated add a
+-- no-op. The caller broadcasts only when a row really changed. seq is the
+-- persistent insertion order: millisecond created_at alone cannot order two
+-- reactions of different emoji added within the same millisecond.
+INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at, seq)
+VALUES (?, ?, ?, ?, (SELECT COALESCE(max(seq), 0) + 1 FROM message_reactions));
+
+-- name: DeleteReaction :execrows
+DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?;
+
+-- name: ListMessageReactions :many
+-- One row per user and emoji, ordered by the first use of each emoji and then
+-- by the order each user reacted. seq is the insertion order, so two reactions
+-- added in the same millisecond keep the order they were stored in. The
+-- service groups the rows into Reaction entries; the first appearance of an
+-- emoji therefore fixes its position.
+SELECT r.*
+FROM message_reactions r
+JOIN (
+    SELECT mr.emoji, min(mr.seq) AS first_used
+    FROM message_reactions mr
+    WHERE mr.message_id = sqlc.arg(message_id)
+    GROUP BY mr.emoji
+) f ON f.emoji = r.emoji
+WHERE r.message_id = sqlc.arg(message_id)
+ORDER BY f.first_used, r.seq;
+
+-- name: CountReactionKinds :one
+SELECT count(DISTINCT emoji) FROM message_reactions WHERE message_id = ?;
+
 -- name: GetReadMarker :one
 SELECT * FROM read_markers WHERE user_id = ? AND channel_id = ? AND peer_id = ?;
 

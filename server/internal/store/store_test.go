@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/v4dikos1/RosTalk/server/internal/store/db"
 )
 
 // TestOpenRestrictsDatabaseFiles guards the secrets in the database: password
@@ -378,5 +381,138 @@ func TestBansByKeyAndIP(t *testing.T) {
 	}
 	if err := st.AddBan(ctx, BanOptions{PublicKey: []byte("x"), IP: "1.2.3.4"}); err == nil {
 		t.Fatal("expected an error for a ban with two subjects")
+	}
+}
+
+// TestReactionSeqMigrationBackfillsExistingRows upgrades a database that
+// already carries reactions: the new seq column must be filled from the stored
+// row order, so the millisecond timestamp no longer decides the list order.
+func TestReactionSeqMigrationBackfillsExistingRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rostalk.db")
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`)
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "migrations/0012_reaction_seq.sql" {
+			continue
+		}
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body))
+		run(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, 0)`, name)
+	}
+	run(`INSERT INTO users (id, public_key, nickname, created_at, last_seen_at) VALUES (2, randomblob(32), 'two', 1, 1), (9, randomblob(32), 'nine', 1, 1)`)
+	run(`INSERT INTO channels (id, position, name, kind, voice_profile, temporary, created_at) VALUES (5, 0, 'general', 1, 1, 0, 0)`)
+	run(`INSERT INTO messages (id, channel_id, sender_id, body, created_at) VALUES (1, 5, 2, 'old', 1)`)
+	// Same millisecond, inserted out of user-id order: user 9 first.
+	run(`INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (1, 9, '🔥', 2)`)
+	run(`INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (1, 2, '👍', 2)`)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open upgraded store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	rows, err := st.Queries().ListMessageReactions(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("list reactions after the migration: %v", err)
+	}
+	if len(rows) != 2 || rows[0].Emoji != "🔥" || rows[1].Emoji != "👍" {
+		t.Fatalf("reaction order after the migration = %+v, want the stored order", rows)
+	}
+	for _, row := range rows {
+		if !row.Seq.Valid {
+			t.Fatalf("reaction row %+v has no seq after the backfill", row)
+		}
+	}
+}
+
+// TestMessageReactionsMigrationKeepsExistingMessages builds the database as the
+// release before stage P39 left it (migrations up to 0010, an old message),
+// reopens it and checks that the message survives and that the new reactions
+// table works and still cascades from the message.
+func TestMessageReactionsMigrationKeepsExistingMessages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rostalk.db")
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`)
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "migrations/0011_message_reactions.sql" ||
+			name == "migrations/0012_reaction_seq.sql" {
+			continue
+		}
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body))
+		run(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, 0)`, name)
+	}
+	run(`INSERT INTO users (id, public_key, nickname, created_at, last_seen_at) VALUES (7, zeroblob(32), 'fixture', 1, 1)`)
+	run(`INSERT INTO channels (id, position, name, kind, voice_profile, temporary, created_at) VALUES (5, 0, 'general', 1, 1, 0, 0)`)
+	run(`INSERT INTO messages (id, channel_id, sender_id, body, created_at) VALUES (1, 5, 7, 'old', 1)`)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open upgraded store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	message, err := st.Queries().GetMessage(ctx, 1)
+	if err != nil || message.Body != "old" {
+		t.Fatalf("old message did not survive the migration: %v", err)
+	}
+	if _, err := st.Queries().InsertReaction(ctx, db.InsertReactionParams{
+		MessageID: 1,
+		UserID:    7,
+		Emoji:     "👍",
+		CreatedAt: 2,
+	}); err != nil {
+		t.Fatalf("insert reaction after the migration: %v", err)
+	}
+	rows, err := st.Queries().ListMessageReactions(ctx, 1)
+	if err != nil || len(rows) != 1 || rows[0].Emoji != "👍" {
+		t.Fatalf("reactions after the migration = %+v, %v", rows, err)
+	}
+	if err := st.Queries().DeleteMessage(ctx, 1); err != nil {
+		t.Fatalf("delete message: %v", err)
+	}
+	rows, err = st.Queries().ListMessageReactions(ctx, 1)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("reactions survived the message delete: %+v, %v", rows, err)
 	}
 }

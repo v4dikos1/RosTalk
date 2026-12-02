@@ -36,6 +36,7 @@ type clientState struct {
 	users    map[uint64]uint64 // user id -> channel id
 	watching map[uint64][]uint64
 	channels map[uint64]channelPlacement
+	music    map[uint64]*rostalkv1.ChannelMusic
 }
 
 // channelPlacement is the part of a channel the tree order depends on.
@@ -51,6 +52,7 @@ func newTestClient(session *testSession) *testClient {
 			users:    make(map[uint64]uint64),
 			watching: make(map[uint64][]uint64),
 			channels: make(map[uint64]channelPlacement),
+			music:    make(map[uint64]*rostalkv1.ChannelMusic),
 		},
 		nextID:  2,
 		pending: make(map[uint64]chan *rostalkv1.ServerFrame),
@@ -103,6 +105,9 @@ func (c *testClient) applyWelcome(welcome *rostalkv1.Welcome) {
 			parent:   channel.GetParentId(),
 			position: channel.GetPosition(),
 		}
+		if music := channel.GetMusic(); music != nil {
+			c.state.music[channel.GetId()] = music
+		}
 	}
 }
 
@@ -129,14 +134,26 @@ func (c *testClient) applyEvent(event *rostalkv1.Event) {
 			parent:   channel.GetParentId(),
 			position: channel.GetPosition(),
 		}
+		c.applyMusic(channel)
 	case *rostalkv1.Event_ChannelUpdated:
 		channel := payload.ChannelUpdated.GetChannel()
 		c.state.channels[channel.GetId()] = channelPlacement{
 			parent:   channel.GetParentId(),
 			position: channel.GetPosition(),
 		}
+		c.applyMusic(channel)
 	case *rostalkv1.Event_ChannelDeleted:
 		delete(c.state.channels, payload.ChannelDeleted.GetChannelId())
+		delete(c.state.music, payload.ChannelDeleted.GetChannelId())
+	}
+}
+
+// applyMusic mirrors Channel.music. The caller holds the state lock.
+func (c *testClient) applyMusic(channel *rostalkv1.Channel) {
+	if music := channel.GetMusic(); music != nil {
+		c.state.music[channel.GetId()] = music
+	} else {
+		delete(c.state.music, channel.GetId())
 	}
 }
 
@@ -176,6 +193,14 @@ func (c *testClient) viewersOf(streamerID uint64) []uint64 {
 	return out
 }
 
+// musicOf returns the shared track this client believes is playing in a
+// channel, nil when none. The returned message is immutable once stored.
+func (c *testClient) musicOf(channelID uint64) *rostalkv1.ChannelMusic {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	return c.state.music[channelID]
+}
+
 func (c *testClient) readErr() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -200,6 +225,8 @@ func (c *testClient) request(ctx context.Context, payload any) (*rostalkv1.Serve
 		frame.Payload = &rostalkv1.ClientFrame_SetVoiceState{SetVoiceState: p}
 	case *rostalkv1.SetWatching:
 		frame.Payload = &rostalkv1.ClientFrame_SetWatching{SetWatching: p}
+	case *rostalkv1.SetChannelMusic:
+		frame.Payload = &rostalkv1.ClientFrame_SetChannelMusic{SetChannelMusic: p}
 	case *rostalkv1.SetNickname:
 		frame.Payload = &rostalkv1.ClientFrame_SetNickname{SetNickname: p}
 	case *rostalkv1.RequestMediaCredentials:

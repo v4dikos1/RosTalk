@@ -63,6 +63,25 @@ pub struct Message {
     /// unread mention counters.
     #[prost(uint64, repeated, tag="10")]
     pub mention_user_ids: ::prost::alloc::vec::Vec<u64>,
+    /// Reactions on this message, one entry per emoji, ordered by the first use
+    /// of each emoji (stage P39). Empty when nobody reacted, when the server
+    /// does not support reactions, or for a message that was just deleted.
+    #[prost(message, repeated, tag="11")]
+    pub reactions: ::prost::alloc::vec::Vec<Reaction>,
+}
+/// Reaction is one emoji on a message with the users who chose it.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Reaction {
+    /// The emoji. Clients render it as text; the server stores at most 32 bytes.
+    #[prost(string, tag="1")]
+    pub emoji: ::prost::alloc::string::String,
+    /// Authoritative count.
+    #[prost(uint32, tag="2")]
+    pub count: u32,
+    /// In reaction order; may be truncated to 100.
+    #[prost(uint64, repeated, tag="3")]
+    pub user_ids: ::prost::alloc::vec::Vec<u64>,
 }
 /// Attachment is one uploaded file. The server determines the content type
 /// from the bytes, never from the file name or the extension.
@@ -220,6 +239,75 @@ pub struct UnreadState {
     #[prost(message, repeated, tag="1")]
     pub conversations: ::prost::alloc::vec::Vec<UnreadCounter>,
 }
+/// SetTyping tells the conversation that the caller is typing (or stopped).
+/// The reply is an Ack. The server never stores it; excess frames are dropped
+/// silently. Requires the same rights as ChatSend.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct SetTyping {
+    /// Conversation to notify.
+    #[prost(message, optional, tag="1")]
+    pub target: ::core::option::Option<ChatTarget>,
+    /// True while the caller is typing, false when they stopped or sent.
+    #[prost(bool, tag="2")]
+    pub typing: bool,
+}
+/// TypingUpdated: user_id started or stopped typing in a conversation.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct TypingUpdated {
+    /// Who is typing.
+    #[prost(uint64, tag="1")]
+    pub user_id: u64,
+    /// 0 for a direct message.
+    #[prost(uint64, tag="2")]
+    pub channel_id: u64,
+    /// DM: the other participant as seen by the recipient (= user_id).
+    #[prost(uint64, tag="3")]
+    pub peer_user_id: u64,
+    /// True while the user is typing, false when they stopped or sent.
+    #[prost(bool, tag="4")]
+    pub typing: bool,
+    /// Client drops the indicator after this, 6000.
+    #[prost(uint32, tag="5")]
+    pub expires_in_ms: u32,
+}
+/// ReactMessage adds or removes the caller's reaction. Idempotent; reply is an
+/// Ack. No event is sent when the reaction was already in the requested state.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReactMessage {
+    /// Message to react to.
+    #[prost(uint64, tag="1")]
+    pub message_id: u64,
+    /// One emoji, at most 32 bytes.
+    #[prost(string, tag="2")]
+    pub emoji: ::prost::alloc::string::String,
+    /// True adds the reaction, false removes it.
+    #[prost(bool, tag="3")]
+    pub add: bool,
+}
+/// ReactionsUpdated replaces the full reaction list of one message. Sent to
+/// every participant of the conversation; clients replace their cached list.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReactionsUpdated {
+    /// Message whose reactions changed.
+    #[prost(uint64, tag="1")]
+    pub message_id: u64,
+    /// 0 for a direct message.
+    #[prost(uint64, tag="2")]
+    pub channel_id: u64,
+    /// Author of the message.
+    #[prost(uint64, tag="3")]
+    pub sender_id: u64,
+    /// The other participant of a direct message, 0 for a channel.
+    #[prost(uint64, tag="4")]
+    pub recipient_id: u64,
+    /// Complete new list, ordered like Message.reactions.
+    #[prost(message, repeated, tag="5")]
+    pub reactions: ::prost::alloc::vec::Vec<Reaction>,
+}
 /// ServerSnapshot is the complete client-visible state of the server.
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -295,6 +383,12 @@ pub struct ServerInfo {
     /// picker.
     #[prost(bool, tag="11")]
     pub gif_enabled: bool,
+    /// True when the server relays typing indicators (stage P39).
+    #[prost(bool, tag="12")]
+    pub chat_typing: bool,
+    /// True when the server stores and relays message reactions (stage P39).
+    #[prost(bool, tag="13")]
+    pub chat_reactions: bool,
 }
 /// Role is a named set of permissions. A user may hold several roles; effective
 /// permissions are the union of their roles, modulated by channel overrides
@@ -371,6 +465,35 @@ pub struct Channel {
     /// flag and must not offer to unmute while the user is in the channel.
     #[prost(bool, tag="12")]
     pub afk: bool,
+    /// Shared track currently playing in this voice channel (stage P41), unset
+    /// when nothing plays. Every listener plays it in its own SoundCloud widget;
+    /// the audio never travels through the server or the media plane.
+    #[prost(message, optional, tag="13")]
+    pub music: ::core::option::Option<ChannelMusic>,
+}
+/// ChannelMusic is the shared track of one voice channel (stage P41).
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChannelMusic {
+    /// Canonical SoundCloud track link, <https://soundcloud.com/<user>/<track>.>
+    #[prost(string, tag="1")]
+    pub url: ::prost::alloc::string::String,
+    /// User id of the participant who started the track. It may stop the track
+    /// and report FINISHED or FAILED; a moderator may also stop or replace it.
+    #[prost(uint64, tag="2")]
+    pub started_by: u64,
+    /// True while playback is paused.
+    #[prost(bool, tag="3")]
+    pub paused: bool,
+    /// Playback position in milliseconds at the moment this frame was built.
+    /// Clients compare it with their own elapsed time and correct drift with a
+    /// seek instead of relying on a shared clock.
+    #[prost(uint64, tag="4")]
+    pub position_ms: u64,
+    /// Monotonically increasing revision of the channel music state. A client
+    /// ignores any Channel.music with a revision not newer than the one it holds.
+    #[prost(uint64, tag="5")]
+    pub revision: u64,
 }
 /// User is an online user as seen by other clients. Users that are offline are
 /// not part of the snapshot.
@@ -396,6 +519,13 @@ pub struct User {
     /// True while the user publishes a screen share.
     #[prost(bool, tag="6")]
     pub streaming: bool,
+    /// True while the user's screen share publishes the unfiltered WebView
+    /// system-audio fallback (stage P41). Such a mix contains RosTalk's own
+    /// output, so shared listening must not start in the same channel while it
+    /// runs. The core capture path publishes from the voice participant and never
+    /// sets this flag.
+    #[prost(bool, tag="10")]
+    pub stream_system_audio: bool,
     /// Unix timestamp in milliseconds when the user connected to this server.
     #[prost(int64, tag="7")]
     pub connected_at_unix_ms: i64,
@@ -1596,6 +1726,93 @@ pub struct SetWatching {
     #[prost(uint64, repeated, tag="1")]
     pub streamer_ids: ::prost::alloc::vec::Vec<u64>,
 }
+/// SetChannelMusic changes the shared track of the caller's voice channel
+/// (stage P41). Every listener plays the track in its own SoundCloud widget;
+/// the server only synchronises the link, the state and the position.
+///
+/// The caller must be in a voice channel that is not the idle channel, and the
+/// server checks permissions on every action. The reply is an Ack; everyone who
+/// may see the channel receives a ChannelUpdated event carrying the new
+/// Channel.music. Only one track plays per channel.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetChannelMusic {
+    /// The requested change. Exactly one variant must be set.
+    #[prost(oneof="set_channel_music::Action", tags="1, 2, 3, 4, 5")]
+    pub action: ::core::option::Option<set_channel_music::Action>,
+}
+/// Nested message and enum types in `SetChannelMusic`.
+pub mod set_channel_music {
+    /// The requested change. Exactly one variant must be set.
+    #[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Action {
+        /// Start a track, replacing the current one when the caller started it or
+        /// is a moderator. The url must be a SoundCloud track link.
+        #[prost(message, tag="1")]
+        Start(super::MusicStart),
+        /// Pause the current track at its current position.
+        #[prost(message, tag="2")]
+        Pause(super::MusicPause),
+        /// Resume a paused track from its current position.
+        #[prost(message, tag="3")]
+        Resume(super::MusicResume),
+        /// Move the current track to position_ms.
+        #[prost(message, tag="4")]
+        Seek(super::MusicSeek),
+        /// Stop the current track. FINISHED and FAILED are accepted only from the
+        /// user who started it.
+        #[prost(message, tag="5")]
+        Stop(super::MusicStop),
+    }
+}
+/// MusicStart starts a track in the caller's voice channel.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MusicStart {
+    /// SoundCloud track link, <https://soundcloud.com/<user>/<track>.> on.soundcloud.com
+    /// short links, sets, profiles and non-SoundCloud hosts are rejected.
+    #[prost(string, tag="1")]
+    pub url: ::prost::alloc::string::String,
+    /// Initial position in milliseconds, normally 0.
+    #[prost(uint64, tag="2")]
+    pub position_ms: u64,
+}
+/// MusicPause pauses the current track.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MusicPause {
+    /// Position the client observed, in milliseconds. The server keeps its own
+    /// monotonic anchor and does not trust this value.
+    #[prost(uint64, tag="1")]
+    pub position_ms: u64,
+}
+/// MusicResume resumes the current track.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MusicResume {
+    /// Position the client observed, in milliseconds. The server keeps its own
+    /// monotonic anchor and does not trust this value.
+    #[prost(uint64, tag="1")]
+    pub position_ms: u64,
+}
+/// MusicSeek moves the current track to a new position.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MusicSeek {
+    /// Target position in milliseconds.
+    #[prost(uint64, tag="1")]
+    pub position_ms: u64,
+}
+/// MusicStop stops the current track.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MusicStop {
+    /// Why the track stopped. STOPPED is a normal stop by the starter or a
+    /// moderator; FINISHED and FAILED are playback reports from the starter.
+    #[prost(enumeration="MusicStopReason", tag="1")]
+    pub reason: i32,
+}
 /// RequestMediaCredentials asks for a media token without changing the channel.
 /// It is used for the screen-share participant, which is separate from the
 /// voice participant of the same user (see MediaCredentials.participant_identity).
@@ -1647,6 +1864,43 @@ pub struct MediaCredentials {
     /// only advertised with PERMISSION_STREAM_HQ (design 5.3, stage 5.1).
     #[prost(string, repeated, tag="8")]
     pub stream_presets: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// MusicStopReason explains the end of a shared track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MusicStopReason {
+    /// Not set; clients must treat it as MUSIC_STOP_REASON_STOPPED.
+    Unspecified = 0,
+    /// The track was stopped on purpose by the starter or a moderator.
+    Stopped = 1,
+    /// The widget reported that the track played to its end.
+    Finished = 2,
+    /// The widget could not play the track (removed, private or blocked).
+    Failed = 3,
+}
+impl MusicStopReason {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            MusicStopReason::Unspecified => "MUSIC_STOP_REASON_UNSPECIFIED",
+            MusicStopReason::Stopped => "MUSIC_STOP_REASON_STOPPED",
+            MusicStopReason::Finished => "MUSIC_STOP_REASON_FINISHED",
+            MusicStopReason::Failed => "MUSIC_STOP_REASON_FAILED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MUSIC_STOP_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+            "MUSIC_STOP_REASON_STOPPED" => Some(Self::Stopped),
+            "MUSIC_STOP_REASON_FINISHED" => Some(Self::Finished),
+            "MUSIC_STOP_REASON_FAILED" => Some(Self::Failed),
+            _ => None,
+        }
+    }
 }
 /// MediaKind selects the media participant a token belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -1826,7 +2080,7 @@ impl ErrorCode {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
     /// The change that happened.
-    #[prost(oneof="event::Payload", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16")]
+    #[prost(oneof="event::Payload", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18")]
     pub payload: ::core::option::Option<event::Payload>,
 }
 /// Nested message and enum types in `Event`.
@@ -1886,6 +2140,13 @@ pub mod event {
         /// A member left the directory (stage P35).
         #[prost(message, tag="16")]
         MemberRemoved(super::MemberRemoved),
+        /// A participant started or stopped typing (stage P39). Sent to the
+        /// conversation without the author.
+        #[prost(message, tag="17")]
+        TypingUpdated(super::TypingUpdated),
+        /// The full reaction list of one message changed (stage P39).
+        #[prost(message, tag="18")]
+        ReactionsUpdated(super::ReactionsUpdated),
     }
 }
 /// UserJoined announces a new online user.
@@ -2120,7 +2381,7 @@ pub struct ClientFrame {
     pub request_id: u64,
     /// Request payload. Exactly one variant is set; an empty frame is a protocol
     /// violation and the server closes the connection with ERROR_CODE_INVALID_FRAME.
-    #[prost(oneof="client_frame::Payload", tags="10, 11, 20, 21, 22, 23, 24, 30, 40, 41, 42, 43, 44, 50")]
+    #[prost(oneof="client_frame::Payload", tags="10, 11, 20, 21, 22, 23, 24, 25, 30, 40, 41, 42, 43, 44, 45, 46, 50")]
     pub payload: ::core::option::Option<client_frame::Payload>,
 }
 /// Nested message and enum types in `ClientFrame`.
@@ -2151,6 +2412,10 @@ pub mod client_frame {
         /// Replace the set of screen shares the caller watches (stage P12).
         #[prost(message, tag="24")]
         SetWatching(super::SetWatching),
+        /// Start, pause, resume, seek or stop the shared track of the caller's
+        /// voice channel. Reply: Ack for every action.
+        #[prost(message, tag="25")]
+        SetChannelMusic(super::SetChannelMusic),
         /// Ask for media-plane credentials for a channel (voice or screen share).
         #[prost(message, tag="30")]
         RequestMediaCredentials(super::RequestMediaCredentials),
@@ -2169,6 +2434,12 @@ pub mod client_frame {
         /// Advance the read marker of a conversation.
         #[prost(message, tag="44")]
         MarkRead(super::MarkRead),
+        /// Tell a conversation that the caller is typing or stopped (stage P39).
+        #[prost(message, tag="45")]
+        SetTyping(super::SetTyping),
+        /// Add or remove the caller's reaction on a message (stage P39).
+        #[prost(message, tag="46")]
+        ReactMessage(super::ReactMessage),
         /// Administrative action: roles, overrides, invites, settings, moderation.
         #[prost(message, tag="50")]
         AdminAction(super::AdminAction),

@@ -228,6 +228,14 @@ type attachmentJSON struct {
 	Image       bool   `json:"image"`
 }
 
+// reactionJSON is one emoji with its authoritative count and the users who
+// chose it. The id list may be shorter than count (stage P39).
+type reactionJSON struct {
+	Emoji   string   `json:"emoji"`
+	Count   uint32   `json:"count"`
+	UserIDs []uint64 `json:"userIds"`
+}
+
 type messageJSON struct {
 	ID              uint64           `json:"id"`
 	ChannelID       uint64           `json:"channelId"`
@@ -239,6 +247,7 @@ type messageJSON struct {
 	EditedAtUnixMs  int64            `json:"editedAtUnixMs"`
 	Attachments     []attachmentJSON `json:"attachments"`
 	MentionUserIDs  []uint64         `json:"mentionUserIds"`
+	Reactions       []reactionJSON   `json:"reactions,omitempty"`
 }
 
 func messageToJSON(message chat.Message) messageJSON {
@@ -253,6 +262,7 @@ func messageToJSON(message chat.Message) messageJSON {
 		RecipientID:     uint64(message.RecipientID),
 		Attachments:     make([]attachmentJSON, 0, len(message.Attachments)),
 		MentionUserIDs:  make([]uint64, 0, len(message.MentionIDs)),
+		Reactions:       make([]reactionJSON, 0, len(message.Reactions)),
 	}
 	for _, attachment := range message.Attachments {
 		out.Attachments = append(out.Attachments, attachmentToJSON(attachment))
@@ -262,7 +272,18 @@ func messageToJSON(message chat.Message) messageJSON {
 			out.MentionUserIDs = append(out.MentionUserIDs, uint64(id))
 		}
 	}
+	for _, reaction := range message.Reactions {
+		out.Reactions = append(out.Reactions, reactionToJSON(reaction))
+	}
 	return out
+}
+
+func reactionToJSON(reaction chat.Reaction) reactionJSON {
+	return reactionJSON{
+		Emoji:   reaction.Emoji,
+		Count:   uint32(len(reaction.UserIDs)),
+		UserIDs: reaction.PublicUserIDs(),
+	}
 }
 
 func attachmentToJSON(attachment chat.Attachment) attachmentJSON {
@@ -293,7 +314,8 @@ func writeChatError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_type", "this file type is not allowed")
 	case errors.Is(err, chat.ErrEmptyBody), errors.Is(err, chat.ErrBodyTooLong),
 		errors.Is(err, chat.ErrTooManyAttachments), errors.Is(err, chat.ErrAttachmentInvalid),
-		errors.Is(err, chat.ErrInvalidCursor):
+		errors.Is(err, chat.ErrInvalidCursor), errors.Is(err, chat.ErrInvalidReaction),
+		errors.Is(err, chat.ErrTooManyReactions):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal", "the request could not be completed")

@@ -132,6 +132,7 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
     error.code !== "noSource" &&
     error.code !== "audioUnavailable" &&
     error.code !== "audioFallback" &&
+    error.code !== "sharedMusic" &&
     error.code !== "captureBorder"
       ? error
       : null;

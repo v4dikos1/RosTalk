@@ -36,6 +36,7 @@ function user(id: number, channelId: number, streaming: boolean): UserView {
       prioritySpeaker: false,
     },
     streaming,
+    streamSystemAudio: false,
     watchingUserIds: [],
     connectedAtUnixMs: 0,
     avatarHash: "",

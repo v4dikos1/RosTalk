@@ -24,6 +24,8 @@ import { UserAvatar } from "@/components/common/UserAvatar";
 import { CoreErrorNotice } from "@/components/common/CoreErrorNotice";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ControlBar } from "@/components/controls/ControlBar";
+import { MusicCard } from "@/features/music/MusicCard";
+import { MusicStartDialog } from "@/features/music/MusicStartDialog";
 import { ChannelHeader } from "@/components/layout/ChannelHeader";
 import { SeasonFrame } from "@/components/layout/SeasonFrame";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -45,12 +47,15 @@ import {
 import { joinVoiceChannel } from "@/lib/channels";
 import { conversationKey } from "@/lib/chat";
 import { coreErrorText } from "@/lib/coreError";
+import { canStartMusicInChannel } from "@/lib/musicAccess";
+import { hasPermission } from "@/lib/permissions";
 import { watchStreamInChannel } from "@/lib/streams";
 import { formatRelative } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useMusicStore } from "@/store/music";
 import { useStreamStore } from "@/store/streamStore";
 import { useVoiceStore, voiceLevelForUser } from "@/store/voiceStore";
 
@@ -380,6 +385,10 @@ export function MainScreen() {
   const streamDialogOpen = useAppStore((app) => app.streamDialogOpen);
   const openStreamDialog = useAppStore((app) => app.openStreamDialog);
   const closeStreamDialog = useAppStore((app) => app.closeStreamDialog);
+  const musicDialogOpen = useAppStore((app) => app.musicDialogOpen);
+  const musicDialogUrl = useAppStore((app) => app.musicDialogUrl);
+  const openMusicDialog = useAppStore((app) => app.openMusicDialog);
+  const closeMusicDialog = useAppStore((app) => app.closeMusicDialog);
   const settings = useSettingsStore((store) => store.settings);
   const updateSettings = useSettingsStore((store) => store.update);
   const levels = useVoiceStore((store) => store.levels);
@@ -426,6 +435,11 @@ export function MainScreen() {
     (item) => item.id === self?.channelId,
   );
   const connected = state?.connection === "connected";
+  // The track belongs to the caller's voice room, so the card stays mounted
+  // while the reader browses a text channel or a direct message. A room the
+  // caller has not joined never plays music locally.
+  const musicChannel =
+    presenceChannel?.kind === "voice" ? presenceChannel : undefined;
   const streamingUsers =
     state && channel
       ? state.users.filter(
@@ -433,6 +447,33 @@ export function MainScreen() {
         )
       : [];
   const selfStreaming = self?.streaming === true;
+  const channelPermissions =
+    state && channel
+      ? (state.permissions?.channels.find(
+          (entry) => entry.channelId === channel.id,
+        )?.permissions ??
+        state.permissions?.server ??
+        [])
+      : [];
+  const canStartMusic = canStartMusicInChannel(
+    channel,
+    self?.channelId ?? 0,
+    connected,
+    channelPermissions,
+  );
+  const musicPermissions =
+    state && musicChannel
+      ? (state.permissions?.channels.find(
+          (entry) => entry.channelId === musicChannel.id,
+        )?.permissions ??
+        state.permissions?.server ??
+        [])
+      : [];
+  const canStopMusic =
+    musicChannel !== undefined &&
+    musicChannel.music !== null &&
+    (musicChannel.music.startedBy === self?.id ||
+      hasPermission(musicPermissions, "muteMembers"));
   const remoteStreamer = streamingUsers.find((user) => user.id !== self?.id);
   const micMuted =
     self?.voice.selfMuted === true || self?.voice.serverMuted === true;
@@ -512,6 +553,15 @@ export function MainScreen() {
     }
   }, [closeStreamDialog, connected, presenceVoiceId]);
 
+  // The music dialog also belongs to the voice room: leaving it or losing the
+  // connection must not leave an armed "start" dialog for the next session.
+  useEffect(() => {
+    if (!connected || presenceVoiceId === null) {
+      closeMusicDialog();
+      useMusicStore.getState().reset();
+    }
+  }, [closeMusicDialog, connected, presenceVoiceId]);
+
   // A hidden player unsubscribes; the `*:stream` participant disappears when
   // there is neither a local share nor an active view.
   useEffect(() => {
@@ -568,6 +618,15 @@ export function MainScreen() {
                   <X className="size-4" aria-hidden />
                 </Button>
               </header>
+              {musicChannel ? (
+                <ErrorBoundary name="music" className="shrink-0">
+                  <MusicCard
+                    channel={musicChannel}
+                    speakingUserIds={speaking}
+                    canStop={canStopMusic}
+                  />
+                </ErrorBoundary>
+              ) : null}
               <ErrorBoundary name="chat" className="flex-1">
                 <ChatPanel
                   key={conversationKey(chatTarget)}
@@ -594,6 +653,8 @@ export function MainScreen() {
                 }}
                 onStartStream={openStreamDialog}
                 onStopStream={() => void stopStream()}
+                canStartMusic={canStartMusic}
+                onStartMusic={() => openMusicDialog()}
                 membersOpen={membersOpen}
                 onToggleMembers={toggleMembers}
               />
@@ -602,6 +663,15 @@ export function MainScreen() {
                 streamsCount={streamingUsers.length}
                 onChange={setView}
               />
+              {musicChannel ? (
+                <ErrorBoundary name="music" className="shrink-0">
+                  <MusicCard
+                    channel={musicChannel}
+                    speakingUserIds={speaking}
+                    canStop={canStopMusic}
+                  />
+                </ErrorBoundary>
+              ) : null}
               {view === "streams" && channel.kind === "voice" ? (
                 <ErrorBoundary name="streams" className="flex-1">
                   <StreamsPanel channel={channel} />
@@ -629,6 +699,18 @@ export function MainScreen() {
                     />
                   </ErrorBoundary>
                 </div>
+              ) : null}
+              {musicChannel ? (
+                <MusicStartDialog
+                  channel={musicChannel}
+                  open={musicDialogOpen}
+                  initialUrl={musicDialogUrl}
+                  onOpenChange={(next) =>
+                    next
+                      ? openMusicDialog(musicDialogUrl)
+                      : closeMusicDialog()
+                  }
+                />
               ) : null}
             </>
           ) : (

@@ -107,6 +107,31 @@ pub struct ServerView {
     /// The picker reads the catalogue through the loopback proxy; this field
     /// only decides whether the button is drawn at all.
     pub gif_enabled: bool,
+    /// True when the server relays typing indicators (stage P39).
+    pub chat_typing: bool,
+    /// True when the server stores and relays message reactions (stage P39).
+    pub chat_reactions: bool,
+}
+
+/// Shared SoundCloud track currently playing in one voice channel (stage P41).
+///
+/// Every listener plays the track in its own embedded widget; the server only
+/// synchronises the link, the state and the position. The audio never travels
+/// through the control plane or the media plane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMusicView {
+    /// Canonical `https://soundcloud.com/<user>/<track>` link.
+    pub url: String,
+    /// User id of the participant who started the track.
+    pub started_by: u64,
+    /// True while playback is paused.
+    pub paused: bool,
+    /// Position at the moment the server built the frame, milliseconds.
+    pub position_ms: u64,
+    /// Monotonic revision of the shared track. A delta with a revision that is
+    /// not newer than the one already held is ignored.
+    pub revision: u64,
 }
 
 /// One node of the channel tree.
@@ -127,6 +152,46 @@ pub struct ChannelView {
     pub voice_profile: VoiceProfileView,
     /// Server's idle channel: its occupants are muted by the server (ADR 0009).
     pub afk: bool,
+    /// Shared track of the channel (stage P41); `None` when nothing plays.
+    pub music: Option<ChannelMusicView>,
+}
+
+/// Action requested through `set_channel_music` (stage P41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ChannelMusicAction {
+    Start,
+    Pause,
+    Resume,
+    Seek,
+    Stop,
+}
+
+/// Why a shared track stopped (stage P41).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MusicStopReason {
+    /// The starter or a moderator stopped the track on purpose.
+    #[default]
+    Stopped,
+    /// The widget played the track to its end.
+    Finished,
+    /// The widget could not play the track.
+    Failed,
+}
+
+/// One `set_channel_music` request. `url` is used by `Start`, `position_ms`
+/// by `Start`, `Pause`, `Resume` and `Seek`, and `reason` by `Stop`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMusicRequest {
+    pub action: ChannelMusicAction,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub reason: MusicStopReason,
 }
 
 /// Microphone/deafen/away flags of a user. Speaking is measured by the client
@@ -155,6 +220,10 @@ pub struct UserView {
     pub channel_id: u64,
     pub voice: VoiceStateView,
     pub streaming: bool,
+    /// True while this user's screen share publishes the unfiltered WebView
+    /// system-audio fallback (stage P41). Shared listening must not start in
+    /// that channel: the mix carries RosTalk's own output.
+    pub stream_system_audio: bool,
     /// Screen shares this user watches, by streamer id (stage P12).
     /// Only live shares of the user's own channel ever appear here: the server
     /// drops everything else and clears the list when the user leaves, the
@@ -234,6 +303,20 @@ pub struct MessageView {
     pub edited_at_unix_ms: i64,
     pub attachments: Vec<AttachmentView>,
     pub mention_user_ids: Vec<u64>,
+    /// Reactions in first-use order (stage P39). Older servers and older
+    /// snapshots omit the field; the default keeps the shape stable.
+    #[serde(default)]
+    pub reactions: Vec<ReactionView>,
+}
+
+/// One emoji reaction with the users who chose it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionView {
+    pub emoji: String,
+    /// Authoritative count; `user_ids` may be truncated on the wire.
+    pub count: u32,
+    pub user_ids: Vec<u64>,
 }
 
 /// Unread state of one conversation.
@@ -451,6 +534,34 @@ pub struct MessageDeletedDelta {
     pub recipient_id: u64,
 }
 
+/// Somebody started or stopped typing in a conversation (stage P39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TypingView {
+    /// Who is typing.
+    pub user_id: u64,
+    /// Channel conversation, 0 for a direct message.
+    pub channel_id: u64,
+    /// Direct message: the other participant as seen by the recipient.
+    pub peer_user_id: u64,
+    pub typing: bool,
+    /// The UI drops the indicator after this, even without a stop event.
+    pub expires_in_ms: u32,
+}
+
+/// The complete reaction list of one message (stage P39).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionsDelta {
+    pub message_id: u64,
+    /// Channel conversation, 0 for a direct message.
+    pub channel_id: u64,
+    pub sender_id: u64,
+    pub recipient_id: u64,
+    /// Full replacement list in first-use order.
+    pub reactions: Vec<ReactionView>,
+}
+
 /// The connection was cleared: the UI must drop the tree, users and own
 /// identity while keeping the saved servers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -498,6 +609,10 @@ pub enum StateDelta {
     MessageUpdated(MessageView),
     /// A message was removed.
     MessageDeleted(MessageDeletedDelta),
+    /// A participant started or stopped typing (stage P39).
+    TypingUpdated(TypingView),
+    /// The full reaction list of one message changed (stage P39).
+    ReactionsUpdated(ReactionsDelta),
     /// Unread or mention counters of one conversation changed.
     UnreadUpdated(UnreadView),
     /// Saved-server list changed.
@@ -548,6 +663,8 @@ pub fn server_view(info: &proto::ServerInfo) -> ServerView {
         },
         icon_hash: info.icon_hash.clone(),
         gif_enabled: info.gif_enabled,
+        chat_typing: info.chat_typing,
+        chat_reactions: info.chat_reactions,
     }
 }
 
@@ -561,6 +678,37 @@ pub fn role_view(role: &proto::Role) -> RoleView {
         position: role.position,
         permissions: permission_names(role.permissions.as_ref()),
         builtin: role.builtin,
+    }
+}
+
+/// Converts the shared track of a channel (stage P41).
+///
+/// `None` is the normal "nothing plays" state: the server omits the field
+/// after a stop, a disconnect or an empty channel.
+#[must_use]
+pub fn channel_music_view(music: Option<&proto::ChannelMusic>) -> Option<ChannelMusicView> {
+    music.map(|music| ChannelMusicView {
+        url: music.url.clone(),
+        started_by: music.started_by,
+        paused: music.paused,
+        position_ms: music.position_ms,
+        revision: music.revision,
+    })
+}
+
+/// Applies the P41 revision rule: a track with a revision that is not newer
+/// than the one already held is stale and must not replace it.
+///
+/// An absent incoming track always means "stopped" and is accepted: the server
+/// carries no revision on removal. Only a present track can be stale.
+#[must_use]
+pub fn accept_channel_music(
+    current: Option<&ChannelMusicView>,
+    incoming: Option<ChannelMusicView>,
+) -> Option<ChannelMusicView> {
+    match (incoming, current) {
+        (Some(new), Some(old)) if new.revision <= old.revision => Some(old.clone()),
+        (incoming, _) => incoming,
     }
 }
 
@@ -587,6 +735,7 @@ pub fn channel_view(channel: &proto::Channel) -> ChannelView {
             _ => VoiceProfileView::Voice,
         },
         afk: channel.afk,
+        music: channel_music_view(channel.music.as_ref()),
     }
 }
 
@@ -609,6 +758,7 @@ pub fn user_view(user: &proto::User, roles: &HashMap<u64, &proto::Role>) -> User
         channel_id: user.channel_id,
         voice: voice_state_view(user.voice_state.as_ref()),
         streaming: user.streaming,
+        stream_system_audio: user.stream_system_audio,
         watching_user_ids: user.watching_user_ids.clone(),
         connected_at_unix_ms: user.connected_at_unix_ms,
         avatar_hash: user.avatar_hash.clone(),
@@ -696,6 +846,17 @@ pub fn message_view(message: &proto::Message) -> MessageView {
             })
             .collect(),
         mention_user_ids: message.mention_user_ids.clone(),
+        reactions: message.reactions.iter().map(reaction_view).collect(),
+    }
+}
+
+/// Converts one emoji reaction.
+#[must_use]
+pub fn reaction_view(reaction: &proto::Reaction) -> ReactionView {
+    ReactionView {
+        emoji: reaction.emoji.clone(),
+        count: reaction.count,
+        user_ids: reaction.user_ids.clone(),
     }
 }
 
@@ -834,6 +995,92 @@ mod tests {
     }
 
     #[test]
+    fn channel_music_maps_present_removed_and_paused() {
+        let playing = proto::Channel {
+            id: 4,
+            music: Some(proto::ChannelMusic {
+                url: "https://soundcloud.com/artist/track".to_owned(),
+                started_by: 9,
+                paused: false,
+                position_ms: 42_000,
+                revision: 3,
+            }),
+            ..Default::default()
+        };
+        let view = channel_view(&playing);
+        let music = view.music.expect("a present track maps to a view");
+        assert_eq!(music.url, "https://soundcloud.com/artist/track");
+        assert_eq!(music.started_by, 9);
+        assert!(!music.paused);
+        assert_eq!(music.position_ms, 42_000);
+        assert_eq!(music.revision, 3);
+
+        let paused = proto::Channel {
+            id: 4,
+            music: Some(proto::ChannelMusic {
+                url: "https://soundcloud.com/artist/track".to_owned(),
+                paused: true,
+                position_ms: 5_000,
+                revision: 4,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let music = channel_view(&paused).music.expect("paused track");
+        assert!(music.paused);
+        assert_eq!(music.position_ms, 5_000);
+
+        // The server omits the field after a stop, leaving or an empty channel.
+        let stopped = proto::Channel {
+            id: 4,
+            ..Default::default()
+        };
+        assert!(channel_view(&stopped).music.is_none());
+        assert!(channel_music_view(None).is_none());
+    }
+
+    #[test]
+    fn a_stale_channel_music_revision_is_dropped() {
+        let current = ChannelMusicView {
+            url: "https://soundcloud.com/artist/current".to_owned(),
+            started_by: 9,
+            paused: false,
+            position_ms: 10_000,
+            revision: 5,
+        };
+        let stale = ChannelMusicView {
+            url: "https://soundcloud.com/artist/stale".to_owned(),
+            started_by: 9,
+            paused: false,
+            position_ms: 1_000,
+            revision: 4,
+        };
+        let newer = ChannelMusicView {
+            url: "https://soundcloud.com/artist/newer".to_owned(),
+            started_by: 9,
+            paused: true,
+            position_ms: 12_000,
+            revision: 6,
+        };
+
+        assert_eq!(
+            accept_channel_music(Some(&current), Some(stale)).as_ref(),
+            Some(&current)
+        );
+        assert_eq!(
+            accept_channel_music(Some(&current), Some(current.clone())).as_ref(),
+            Some(&current)
+        );
+        assert_eq!(
+            accept_channel_music(Some(&current), Some(newer.clone())).as_ref(),
+            Some(&newer)
+        );
+        // Removal carries no revision and is always accepted.
+        assert!(accept_channel_music(Some(&current), None).is_none());
+        assert!(accept_channel_music(None, None).is_none());
+    }
+
+    #[test]
     fn user_colour_comes_from_the_highest_coloured_role() {
         let admin = proto::Role {
             id: 1,
@@ -920,11 +1167,13 @@ mod tests {
         let user = proto::User {
             id: 7,
             streaming: true,
+            stream_system_audio: true,
             watching_user_ids: vec![3, 5],
             ..Default::default()
         };
         let view = user_view(&user, &roles);
         assert!(view.streaming);
+        assert!(view.stream_system_audio);
         assert_eq!(view.watching_user_ids, vec![3, 5]);
     }
 
@@ -982,6 +1231,7 @@ mod tests {
             user_count: 0,
             voice_profile: VoiceProfileView::Voice,
             afk: false,
+            music: None,
         }
     }
 
@@ -994,6 +1244,7 @@ mod tests {
             channel_id: 0,
             voice: VoiceStateView::default(),
             streaming: false,
+            stream_system_audio: false,
             watching_user_ids: Vec::new(),
             connected_at_unix_ms: 0,
             avatar_hash: String::new(),
@@ -1099,5 +1350,49 @@ mod tests {
         assert_eq!(views[0].unread, 2);
         assert_eq!(views[0].mentions, 1);
         assert!(unread_views(None).is_empty());
+    }
+
+    #[test]
+    fn message_view_without_reactions_defaults_empty() {
+        // An older core (or a stored snapshot from before P39) has no
+        // `reactions` key; the field must deserialize to an empty list so the
+        // UI can render every message the same way.
+        let json = r#"{
+            "id": 7,
+            "channelId": 3,
+            "senderId": 2,
+            "recipientId": 0,
+            "senderNickname": "Anya",
+            "body": "hello",
+            "createdAtUnixMs": 1,
+            "editedAtUnixMs": 0,
+            "attachments": [],
+            "mentionUserIds": []
+        }"#;
+        let view: MessageView = serde_json::from_str(json).expect("message without reactions");
+        assert!(view.reactions.is_empty());
+
+        // A message that carries them keeps the wire order and count.
+        let message = proto::Message {
+            id: 7,
+            reactions: vec![
+                proto::Reaction {
+                    emoji: "👍".to_owned(),
+                    count: 2,
+                    user_ids: vec![4, 5],
+                },
+                proto::Reaction {
+                    emoji: "🔥".to_owned(),
+                    count: 1,
+                    user_ids: vec![6],
+                },
+            ],
+            ..Default::default()
+        };
+        let view = message_view(&message);
+        assert_eq!(view.reactions.len(), 2);
+        assert_eq!(view.reactions[0].emoji, "👍");
+        assert_eq!(view.reactions[0].count, 2);
+        assert_eq!(view.reactions[0].user_ids, vec![4, 5]);
     }
 }

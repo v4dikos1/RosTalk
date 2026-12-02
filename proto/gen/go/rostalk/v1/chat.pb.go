@@ -149,8 +149,12 @@ type Message struct {
 	// when the message is sent; clients use the list for highlighting and
 	// unread mention counters.
 	MentionUserIds []uint64 `protobuf:"varint,10,rep,packed,name=mention_user_ids,json=mentionUserIds,proto3" json:"mention_user_ids,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Reactions on this message, one entry per emoji, ordered by the first use
+	// of each emoji (stage P39). Empty when nobody reacted, when the server
+	// does not support reactions, or for a message that was just deleted.
+	Reactions     []*Reaction `protobuf:"bytes,11,rep,name=reactions,proto3" json:"reactions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Message) Reset() {
@@ -253,6 +257,77 @@ func (x *Message) GetMentionUserIds() []uint64 {
 	return nil
 }
 
+func (x *Message) GetReactions() []*Reaction {
+	if x != nil {
+		return x.Reactions
+	}
+	return nil
+}
+
+// Reaction is one emoji on a message with the users who chose it.
+type Reaction struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The emoji. Clients render it as text; the server stores at most 32 bytes.
+	Emoji string `protobuf:"bytes,1,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	// Authoritative count.
+	Count uint32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// In reaction order; may be truncated to 100.
+	UserIds       []uint64 `protobuf:"varint,3,rep,packed,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Reaction) Reset() {
+	*x = Reaction{}
+	mi := &file_rostalk_v1_chat_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Reaction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Reaction) ProtoMessage() {}
+
+func (x *Reaction) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_chat_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Reaction.ProtoReflect.Descriptor instead.
+func (*Reaction) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Reaction) GetEmoji() string {
+	if x != nil {
+		return x.Emoji
+	}
+	return ""
+}
+
+func (x *Reaction) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *Reaction) GetUserIds() []uint64 {
+	if x != nil {
+		return x.UserIds
+	}
+	return nil
+}
+
 // Attachment is one uploaded file. The server determines the content type
 // from the bytes, never from the file name or the extension.
 type Attachment struct {
@@ -277,7 +352,7 @@ type Attachment struct {
 
 func (x *Attachment) Reset() {
 	*x = Attachment{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[2]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -289,7 +364,7 @@ func (x *Attachment) String() string {
 func (*Attachment) ProtoMessage() {}
 
 func (x *Attachment) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[2]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -302,7 +377,7 @@ func (x *Attachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
 func (*Attachment) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{2}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Attachment) GetId() uint64 {
@@ -376,7 +451,7 @@ type ChatSend struct {
 
 func (x *ChatSend) Reset() {
 	*x = ChatSend{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[3]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -388,7 +463,7 @@ func (x *ChatSend) String() string {
 func (*ChatSend) ProtoMessage() {}
 
 func (x *ChatSend) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[3]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -401,7 +476,7 @@ func (x *ChatSend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatSend.ProtoReflect.Descriptor instead.
 func (*ChatSend) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{3}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ChatSend) GetTarget() *ChatTarget {
@@ -442,7 +517,7 @@ type EditMessage struct {
 
 func (x *EditMessage) Reset() {
 	*x = EditMessage{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[4]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +529,7 @@ func (x *EditMessage) String() string {
 func (*EditMessage) ProtoMessage() {}
 
 func (x *EditMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[4]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +542,7 @@ func (x *EditMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMessage.ProtoReflect.Descriptor instead.
 func (*EditMessage) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{4}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *EditMessage) GetMessageId() uint64 {
@@ -499,7 +574,7 @@ type DeleteMessage struct {
 
 func (x *DeleteMessage) Reset() {
 	*x = DeleteMessage{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[5]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -511,7 +586,7 @@ func (x *DeleteMessage) String() string {
 func (*DeleteMessage) ProtoMessage() {}
 
 func (x *DeleteMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[5]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -524,7 +599,7 @@ func (x *DeleteMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMessage.ProtoReflect.Descriptor instead.
 func (*DeleteMessage) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{5}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *DeleteMessage) GetMessageId() uint64 {
@@ -553,7 +628,7 @@ type ChatHistoryRequest struct {
 
 func (x *ChatHistoryRequest) Reset() {
 	*x = ChatHistoryRequest{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[6]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +640,7 @@ func (x *ChatHistoryRequest) String() string {
 func (*ChatHistoryRequest) ProtoMessage() {}
 
 func (x *ChatHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[6]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +653,7 @@ func (x *ChatHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ChatHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{6}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ChatHistoryRequest) GetTarget() *ChatTarget {
@@ -617,7 +692,7 @@ type ChatHistoryPage struct {
 
 func (x *ChatHistoryPage) Reset() {
 	*x = ChatHistoryPage{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[7]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +704,7 @@ func (x *ChatHistoryPage) String() string {
 func (*ChatHistoryPage) ProtoMessage() {}
 
 func (x *ChatHistoryPage) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[7]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +717,7 @@ func (x *ChatHistoryPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatHistoryPage.ProtoReflect.Descriptor instead.
 func (*ChatHistoryPage) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{7}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ChatHistoryPage) GetMessages() []*Message {
@@ -682,7 +757,7 @@ type MarkRead struct {
 
 func (x *MarkRead) Reset() {
 	*x = MarkRead{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[8]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -694,7 +769,7 @@ func (x *MarkRead) String() string {
 func (*MarkRead) ProtoMessage() {}
 
 func (x *MarkRead) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[8]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -707,7 +782,7 @@ func (x *MarkRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkRead.ProtoReflect.Descriptor instead.
 func (*MarkRead) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{8}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *MarkRead) GetTarget() *ChatTarget {
@@ -748,7 +823,7 @@ type UnreadCounter struct {
 
 func (x *UnreadCounter) Reset() {
 	*x = UnreadCounter{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[9]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -760,7 +835,7 @@ func (x *UnreadCounter) String() string {
 func (*UnreadCounter) ProtoMessage() {}
 
 func (x *UnreadCounter) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[9]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -773,7 +848,7 @@ func (x *UnreadCounter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnreadCounter.ProtoReflect.Descriptor instead.
 func (*UnreadCounter) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{9}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UnreadCounter) GetChannelId() uint64 {
@@ -836,7 +911,7 @@ type UnreadState struct {
 
 func (x *UnreadState) Reset() {
 	*x = UnreadState{}
-	mi := &file_rostalk_v1_chat_proto_msgTypes[10]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -848,7 +923,7 @@ func (x *UnreadState) String() string {
 func (*UnreadState) ProtoMessage() {}
 
 func (x *UnreadState) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_chat_proto_msgTypes[10]
+	mi := &file_rostalk_v1_chat_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -861,12 +936,299 @@ func (x *UnreadState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnreadState.ProtoReflect.Descriptor instead.
 func (*UnreadState) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{10}
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UnreadState) GetConversations() []*UnreadCounter {
 	if x != nil {
 		return x.Conversations
+	}
+	return nil
+}
+
+// SetTyping tells the conversation that the caller is typing (or stopped).
+// The reply is an Ack. The server never stores it; excess frames are dropped
+// silently. Requires the same rights as ChatSend.
+type SetTyping struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Conversation to notify.
+	Target *ChatTarget `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	// True while the caller is typing, false when they stopped or sent.
+	Typing        bool `protobuf:"varint,2,opt,name=typing,proto3" json:"typing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetTyping) Reset() {
+	*x = SetTyping{}
+	mi := &file_rostalk_v1_chat_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetTyping) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetTyping) ProtoMessage() {}
+
+func (x *SetTyping) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_chat_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetTyping.ProtoReflect.Descriptor instead.
+func (*SetTyping) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SetTyping) GetTarget() *ChatTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *SetTyping) GetTyping() bool {
+	if x != nil {
+		return x.Typing
+	}
+	return false
+}
+
+// TypingUpdated: user_id started or stopped typing in a conversation.
+type TypingUpdated struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Who is typing.
+	UserId uint64 `protobuf:"varint,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// 0 for a direct message.
+	ChannelId uint64 `protobuf:"varint,2,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
+	// DM: the other participant as seen by the recipient (= user_id).
+	PeerUserId uint64 `protobuf:"varint,3,opt,name=peer_user_id,json=peerUserId,proto3" json:"peer_user_id,omitempty"`
+	// True while the user is typing, false when they stopped or sent.
+	Typing bool `protobuf:"varint,4,opt,name=typing,proto3" json:"typing,omitempty"`
+	// Client drops the indicator after this, 6000.
+	ExpiresInMs   uint32 `protobuf:"varint,5,opt,name=expires_in_ms,json=expiresInMs,proto3" json:"expires_in_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TypingUpdated) Reset() {
+	*x = TypingUpdated{}
+	mi := &file_rostalk_v1_chat_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TypingUpdated) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TypingUpdated) ProtoMessage() {}
+
+func (x *TypingUpdated) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_chat_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TypingUpdated.ProtoReflect.Descriptor instead.
+func (*TypingUpdated) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *TypingUpdated) GetUserId() uint64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+func (x *TypingUpdated) GetChannelId() uint64 {
+	if x != nil {
+		return x.ChannelId
+	}
+	return 0
+}
+
+func (x *TypingUpdated) GetPeerUserId() uint64 {
+	if x != nil {
+		return x.PeerUserId
+	}
+	return 0
+}
+
+func (x *TypingUpdated) GetTyping() bool {
+	if x != nil {
+		return x.Typing
+	}
+	return false
+}
+
+func (x *TypingUpdated) GetExpiresInMs() uint32 {
+	if x != nil {
+		return x.ExpiresInMs
+	}
+	return 0
+}
+
+// ReactMessage adds or removes the caller's reaction. Idempotent; reply is an
+// Ack. No event is sent when the reaction was already in the requested state.
+type ReactMessage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message to react to.
+	MessageId uint64 `protobuf:"varint,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// One emoji, at most 32 bytes.
+	Emoji string `protobuf:"bytes,2,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	// True adds the reaction, false removes it.
+	Add           bool `protobuf:"varint,3,opt,name=add,proto3" json:"add,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReactMessage) Reset() {
+	*x = ReactMessage{}
+	mi := &file_rostalk_v1_chat_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReactMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReactMessage) ProtoMessage() {}
+
+func (x *ReactMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_chat_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReactMessage.ProtoReflect.Descriptor instead.
+func (*ReactMessage) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ReactMessage) GetMessageId() uint64 {
+	if x != nil {
+		return x.MessageId
+	}
+	return 0
+}
+
+func (x *ReactMessage) GetEmoji() string {
+	if x != nil {
+		return x.Emoji
+	}
+	return ""
+}
+
+func (x *ReactMessage) GetAdd() bool {
+	if x != nil {
+		return x.Add
+	}
+	return false
+}
+
+// ReactionsUpdated replaces the full reaction list of one message. Sent to
+// every participant of the conversation; clients replace their cached list.
+type ReactionsUpdated struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message whose reactions changed.
+	MessageId uint64 `protobuf:"varint,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// 0 for a direct message.
+	ChannelId uint64 `protobuf:"varint,2,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
+	// Author of the message.
+	SenderId uint64 `protobuf:"varint,3,opt,name=sender_id,json=senderId,proto3" json:"sender_id,omitempty"`
+	// The other participant of a direct message, 0 for a channel.
+	RecipientId uint64 `protobuf:"varint,4,opt,name=recipient_id,json=recipientId,proto3" json:"recipient_id,omitempty"`
+	// Complete new list, ordered like Message.reactions.
+	Reactions     []*Reaction `protobuf:"bytes,5,rep,name=reactions,proto3" json:"reactions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReactionsUpdated) Reset() {
+	*x = ReactionsUpdated{}
+	mi := &file_rostalk_v1_chat_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReactionsUpdated) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReactionsUpdated) ProtoMessage() {}
+
+func (x *ReactionsUpdated) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_chat_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReactionsUpdated.ProtoReflect.Descriptor instead.
+func (*ReactionsUpdated) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_chat_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ReactionsUpdated) GetMessageId() uint64 {
+	if x != nil {
+		return x.MessageId
+	}
+	return 0
+}
+
+func (x *ReactionsUpdated) GetChannelId() uint64 {
+	if x != nil {
+		return x.ChannelId
+	}
+	return 0
+}
+
+func (x *ReactionsUpdated) GetSenderId() uint64 {
+	if x != nil {
+		return x.SenderId
+	}
+	return 0
+}
+
+func (x *ReactionsUpdated) GetRecipientId() uint64 {
+	if x != nil {
+		return x.RecipientId
+	}
+	return 0
+}
+
+func (x *ReactionsUpdated) GetReactions() []*Reaction {
+	if x != nil {
+		return x.Reactions
 	}
 	return nil
 }
@@ -883,7 +1245,7 @@ const file_rostalk_v1_chat_proto_rawDesc = "" +
 	"channel_id\x18\x01 \x01(\x04H\x00R\tchannelId\x12\"\n" +
 	"\fpeer_user_id\x18\x02 \x01(\x04H\x00R\n" +
 	"peerUserIdB\b\n" +
-	"\x06target\"\xf1\x02\n" +
+	"\x06target\"\xa5\x03\n" +
 	"\aMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1d\n" +
 	"\n" +
@@ -896,7 +1258,12 @@ const file_rostalk_v1_chat_proto_rawDesc = "" +
 	"\x11edited_at_unix_ms\x18\b \x01(\x03R\x0eeditedAtUnixMs\x128\n" +
 	"\vattachments\x18\t \x03(\v2\x16.rostalk.v1.AttachmentR\vattachments\x12(\n" +
 	"\x10mention_user_ids\x18\n" +
-	" \x03(\x04R\x0ementionUserIds\"\xbf\x01\n" +
+	" \x03(\x04R\x0ementionUserIds\x122\n" +
+	"\treactions\x18\v \x03(\v2\x14.rostalk.v1.ReactionR\treactions\"Q\n" +
+	"\bReaction\x12\x14\n" +
+	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\rR\x05count\x12\x19\n" +
+	"\buser_ids\x18\x03 \x03(\x04R\auserIds\"\xbf\x01\n" +
 	"\n" +
 	"Attachment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1b\n" +
@@ -941,7 +1308,31 @@ const file_rostalk_v1_chat_proto_rawDesc = "" +
 	"\rpeer_nickname\x18\x06 \x01(\tR\fpeerNickname\x12&\n" +
 	"\x0flast_message_id\x18\a \x01(\x04R\rlastMessageId\"N\n" +
 	"\vUnreadState\x12?\n" +
-	"\rconversations\x18\x01 \x03(\v2\x19.rostalk.v1.UnreadCounterR\rconversationsB?Z=github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1;rostalkv1b\x06proto3"
+	"\rconversations\x18\x01 \x03(\v2\x19.rostalk.v1.UnreadCounterR\rconversations\"S\n" +
+	"\tSetTyping\x12.\n" +
+	"\x06target\x18\x01 \x01(\v2\x16.rostalk.v1.ChatTargetR\x06target\x12\x16\n" +
+	"\x06typing\x18\x02 \x01(\bR\x06typing\"\xa5\x01\n" +
+	"\rTypingUpdated\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\x04R\x06userId\x12\x1d\n" +
+	"\n" +
+	"channel_id\x18\x02 \x01(\x04R\tchannelId\x12 \n" +
+	"\fpeer_user_id\x18\x03 \x01(\x04R\n" +
+	"peerUserId\x12\x16\n" +
+	"\x06typing\x18\x04 \x01(\bR\x06typing\x12\"\n" +
+	"\rexpires_in_ms\x18\x05 \x01(\rR\vexpiresInMs\"U\n" +
+	"\fReactMessage\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x01 \x01(\x04R\tmessageId\x12\x14\n" +
+	"\x05emoji\x18\x02 \x01(\tR\x05emoji\x12\x10\n" +
+	"\x03add\x18\x03 \x01(\bR\x03add\"\xc4\x01\n" +
+	"\x10ReactionsUpdated\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x01 \x01(\x04R\tmessageId\x12\x1d\n" +
+	"\n" +
+	"channel_id\x18\x02 \x01(\x04R\tchannelId\x12\x1b\n" +
+	"\tsender_id\x18\x03 \x01(\x04R\bsenderId\x12!\n" +
+	"\frecipient_id\x18\x04 \x01(\x04R\vrecipientId\x122\n" +
+	"\treactions\x18\x05 \x03(\v2\x14.rostalk.v1.ReactionR\treactionsB?Z=github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1;rostalkv1b\x06proto3"
 
 var (
 	file_rostalk_v1_chat_proto_rawDescOnce sync.Once
@@ -955,32 +1346,40 @@ func file_rostalk_v1_chat_proto_rawDescGZIP() []byte {
 	return file_rostalk_v1_chat_proto_rawDescData
 }
 
-var file_rostalk_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_rostalk_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_rostalk_v1_chat_proto_goTypes = []any{
 	(*ChatTarget)(nil),         // 0: rostalk.v1.ChatTarget
 	(*Message)(nil),            // 1: rostalk.v1.Message
-	(*Attachment)(nil),         // 2: rostalk.v1.Attachment
-	(*ChatSend)(nil),           // 3: rostalk.v1.ChatSend
-	(*EditMessage)(nil),        // 4: rostalk.v1.EditMessage
-	(*DeleteMessage)(nil),      // 5: rostalk.v1.DeleteMessage
-	(*ChatHistoryRequest)(nil), // 6: rostalk.v1.ChatHistoryRequest
-	(*ChatHistoryPage)(nil),    // 7: rostalk.v1.ChatHistoryPage
-	(*MarkRead)(nil),           // 8: rostalk.v1.MarkRead
-	(*UnreadCounter)(nil),      // 9: rostalk.v1.UnreadCounter
-	(*UnreadState)(nil),        // 10: rostalk.v1.UnreadState
+	(*Reaction)(nil),           // 2: rostalk.v1.Reaction
+	(*Attachment)(nil),         // 3: rostalk.v1.Attachment
+	(*ChatSend)(nil),           // 4: rostalk.v1.ChatSend
+	(*EditMessage)(nil),        // 5: rostalk.v1.EditMessage
+	(*DeleteMessage)(nil),      // 6: rostalk.v1.DeleteMessage
+	(*ChatHistoryRequest)(nil), // 7: rostalk.v1.ChatHistoryRequest
+	(*ChatHistoryPage)(nil),    // 8: rostalk.v1.ChatHistoryPage
+	(*MarkRead)(nil),           // 9: rostalk.v1.MarkRead
+	(*UnreadCounter)(nil),      // 10: rostalk.v1.UnreadCounter
+	(*UnreadState)(nil),        // 11: rostalk.v1.UnreadState
+	(*SetTyping)(nil),          // 12: rostalk.v1.SetTyping
+	(*TypingUpdated)(nil),      // 13: rostalk.v1.TypingUpdated
+	(*ReactMessage)(nil),       // 14: rostalk.v1.ReactMessage
+	(*ReactionsUpdated)(nil),   // 15: rostalk.v1.ReactionsUpdated
 }
 var file_rostalk_v1_chat_proto_depIdxs = []int32{
-	2, // 0: rostalk.v1.Message.attachments:type_name -> rostalk.v1.Attachment
-	0, // 1: rostalk.v1.ChatSend.target:type_name -> rostalk.v1.ChatTarget
-	0, // 2: rostalk.v1.ChatHistoryRequest.target:type_name -> rostalk.v1.ChatTarget
-	1, // 3: rostalk.v1.ChatHistoryPage.messages:type_name -> rostalk.v1.Message
-	0, // 4: rostalk.v1.MarkRead.target:type_name -> rostalk.v1.ChatTarget
-	9, // 5: rostalk.v1.UnreadState.conversations:type_name -> rostalk.v1.UnreadCounter
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	3,  // 0: rostalk.v1.Message.attachments:type_name -> rostalk.v1.Attachment
+	2,  // 1: rostalk.v1.Message.reactions:type_name -> rostalk.v1.Reaction
+	0,  // 2: rostalk.v1.ChatSend.target:type_name -> rostalk.v1.ChatTarget
+	0,  // 3: rostalk.v1.ChatHistoryRequest.target:type_name -> rostalk.v1.ChatTarget
+	1,  // 4: rostalk.v1.ChatHistoryPage.messages:type_name -> rostalk.v1.Message
+	0,  // 5: rostalk.v1.MarkRead.target:type_name -> rostalk.v1.ChatTarget
+	10, // 6: rostalk.v1.UnreadState.conversations:type_name -> rostalk.v1.UnreadCounter
+	0,  // 7: rostalk.v1.SetTyping.target:type_name -> rostalk.v1.ChatTarget
+	2,  // 8: rostalk.v1.ReactionsUpdated.reactions:type_name -> rostalk.v1.Reaction
+	9,  // [9:9] is the sub-list for method output_type
+	9,  // [9:9] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_chat_proto_init() }
@@ -998,7 +1397,7 @@ func file_rostalk_v1_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rostalk_v1_chat_proto_rawDesc), len(file_rostalk_v1_chat_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

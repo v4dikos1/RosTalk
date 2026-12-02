@@ -1,6 +1,8 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 
 import type {
+  ChannelMusicRequest,
+  ChannelMusicView,
   ChatProxyView,
   ClientSettings,
   CoreApi,
@@ -9,12 +11,15 @@ import type {
   CustomSound,
   DeviceList,
   IdentityInfo,
+  MessageView,
+  MusicConsent,
   ParticipantSettings,
   ServerBookmark,
   ServerProbeView,
   NativeStreamMessage,
   NativeStreamSupport,
   PendingMandatory,
+  ReactionView,
   StreamCredentialsView,
   UpdateCheck,
   UpdateInfo,
@@ -40,6 +45,7 @@ import {
   subscribeFixtureServerIcon,
 } from "./avatarFixtures";
 import { fixtureDevices, fixtureSettings, fixtureState } from "./fixtures";
+import { fixtureMessages } from "./chatFixtures";
 import { resetFixtureGifSettings } from "./gifFixtures";
 
 /**
@@ -94,6 +100,197 @@ let devices: DeviceList = structuredClone(fixtureDevices);
 let voice: VoiceState = structuredClone(fixtureVoiceState);
 const coreListeners = new Set<(event: CoreEvent) => void>();
 
+/**
+ * P39 e2e hook: the fixture adapter has no live server that could deliver a
+ * message while the feed is scrolled up. A spec asks for one with a window
+ * event instead of waiting on a timer. Only the fixture preview (or a dev
+ * server) registers the listener; the released desktop client does not.
+ */
+const fixtureLive =
+  typeof window !== "undefined" &&
+  (import.meta.env.DEV ||
+    new URLSearchParams(window.location.search).has("fixtures"));
+
+let fixtureMessageSeq = 0;
+
+if (fixtureLive) {
+  window.addEventListener("rostalk:fixture-message", (event) => {
+    const detail = (
+      event as CustomEvent<{ channelId?: number; body?: string }>
+    ).detail;
+    const channelId = detail?.channelId;
+    if (
+      typeof channelId !== "number" ||
+      !Number.isSafeInteger(channelId) ||
+      channelId <= 0
+    ) {
+      return;
+    }
+    fixtureMessageSeq += 1;
+    const message: MessageView = {
+      id: 9_500 + fixtureMessageSeq,
+      channelId,
+      senderId: 2,
+      recipientId: 0,
+      senderNickname: "Anya",
+      body: detail?.body ?? "Новое сообщение, пока вы читали историю.",
+      createdAtUnixMs: Date.now(),
+      editedAtUnixMs: 0,
+      attachments: [],
+      mentionUserIds: [],
+    };
+    const delta: CoreEvent = {
+      type: "delta",
+      payload: { type: "messageCreated", payload: message },
+    };
+    for (const listener of coreListeners) {
+      listener(delta);
+    }
+  });
+}
+
+/**
+ * P39 fixture reactions: the gallery has no server, so a toggle is kept here
+ * and announced as the same full-list delta the real core would forward.
+ */
+const fixtureReactions = new Map<number, Map<string, Set<number>>>();
+
+function fixtureReactionList(messageId: number): ReactionView[] {
+  const byEmoji = fixtureReactions.get(messageId);
+  if (!byEmoji) {
+    return [];
+  }
+  return [...byEmoji.entries()].map(([emoji, users]) => ({
+    emoji,
+    count: users.size,
+    userIds: [...users],
+  }));
+}
+
+// --------------------------------------------------------- music fixture ---
+//
+// The browser gallery has no server, so the channel-music commands are kept
+// in the fixture state. `localStorage` seeds a late-joining page and a
+// BroadcastChannel delivers live pause/seek/stop to another page in the same
+// test context. The session suffix keeps parallel Playwright tests isolated.
+
+const FIXTURE_MUSIC_SESSION =
+  new URLSearchParams(window.location.search).get("musicSession") ?? "default";
+const FIXTURE_MUSIC_KEY = `rostalk.fixture.music.${FIXTURE_MUSIC_SESSION}`;
+const FIXTURE_MUSIC_BUS = `rostalk.fixture.music.bus.${FIXTURE_MUSIC_SESSION}`;
+// The P41 listener consent is an installation setting. The fixture keeps it in
+// storage so a reload or a second page behaves like the core-persisted file.
+const FIXTURE_MUSIC_CONSENT_KEY = "rostalk.fixture.music.consent";
+
+function storedMusicConsent(): MusicConsent | null {
+  try {
+    const raw = window.localStorage.getItem(FIXTURE_MUSIC_CONSENT_KEY);
+    return raw === "accepted" || raw === "declined" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+const fixtureMusicRevisions = new Map<number, number>();
+let fixtureMusicBus: BroadcastChannel | null = null;
+
+function currentMusicChannelId(): number {
+  return (
+    fixtureState.users.find((user) => user.id === fixtureState.selfUserId)
+      ?.channelId ?? 0
+  );
+}
+
+function storedMusic(): { channelId: number; music: ChannelMusicView | null } | null {
+  try {
+    const raw = window.localStorage.getItem(FIXTURE_MUSIC_KEY);
+    if (!raw) {
+      return null;
+    }
+    const value = JSON.parse(raw) as {
+      channelId?: unknown;
+      music?: unknown;
+    };
+    if (typeof value.channelId !== "number") {
+      return null;
+    }
+    return {
+      channelId: value.channelId,
+      music: (value.music as ChannelMusicView | null) ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function emitChannelUpdated(channelId: number) {
+  const channel = fixtureState.channels.find((item) => item.id === channelId);
+  if (!channel) {
+    return;
+  }
+  const event: CoreEvent = {
+    type: "delta",
+    payload: { type: "channelUpdated", payload: structuredClone(channel) },
+  };
+  for (const listener of coreListeners) {
+    listener(event);
+  }
+}
+
+function setFixtureMusic(
+  channelId: number,
+  music: ChannelMusicView | null,
+  broadcast: boolean,
+) {
+  const copy = music ? structuredClone(music) : null;
+  fixtureState.channels = fixtureState.channels.map((channel) =>
+    channel.id === channelId ? { ...channel, music: copy } : channel,
+  );
+  if (copy) {
+    fixtureMusicRevisions.set(
+      channelId,
+      Math.max(fixtureMusicRevisions.get(channelId) ?? 0, copy.revision),
+    );
+  }
+  try {
+    window.localStorage.setItem(
+      FIXTURE_MUSIC_KEY,
+      JSON.stringify({ channelId, music: copy }),
+    );
+  } catch {
+    // A locked storage only means a late page cannot restore the track.
+  }
+  emitChannelUpdated(channelId);
+  if (broadcast) {
+    fixtureMusicBus?.postMessage({ type: "music", channelId, music: copy });
+  }
+}
+
+const restoredMusic = storedMusic();
+if (restoredMusic) {
+  setFixtureMusic(restoredMusic.channelId, restoredMusic.music, false);
+}
+if (typeof window.BroadcastChannel === "function") {
+  fixtureMusicBus = new window.BroadcastChannel(FIXTURE_MUSIC_BUS);
+  fixtureMusicBus.onmessage = (message: MessageEvent) => {
+    const data = message.data as {
+      type?: unknown;
+      channelId?: unknown;
+      music?: unknown;
+    };
+    if (
+      data?.type === "music" &&
+      typeof data.channelId === "number" &&
+      (data.music === null || typeof data.music === "object")
+    ) {
+      setFixtureMusic(
+        data.channelId,
+        data.music as ChannelMusicView | null,
+        false,
+      );
+    }
+  };
+}
+
 // An upload on another page (or this one) arrives as the same userUpdated
 // delta the real core would send after the server broadcast.
 subscribeFixtureAvatars(({ userId }) => {
@@ -133,6 +330,17 @@ function stateForQuery(): CoreState {
   const params = new URLSearchParams(window.location.search);
   const variant = params.get("state");
   const base = structuredClone(fixtureState);
+  const requestedViewer = Number(params.get("viewer"));
+  if (
+    Number.isInteger(requestedViewer) &&
+    requestedViewer > 0 &&
+    base.users.some((user) => user.id === requestedViewer)
+  ) {
+    // A second page can act as another participant in the same room.
+    base.selfUserId = requestedViewer;
+    base.nickname =
+      base.users.find((user) => user.id === requestedViewer)?.nickname ?? "";
+  }
   if (base.server) {
     // The switch is a server setting, so the query changes the snapshot the
     // same way `ServerInfo.gif_enabled` would.
@@ -460,6 +668,7 @@ function dispatchAdmin(action: AdminAction): AdminResult {
         userCount: 0,
         voiceProfile: "voice",
         afk: payload.value.afk,
+        music: null,
       } as (typeof fixtureChannelsAdmin)[number];
       fixtureChannelsAdmin = [...fixtureChannelsAdmin, channel];
       return adminResult("channel", protoChannel(channel) as never);
@@ -596,6 +805,72 @@ function dispatchAdmin(action: AdminAction): AdminResult {
   }
 }
 
+/**
+ * P39 demo: `?fixtures=1&typing=2` announces that many other users typing in
+ * the open channel. The gallery has no live server, so the fixture emits the
+ * same TypingUpdated deltas once after the app has subscribed.
+ */
+function fixtureTypingCount(): number {
+  if (typeof window === "undefined") {
+    return 0;
+  }
+  const raw = new URLSearchParams(window.location.search).get("typing");
+  if (raw === null) {
+    return 0;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 8) : 0;
+}
+
+function fixtureTypingChannel(): number {
+  if (typeof window === "undefined") {
+    return 3;
+  }
+  const raw = new URLSearchParams(window.location.search).get("channel");
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
+}
+
+let typingDemoScheduled = false;
+
+function scheduleTypingDemo(): void {
+  if (typingDemoScheduled) {
+    return;
+  }
+  const count = fixtureTypingCount();
+  if (count === 0) {
+    return;
+  }
+  typingDemoScheduled = true;
+  const channelId = fixtureTypingChannel();
+  const users = fixtureState.users
+    .filter((user) => user.id !== fixtureState.selfUserId)
+    .slice(0, count);
+  const emit = () => {
+    for (const user of users) {
+      const event: CoreEvent = {
+        type: "delta",
+        payload: {
+          type: "typingUpdated",
+          payload: {
+            userId: user.id,
+            channelId,
+            peerUserId: 0,
+            typing: true,
+            expiresInMs: 6000,
+          },
+        },
+      };
+      for (const listener of coreListeners) {
+        listener(event);
+      }
+    }
+  };
+  // Renew before the 6 s TTL so the gallery demo stays visible.
+  window.setTimeout(emit, 250);
+  window.setInterval(emit, 5000);
+}
+
 export const fixtureCoreApi: CoreApi = {
   async ping() {
     return {
@@ -637,10 +912,84 @@ export const fixtureCoreApi: CoreApi = {
   },
 
   async joinChannel(): Promise<void> {},
-  async leaveChannel(): Promise<void> {},
+  async leaveChannel(): Promise<void> {
+    const self = fixtureState.users.find(
+      (user) => user.id === fixtureState.selfUserId,
+    );
+    if (!self || self.channelId === 0) {
+      return;
+    }
+    const fromChannelId = self.channelId;
+    self.channelId = 0;
+    setFixtureMusic(fromChannelId, null, true);
+    const event: CoreEvent = {
+      type: "delta",
+      payload: {
+        type: "userMoved",
+        payload: {
+          userId: self.id,
+          fromChannelId,
+          toChannelId: 0,
+        },
+      },
+    };
+    for (const listener of coreListeners) {
+      listener(event);
+    }
+  },
 
   async sendMessage(): Promise<void> {
     // The gallery has no server: messages are read-only fixtures.
+  },
+
+  async setTyping(): Promise<void> {
+    // The gallery has no server; A8 shows the indicator with fixture data.
+  },
+
+  async setChatFocus(): Promise<void> {
+    // The fixture has no OS toast queue to steer.
+  },
+
+  async reactMessage(
+    messageId: number,
+    emoji: string,
+    add: boolean,
+  ): Promise<void> {
+    const self = fixtureState.selfUserId;
+    const byEmoji =
+      fixtureReactions.get(messageId) ?? new Map<string, Set<number>>();
+    const users = byEmoji.get(emoji) ?? new Set<number>();
+    if (add) {
+      users.add(self);
+    } else {
+      users.delete(self);
+    }
+    if (users.size > 0) {
+      byEmoji.set(emoji, users);
+      fixtureReactions.set(messageId, byEmoji);
+    } else {
+      byEmoji.delete(emoji);
+      if (byEmoji.size === 0) {
+        fixtureReactions.delete(messageId);
+      }
+    }
+    const message = fixtureMessages.find((item) => item.id === messageId);
+    const event: CoreEvent = {
+      type: "delta",
+      payload: {
+        type: "reactionsUpdated",
+        payload: {
+          messageId,
+          channelId: message?.channelId ?? 0,
+          senderId: message?.senderId ?? 0,
+          recipientId: message?.recipientId ?? 0,
+          reactions: fixtureReactionList(messageId),
+        },
+      },
+    };
+    for (const listener of coreListeners) {
+      listener(event);
+    }
   },
 
   async editMessage(): Promise<void> {},
@@ -648,7 +997,12 @@ export const fixtureCoreApi: CoreApi = {
   async markRead(): Promise<void> {},
 
   async chatProxy(): Promise<ChatProxyView | null> {
-    return { baseUrl: "fixture://chat", token: "fixture-token" };
+    return {
+      baseUrl: "fixture://chat",
+      token: "fixture-token",
+      // The token-free host page is a Playwright route in the browser preview.
+      musicHostUrl: `${window.location.origin}/music/host`,
+    };
   },
 
   async requestStreamCredentials(
@@ -673,6 +1027,72 @@ export const fixtureCoreApi: CoreApi = {
   // The fixture presence already carries a viewer list, so the browser mock
   // accepts the report without changing it (stage P12).
   async setWatching(): Promise<void> {},
+
+  // Channel music (stage P41). The browser gallery keeps the shared track in
+  // its fixture state and mirrors it to another page in the same test context.
+  async setChannelMusic(request: ChannelMusicRequest): Promise<void> {
+    const channelId = currentMusicChannelId();
+    if (channelId === 0) {
+      return;
+    }
+    const current =
+      fixtureState.channels.find((channel) => channel.id === channelId)?.music ??
+      null;
+    if (current === null && request.action !== "start") {
+      return;
+    }
+    const revision =
+      Math.max(
+        current?.revision ?? 0,
+        fixtureMusicRevisions.get(channelId) ?? 0,
+      ) + 1;
+    fixtureMusicRevisions.set(channelId, revision);
+    let next: ChannelMusicView | null = current;
+    switch (request.action) {
+      case "start":
+        next = {
+          url: request.url ?? "",
+          startedBy: fixtureState.selfUserId,
+          paused: false,
+          positionMs: request.positionMs ?? 0,
+          revision,
+        };
+        break;
+      case "pause":
+        next = current
+          ? {
+              ...current,
+              paused: true,
+              positionMs: request.positionMs ?? current.positionMs,
+              revision,
+            }
+          : null;
+        break;
+      case "resume":
+        next = current
+          ? {
+              ...current,
+              paused: false,
+              positionMs: request.positionMs ?? current.positionMs,
+              revision,
+            }
+          : null;
+        break;
+      case "seek":
+        next = current
+          ? {
+              ...current,
+              positionMs: request.positionMs ?? current.positionMs,
+              revision,
+            }
+          : null;
+        break;
+      case "stop":
+        next = null;
+        break;
+    }
+    setFixtureMusic(channelId, next, true);
+  },
 
   async nativeStreamSupport(): Promise<NativeStreamSupport> {
     return {
@@ -730,6 +1150,10 @@ export const fixtureCoreApi: CoreApi = {
     if (nickname !== null) {
       snapshot.nickname = nickname;
     }
+    const consent = storedMusicConsent();
+    if (consent) {
+      snapshot.voice.music.listenerConsent = consent;
+    }
     return snapshot;
   },
 
@@ -739,6 +1163,14 @@ export const fixtureCoreApi: CoreApi = {
     // The real core keeps the participant list it owns, so a save from a
     // stale mirror cannot drop a mute a global key made (P36).
     settings.participants = participants;
+    try {
+      window.localStorage.setItem(
+        FIXTURE_MUSIC_CONSENT_KEY,
+        settings.voice.music.listenerConsent,
+      );
+    } catch {
+      // A locked storage only means a reload sees the disclosure again.
+    }
     voice = {
       ...voice,
       gate: settings.voice.gate,
@@ -984,6 +1416,9 @@ export const fixtureCoreApi: CoreApi = {
       payload: stateForQuery(),
     };
     queueMicrotask(() => listener(event));
+    // The gallery demos typing with `?fixtures=1&typing=2`; the real adapter
+    // receives these frames from the server.
+    scheduleTypingDemo();
     return () => {
       coreListeners.delete(listener);
     };
@@ -1041,5 +1476,7 @@ export function resetFixtureSettings(): void {
   settings = structuredClone(fixtureSettings);
   devices = structuredClone(fixtureDevices);
   voice = structuredClone(fixtureVoiceState);
+  fixtureReactions.clear();
+  typingDemoScheduled = false;
   resetFixtureGifSettings();
 }

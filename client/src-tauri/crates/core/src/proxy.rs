@@ -3,12 +3,14 @@
 //! The WebView cannot accept the server's pinned self-signed certificate, and
 //! it must never hold the control-plane session token. This proxy listens on
 //! `127.0.0.1:<random port>`, requires a random per-process token on every
-//! request and forwards history, uploads and attachment reads over a TLS
+//! routed request and forwards history, uploads and attachment reads over a TLS
 //! connection pinned to the leaf fingerprint from the active invite link.
 //!
 //! Chat, avatar and New Year event routes are explicitly allowlisted. There is no
 //! generic forwarder, so a page script cannot turn the proxy into an open
-//! client for the server. The token and the session token are never logged.
+//! client for the server. The one token-free route is the static SoundCloud
+//! widget host (stage P41): it has no WebView IPC and never reaches the server.
+//! The token and the session token are never logged.
 //! Another user's avatar can only be read: the former cross-user reset route
 //! is gone on both the server and the proxy (stage P27).
 //!
@@ -90,6 +92,17 @@ const GIF_JSON_RESPONSE_LIMIT: usize = 64 * 1024;
 const GIF_MEDIA_RESPONSE_LIMIT: usize = 9 << 20;
 /// `PUT /gifs/settings` and `PUT /gifs/key` carry one small JSON object.
 const GIF_REQUEST_LIMIT: u64 = 1024;
+
+/// Token-free host page for the SoundCloud widget (stage P41). It has no IPC
+/// and no proxy token: the strict CSP below is what keeps the remote widget
+/// script inside this one frame.
+const MUSIC_PREFIX: &str = "/music/";
+const MUSIC_HOST_PATH: &str = "/music/host";
+const MUSIC_HOST_JS_PATH: &str = "/music/host.js";
+const MUSIC_HOST_HTML: &str = include_str!("../assets/music-host.html");
+const MUSIC_HOST_JS: &str = include_str!("../assets/music-host.js");
+const MUSIC_HOST_CSP: &str = "default-src 'none'; script-src 'self' https://w.soundcloud.com; frame-src https://w.soundcloud.com; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors http://tauri.localhost tauri://localhost";
+const MUSIC_HOST_CSP_DEV: &str = "default-src 'none'; script-src 'self' https://w.soundcloud.com; frame-src https://w.soundcloud.com; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors http://tauri.localhost tauri://localhost http://localhost:1420";
 
 /// Streaming response body fed by one TLS pump task.
 type ProxyBody = BoxBody<Bytes, io::Error>;
@@ -225,6 +238,13 @@ async fn route(
 
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
+    // The widget host is token-free by design: it runs on the loopback origin
+    // but has no WebView IPC, and the main frame only needs its HTML and one
+    // script. It must be routed before the token check, otherwise a page could
+    // not embed it (stage P41). Unknown /music/* paths are still a flat 404.
+    if path.starts_with(MUSIC_PREFIX) {
+        return Ok(route_music(&method, &path));
+    }
     // The query-string form of the token exists only for `<img src>` and
     // `<video src>`, which cannot set a header. A general-purpose page script
     // has to send the header.
@@ -555,6 +575,42 @@ fn method_not_allowed(allow: &'static str) -> Response<ProxyBody> {
         .headers_mut()
         .insert("Allow", HeaderValue::from_static(allow));
     response
+}
+
+/// Serves the token-free SoundCloud widget host (stage P41) and its bridge.
+///
+/// Only two exact paths exist. Everything else under `/music/` is a 404 before
+/// the token check, so the prefix cannot become a second forwarder.
+fn route_music(method: &Method, path: &str) -> Response<ProxyBody> {
+    match path {
+        MUSIC_HOST_PATH | MUSIC_HOST_JS_PATH if *method != Method::GET => method_not_allowed("GET"),
+        MUSIC_HOST_PATH => music_response("text/html; charset=utf-8", MUSIC_HOST_HTML),
+        MUSIC_HOST_JS_PATH => music_response("text/javascript; charset=utf-8", MUSIC_HOST_JS),
+        _ => status_response(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+fn music_response(content_type: &'static str, body: &'static str) -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .header("Content-Security-Policy", music_host_csp())
+        .header("Referrer-Policy", "no-referrer")
+        .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(full_body(Bytes::from_static(body.as_bytes())))
+        .unwrap_or_else(|_| status_response(StatusCode::INTERNAL_SERVER_ERROR, "internal"))
+}
+
+/// The production policy never allows a development origin to frame the host.
+/// A debug build adds the Vite origin, matching `allowed_origin`.
+#[must_use]
+fn music_host_csp() -> &'static str {
+    if cfg!(debug_assertions) {
+        MUSIC_HOST_CSP_DEV
+    } else {
+        MUSIC_HOST_CSP
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1740,6 +1796,131 @@ mod tests {
             "file://",
         ] {
             assert!(!allowed_origin(origin, true), "{origin}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_music_host_is_token_free_with_the_strict_header_set() {
+        let (authority, fingerprint) = mock_upstream(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await;
+        let proxy = event_proxy(&authority, fingerprint).await;
+
+        // No X-RosTalk-Proxy-Token and no pt query parameter: the host page is
+        // embedded by the main frame, which cannot add a header to an iframe.
+        let response = ask(
+            &proxy,
+            "GET /music/host HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let lower = response.to_ascii_lowercase();
+        let csp = music_host_csp().to_ascii_lowercase();
+        assert!(
+            lower.contains(&format!("content-security-policy: {csp}")),
+            "{response}"
+        );
+        assert!(lower.contains("referrer-policy: no-referrer"), "{response}");
+        assert!(lower.contains("cache-control: no-store"), "{response}");
+        assert!(
+            lower.contains("x-content-type-options: nosniff"),
+            "{response}"
+        );
+        assert!(
+            lower.contains("content-type: text/html; charset=utf-8"),
+            "{response}"
+        );
+        assert!(
+            !lower.contains("access-control-allow-origin"),
+            "a foreign origin must not get CORS: {response}"
+        );
+        let body = response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .expect("response body");
+        assert_eq!(body, MUSIC_HOST_HTML);
+
+        // The bridge is served by the same token-free route and has its own
+        // content type and the same policy.
+        let script = ask(
+            &proxy,
+            "GET /music/host.js HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(script.starts_with("HTTP/1.1 200"), "{script}");
+        let lower = script.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-type: text/javascript; charset=utf-8"),
+            "{script}"
+        );
+        assert!(
+            lower.contains(&format!("content-security-policy: {csp}")),
+            "{script}"
+        );
+        let body = script
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .expect("response body");
+        assert_eq!(body, MUSIC_HOST_JS);
+    }
+
+    #[tokio::test]
+    async fn the_music_host_does_not_reflect_the_query_string() {
+        let (authority, fingerprint) = mock_upstream(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await;
+        let proxy = event_proxy(&authority, fingerprint).await;
+        let marker = "reflected-marker";
+
+        let response = ask(
+            &proxy,
+            &format!(
+                "GET /music/host?x=%3Cscript%3E{marker}%3C%2Fscript%3E HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(!response.contains(marker), "{response}");
+        let body = response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .expect("response body");
+        assert_eq!(body, MUSIC_HOST_HTML);
+    }
+
+    #[tokio::test]
+    async fn music_routes_do_not_open_other_proxy_routes() {
+        let (authority, fingerprint) = mock_upstream(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await;
+        let proxy = event_proxy(&authority, fingerprint).await;
+
+        // The token check still applies to everything outside /music/.
+        let history = ask(
+            &proxy,
+            "GET /chat/history HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(history.starts_with("HTTP/1.1 401"), "{history}");
+
+        let post = ask(
+            &proxy,
+            "POST /music/host HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+        assert!(post.to_ascii_lowercase().contains("allow: get"), "{post}");
+
+        for path in ["/music/unknown", "/music/host.js/extra"] {
+            let response = ask(
+                &proxy,
+                &format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
         }
     }
 

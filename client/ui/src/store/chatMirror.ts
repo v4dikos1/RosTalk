@@ -4,13 +4,15 @@ import { i18n } from "@/i18n";
 import { messageConversationKey } from "@/lib/chat";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
+import { useTypingStore } from "@/store/typingStore";
 
 /** The core cue for tags; a burst of them within a second is one chime. */
 const MENTION_SOUND_MIN_INTERVAL_MS = 1000;
 
 /**
  * Chat mirror: forwards stored messages into the per-conversation cache,
- * advances read markers and raises mention/DM notifications (stage 4.1).
+ * advances read markers and raises the in-app mention/DM notices (stage 4.1;
+ * P39 moved the operating-system toast into the core, ADR 0052).
  *
  * The core remains the source of truth. This module never creates messages and
  * never talks to the server directly: history and attachments go through the
@@ -57,7 +59,9 @@ export function startChatMirror(): () => void {
       // Live deltas that were missed meanwhile are not replayed, so the open
       // feed reloads its first page instead of showing a silent gap.
       useChatStore.getState().markStale();
-      requestNotificationPermission();
+      // Typing is advisory and never part of the snapshot: after a reconnect
+      // the old indicators can only be stale.
+      useTypingStore.getState().reset();
       void refreshProxy();
       return;
     }
@@ -81,9 +85,28 @@ export function startChatMirror(): () => void {
       case "messageCreated": {
         const self = useCoreStore.getState().state?.selfUserId ?? 0;
         useChatStore.getState().applyMessage(delta.payload, self);
+        // A message ends its author's indicator immediately; the receiver's TTL
+        // is only a fallback for a lost stop frame.
+        useTypingStore
+          .getState()
+          .clearTypist(
+            messageConversationKey(delta.payload, self),
+            delta.payload.senderId,
+          );
         onIncoming(delta.payload, self, mentionCue);
         break;
       }
+      case "typingUpdated":
+        useTypingStore.getState().applyTyping(delta.payload);
+        break;
+      case "reactionsUpdated":
+        // The event carries the complete list; the cache replaces it only when
+        // the message is loaded (stage P39).
+        useChatStore.getState().applyReactions(delta.payload);
+        break;
+      case "userLeft":
+        useTypingStore.getState().clearUser(delta.payload.userId);
+        break;
       case "messageUpdated":
         useChatStore
           .getState()
@@ -96,6 +119,8 @@ export function startChatMirror(): () => void {
         break;
       case "reset": {
         const nextScope = delta.payload.activeServerId ?? null;
+        // Typing is session state: a reset drops every indicator.
+        useTypingStore.getState().reset();
         if (isAnotherServer(serverScope, nextScope)) {
           // A different server: the cached conversations belong to the old one.
           useChatStore.getState().clear();
@@ -170,6 +195,20 @@ function onIncoming(
     return;
   }
 
+  // One cue per message: a mention already asked the core for `mention`, so
+  // only a plain direct message asks for `directMessage`.
+  if (!mentioned) {
+    void coreApi.playVoiceSound("directMessage").catch(() => {});
+  }
+
+  // The in-app notice is for a focused window with another conversation open.
+  // An unfocused window is covered by the core's Windows toast (ADR 0052), and
+  // the conversation on screen counts as read.
+  const focused = typeof document !== "undefined" && document.hasFocus();
+  if (!focused || active === key) {
+    return;
+  }
+
   const state = useCoreStore.getState().state;
   const channel = state?.channels.find((item) => item.id === message.channelId);
   const title = direct
@@ -182,25 +221,6 @@ function onIncoming(
     preview.length > 140 ? `${preview.slice(0, 139)}…` : preview
   }`;
 
-  // One cue per message: a mention already asked the core for `mention`, so
-  // only a plain direct message asks for `directMessage`.
-  if (!mentioned) {
-    void coreApi.playVoiceSound("directMessage").catch(() => {});
-  }
-
-  if (
-    typeof Notification !== "undefined" &&
-    Notification.permission === "granted"
-  ) {
-    try {
-      // The cue is played by the core, so the system notification must stay
-      // silent: two sounds for one message would be an echo (stage P10).
-      new Notification(title, { body, silent: true });
-      return;
-    } catch {
-      // Fall through to the in-app notice.
-    }
-  }
   useChatStore.getState().pushNotice({ key, title, body, mention: mentioned });
 }
 
@@ -211,15 +231,4 @@ function targetOf(message: MessageView, selfUserId: number) {
   const peer =
     message.senderId === selfUserId ? message.recipientId : message.senderId;
   return { kind: "dm" as const, peerId: peer };
-}
-
-function requestNotificationPermission(): void {
-  if (typeof Notification === "undefined") {
-    return;
-  }
-  if (Notification.permission === "default") {
-    // Browsers may refuse without a user gesture; the in-app notice is the
-    // fallback and is always available.
-    void Notification.requestPermission().catch(() => {});
-  }
 }

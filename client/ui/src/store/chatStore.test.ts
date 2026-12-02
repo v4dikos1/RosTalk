@@ -1,4 +1,4 @@
-import type { MessageView } from "@/core/api";
+import type { MessageView, ReactionView, ReactionsDelta } from "@/core/api";
 import { coreApi } from "@/core";
 import {
   ChatHttpError,
@@ -15,6 +15,7 @@ vi.mock("@/core", () => ({
   coreApi: {
     chatProxy: vi.fn(),
     markRead: vi.fn().mockResolvedValue(undefined),
+    setChatFocus: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -39,6 +40,27 @@ function message(id: number, overrides: Partial<MessageView> = {}): MessageView 
     mentionUserIds: [],
     ...overrides,
   };
+}
+
+/** A fetch that the test resolves after a live delta has been applied. */
+function deferredPage() {
+  let resolve!: (page: {
+    messages: MessageView[];
+    nextCursor: string;
+    hasMore: boolean;
+  }) => void;
+  const promise = new Promise<{
+    messages: MessageView[];
+    nextCursor: string;
+    hasMore: boolean;
+  }>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+function thumb(count = 1, userIds = [3]): ReactionView {
+  return { emoji: "👍", count, userIds };
 }
 
 function conversation(messages: MessageView[], nextCursor: string) {
@@ -70,6 +92,9 @@ describe("chat store", () => {
       activeKey: null,
       proxy: null,
       notices: [],
+      scroll: {},
+      reactionsVersion: 0,
+      reactionOverrides: [],
     });
   });
 
@@ -446,5 +471,236 @@ describe("chat store", () => {
     const state = useChatStore.getState().conversations["channel:10"];
     expect(state?.stale).toBe(true);
     expect(state?.messages.map((item) => item.id)).toEqual([2]);
+  });
+
+  it("remembers the reading position per conversation", () => {
+    const channel = { anchorId: 12, offsetPx: -8, atBottom: false };
+    const direct = { anchorId: 0, offsetPx: 0, atBottom: true };
+    useChatStore.getState().rememberScroll("channel:10", channel);
+    useChatStore.getState().rememberScroll("dm:2", direct);
+
+    expect(useChatStore.getState().scroll).toEqual({
+      "channel:10": channel,
+      "dm:2": direct,
+    });
+  });
+
+  it("forgets one conversation's position and keeps the others", () => {
+    useChatStore
+      .getState()
+      .rememberScroll("channel:10", {
+        anchorId: 5,
+        offsetPx: 2,
+        atBottom: false,
+      });
+    useChatStore
+      .getState()
+      .rememberScroll("dm:2", { anchorId: 7, offsetPx: 0, atBottom: false });
+
+    useChatStore.getState().forgetScroll("dm:2");
+
+    expect(useChatStore.getState().scroll).toEqual({
+      "channel:10": { anchorId: 5, offsetPx: 2, atBottom: false },
+    });
+  });
+
+  it("drops every reading position on a server change", () => {
+    useChatStore.getState().rememberScroll("channel:10", {
+      anchorId: 5,
+      offsetPx: 0,
+      atBottom: false,
+    });
+
+    useChatStore.getState().clear();
+
+    expect(useChatStore.getState().scroll).toEqual({});
+  });
+
+  const liveTarget = { kind: "channel" as const, channelId: 10 };
+
+  it("keeps a reaction added while the first page is in flight", async () => {
+    const pending = deferredPage();
+    fetchHistoryMock.mockReturnValue(pending.promise);
+    useChatStore.setState({
+      conversations: {
+        "channel:10": {
+          ...conversation([message(1), message(2)], "")["channel:10"]!,
+          stale: true,
+        },
+      },
+    });
+
+    const loading = useChatStore.getState().ensureLoaded(liveTarget);
+    await vi.waitFor(() => expect(fetchHistoryMock).toHaveBeenCalledTimes(1));
+    useChatStore.getState().applyReactions({
+      messageId: 1,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [thumb()],
+    });
+
+    // The server read the page before the delta; its snapshot has no reactions.
+    pending.resolve({
+      messages: [message(1), message(2)],
+      nextCursor: "",
+      hasMore: false,
+    });
+    await loading;
+
+    const stored = useChatStore
+      .getState()
+      .conversations["channel:10"]?.messages.find((item) => item.id === 1);
+    expect(stored?.reactions).toEqual([thumb()]);
+  });
+
+  it("keeps a removal while the first page is in flight", async () => {
+    const pending = deferredPage();
+    fetchHistoryMock.mockReturnValue(pending.promise);
+    useChatStore.setState({
+      conversations: {
+        "channel:10": {
+          ...conversation(
+            [message(1, { reactions: [thumb(2, [3, 4])] })],
+            "",
+          )["channel:10"]!,
+          stale: true,
+        },
+      },
+    });
+
+    const loading = useChatStore.getState().ensureLoaded(liveTarget);
+    await vi.waitFor(() => expect(fetchHistoryMock).toHaveBeenCalledTimes(1));
+    useChatStore.getState().applyReactions({
+      messageId: 1,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [],
+    });
+
+    pending.resolve({
+      messages: [message(1, { reactions: [thumb(2, [3, 4])] })],
+      nextCursor: "",
+      hasMore: false,
+    });
+    await loading;
+
+    const stored = useChatStore
+      .getState()
+      .conversations["channel:10"]?.messages.find((item) => item.id === 1);
+    expect(stored?.reactions).toEqual([]);
+  });
+
+  it("keeps a reaction on a row that arrives with an older page", async () => {
+    const pending = deferredPage();
+    fetchHistoryMock.mockReturnValue(pending.promise);
+    useChatStore.setState({
+      conversations: conversation([message(2), message(3)], "2"),
+    });
+
+    const loading = useChatStore.getState().loadOlder(liveTarget);
+    await vi.waitFor(() => expect(fetchHistoryMock).toHaveBeenCalledTimes(1));
+    // Message 1 is not in the cache yet; the delta must survive the page.
+    useChatStore.getState().applyReactions({
+      messageId: 1,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [thumb()],
+    });
+
+    pending.resolve({
+      messages: [message(1)],
+      nextCursor: "",
+      hasMore: false,
+    });
+    await loading;
+
+    const messages =
+      useChatStore.getState().conversations["channel:10"]?.messages ?? [];
+    expect(messages.map((item) => item.id)).toEqual([1, 2, 3]);
+    expect(messages.find((item) => item.id === 1)?.reactions).toEqual([thumb()]);
+  });
+
+  it("keeps a removal from a cached row that an older page repeats", async () => {
+    const pending = deferredPage();
+    fetchHistoryMock.mockReturnValue(pending.promise);
+    useChatStore.setState({
+      conversations: conversation(
+        [message(1, { reactions: [thumb(2, [3, 4])] })],
+        "1",
+      ),
+    });
+
+    const loading = useChatStore.getState().loadOlder(liveTarget);
+    await vi.waitFor(() => expect(fetchHistoryMock).toHaveBeenCalledTimes(1));
+    useChatStore.getState().applyReactions({
+      messageId: 1,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [],
+    });
+
+    pending.resolve({
+      messages: [message(1, { reactions: [thumb(2, [3, 4])] })],
+      nextCursor: "",
+      hasMore: false,
+    });
+    await loading;
+
+    const messages =
+      useChatStore.getState().conversations["channel:10"]?.messages ?? [];
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.reactions).toEqual([]);
+  });
+
+  it("replaces the reaction list on reactionsUpdated", () => {
+    useChatStore.setState({
+      conversations: conversation(
+        [
+          message(1, {
+            reactions: [{ emoji: "👍", count: 1, userIds: [3] }],
+          }),
+          message(2),
+        ],
+        "",
+      ),
+    });
+    const delta: ReactionsDelta = {
+      messageId: 1,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [
+        { emoji: "👍", count: 2, userIds: [3, 4] },
+        { emoji: "🔥", count: 1, userIds: [5] },
+      ],
+    };
+    useChatStore.getState().applyReactions(delta);
+
+    const messages = useChatStore.getState().conversations["channel:10"]?.messages;
+    expect(messages?.find((item) => item.id === 1)?.reactions).toEqual(
+      delta.reactions,
+    );
+    // Another cached message is untouched.
+    expect(messages?.find((item) => item.id === 2)?.reactions).toBeUndefined();
+  });
+
+  it("holds reactions for an uncached message outside the cache", () => {
+    useChatStore.setState({
+      conversations: conversation([message(1)], ""),
+    });
+    const before = useChatStore.getState().conversations;
+    useChatStore.getState().applyReactions({
+      messageId: 99,
+      channelId: 10,
+      senderId: 2,
+      recipientId: 0,
+      reactions: [{ emoji: "👍", count: 1, userIds: [3] }],
+    });
+
+    expect(useChatStore.getState().conversations).toBe(before);
   });
 });

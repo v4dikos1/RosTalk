@@ -14,6 +14,7 @@ export type SettingsSection =
   | "profile"
   | "general"
   | "appearance"
+  | "notifications"
   | "voice"
   | "hotkeys"
   | "identity"
@@ -70,6 +71,9 @@ interface AppState {
   channelPasswordId: number | null;
   /** Screen-share start dialog; one owner for the header and the voice bar. */
   streamDialogOpen: boolean;
+  /** Shared-music start dialog; the URL is prefilled from a chat link. */
+  musicDialogOpen: boolean;
+  musicDialogUrl: string | null;
 
   setView: (view: MainView) => void;
   selectChannel: (channelId: number | null) => void;
@@ -100,6 +104,8 @@ interface AppState {
   closeChannelPassword: () => void;
   openStreamDialog: () => void;
   closeStreamDialog: () => void;
+  openMusicDialog: (url?: string | null) => void;
+  closeMusicDialog: () => void;
 }
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -130,6 +136,8 @@ export const useAppStore = create<AppState>()((set) => ({
   inviteOpen: false,
   channelPasswordId: null,
   streamDialogOpen: false,
+  musicDialogOpen: false,
+  musicDialogUrl: null,
 
   setView: (view) => set({ view }),
   selectChannel: (selectedChannelId) =>
@@ -185,4 +193,13 @@ export const useAppStore = create<AppState>()((set) => ({
   closeChannelPassword: () => set({ channelPasswordId: null }),
   openStreamDialog: () => set({ streamDialogOpen: true }),
   closeStreamDialog: () => set({ streamDialogOpen: false }),
+  openMusicDialog: (musicDialogUrl) =>
+    set({
+      musicDialogOpen: true,
+      musicDialogUrl: musicDialogUrl ?? null,
+      serverMenu: null,
+      userMenu: null,
+    }),
+  closeMusicDialog: () =>
+    set({ musicDialogOpen: false, musicDialogUrl: null }),
 }));

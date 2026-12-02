@@ -297,6 +297,106 @@ test.describe("stage P38 settings rhythm", () => {
 });
 
 /**
+ * P39 notification settings: the new section keeps the same form rhythm at
+ * 100 % and 125 %, saves the three controls through the core mirror and shows
+ * the platform DND hint in both locales.
+ */
+test.describe("stage P39 notification settings", () => {
+  const copy = {
+    ru: {
+      all: "Все сообщения",
+      dnd: "Не беспокоить",
+      offNote: "По умолчанию выключено",
+    },
+    en: {
+      all: "All messages",
+      dnd: "Do Not Disturb",
+      offNote: "Off by default",
+    },
+  } as const;
+
+  for (const locale of ["ru", "en"] as const) {
+    for (const scale of [100, 125] as const) {
+      test(`saves the notification section at ${scale} % in ${locale}`, async ({
+        page,
+      }) => {
+        await page.goto(
+          `/?fixtures=1&theme=dark&lang=${locale}&settings=notifications`,
+        );
+        await expect(page.getByTestId("main-screen")).toBeVisible();
+        await expect(page.getByTestId("settings-dialog")).toBeVisible();
+        await expect(
+          page.getByTestId("settings-tab-notifications"),
+        ).toHaveAttribute("aria-current", "page");
+        await page.evaluate((value) => {
+          document.documentElement.style.setProperty("--fixed-scale", value);
+        }, String(scale / 100));
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              getComputedStyle(document.documentElement)
+                .getPropertyValue("--fixed-scale")
+                .trim(),
+            ),
+          )
+          .toBe(String(scale / 100));
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(250);
+
+        // The product ships with Windows toasts off; the user turns them on.
+        const enabled = page.getByTestId("settings-notifications-enabled");
+        await expect(enabled).toHaveAttribute("data-state", "unchecked");
+        await expect(
+          page.getByTestId("settings-notifications-off-note"),
+        ).toContainText(copy[locale].offNote);
+        await enabled.click();
+        await expect(enabled).toHaveAttribute("data-state", "checked");
+        await expect(
+          page.getByTestId("settings-notifications-off-note"),
+        ).toHaveCount(0);
+
+        const all = page.getByRole("button", { name: copy[locale].all });
+        await all.click();
+        await expect(all).toHaveAttribute("aria-pressed", "true");
+
+        const showText = page.getByTestId("settings-notifications-show-text");
+        await expect(showText).toHaveAttribute("data-state", "checked");
+        await showText.click();
+        await expect(showText).toHaveAttribute("data-state", "unchecked");
+
+        await expect(
+          page.getByTestId("settings-notifications-dnd"),
+        ).toContainText(copy[locale].dnd);
+
+        const overflow = await page.evaluate(() => {
+          const content = document.querySelector<HTMLElement>(
+            '[data-testid="settings-content"]',
+          );
+          const root = content?.firstElementChild as HTMLElement | null;
+          if (!content || !root) {
+            throw new Error("settings content is not open");
+          }
+          return Math.max(
+            content.scrollWidth - content.clientWidth,
+            root.scrollWidth - root.clientWidth,
+          );
+        });
+        expect(
+          overflow,
+          "notification section horizontal scroll",
+        ).toBeLessThanOrEqual(1);
+
+        await page.screenshot({
+          path: path.join(outDir, `notifications-${locale}-${scale}.png`),
+          animations: "disabled",
+          caret: "hide",
+        });
+      });
+    }
+  }
+});
+
+/**
  * The five audio processing rows carry a "?" button. Keyboard focus must reach
  * it and open the hint, and the hint stays inside the smallest supported
  * window in both locales.

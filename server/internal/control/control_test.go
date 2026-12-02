@@ -919,3 +919,18 @@ func TestPlaneRequiresWiring(t *testing.T) {
 		t.Fatal("New accepted an empty configuration")
 	}
 }
+
+// TestServerInfoAdvertisesChatFeatures guards the P39 capability flags: the
+// typing (A4) and reaction (A5) handlers are wired, so both are on in the login
+// snapshot.
+func TestServerInfoAdvertisesChatFeatures(t *testing.T) {
+	fixture := newPlaneFixture(t)
+	transport := newQueueTransport()
+	fixture.start(t, transport, 1, false)
+
+	info := waitWelcome(t, transport)
+	if !info.GetChatTyping() || !info.GetChatReactions() {
+		t.Fatalf("capabilities = typing %t, reactions %t, want both true",
+			info.GetChatTyping(), info.GetChatReactions())
+	}
+}

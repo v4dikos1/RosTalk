@@ -3,6 +3,7 @@ import {
   LogIn,
   MonitorOff,
   MonitorUp,
+  Music2,
   PanelRight,
   PanelRightClose,
   Volume2,
@@ -30,6 +31,9 @@ export interface ChannelHeaderProps {
   onWatchStreams?: () => void;
   onStartStream?: () => void;
   onStopStream?: () => void;
+  /** Music start action is offered for a voice channel the caller may stream in. */
+  canStartMusic?: boolean;
+  onStartMusic?: () => void;
   /** Right-hand member pane (stage P8). */
   membersOpen?: boolean;
   onToggleMembers?: () => void;
@@ -53,6 +57,8 @@ export function ChannelHeader({
   onWatchStreams,
   onStartStream,
   onStopStream,
+  canStartMusic = false,
+  onStartMusic,
   membersOpen = false,
   onToggleMembers,
 }: ChannelHeaderProps) {
@@ -138,6 +144,19 @@ export function ChannelHeader({
                   {selfStreaming ? t("streams.stop") : t("streams.start")}
                 </span>
               </Button>
+              {canStartMusic && onStartMusic ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={onStartMusic}
+                  data-testid="start-music"
+                >
+                  <Music2 className="size-3.5" aria-hidden />
+                  <span className="hidden sm:inline">
+                    {t("music.action.start")}
+                  </span>
+                </Button>
+              ) : null}
             </>
           ) : (
             <Button size="sm" onClick={onJoin} data-testid="join-channel">

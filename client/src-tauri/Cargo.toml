@@ -1,6 +1,6 @@
 [package]
 name = "rostalk"
-version = "0.7.5"
+version = "0.8.0"
 description = "RosTalk desktop client (Windows-first, Tauri 2 shell)"
 edition = "2021"
 license = "MIT"
@@ -33,6 +33,11 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 # Stage 6.2: optional autostart at Windows logon, minimized to tray. Uses the
 # usual HKCU\...\Run entry (allowed by the anti-cheat white list).
 tauri-plugin-autostart = "2.7.0"
+# P39: chat toasts are decided and shown by the core, not the WebView, so they
+# still arrive in the tray and in economy mode (ADR 0052). The plugin is only
+# used from Rust; the WebView gets no notification commands or capability.
+# Version 2.8.1 is the current stable release of the 2.x line.
+tauri-plugin-notification = "2.8.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # The native stream manager renews its short-lived media token on a timer.

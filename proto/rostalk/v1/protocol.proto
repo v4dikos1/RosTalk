@@ -50,6 +50,9 @@ message ClientFrame {
     SetNickname set_nickname = 23;
     // Replace the set of screen shares the caller watches (stage P12).
     SetWatching set_watching = 24;
+    // Start, pause, resume, seek or stop the shared track of the caller's
+    // voice channel. Reply: Ack for every action.
+    SetChannelMusic set_channel_music = 25;
     // Ask for media-plane credentials for a channel (voice or screen share).
     RequestMediaCredentials request_media_credentials = 30;
     // Post a message into a channel or a direct conversation (stage 4.1).
@@ -62,6 +65,10 @@ message ClientFrame {
     ChatHistoryRequest chat_history = 43;
     // Advance the read marker of a conversation.
     MarkRead mark_read = 44;
+    // Tell a conversation that the caller is typing or stopped (stage P39).
+    SetTyping set_typing = 45;
+    // Add or remove the caller's reaction on a message (stage P39).
+    ReactMessage react_message = 46;
     // Administrative action: roles, overrides, invites, settings, moderation.
     AdminAction admin_action = 50;
   }

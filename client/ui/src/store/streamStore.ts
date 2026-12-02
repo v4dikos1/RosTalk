@@ -63,6 +63,8 @@ interface StreamMirror extends StreamEngineSnapshot {
     preset: StreamPresetName;
     includeAudio: boolean;
     native?: boolean;
+    /** True while shared music plays; the unfiltered fallback stays off. */
+    sharedMusicActive?: boolean;
   }) => Promise<void>;
   stop: () => Promise<void>;
   watch: (userId: number) => Promise<void>;

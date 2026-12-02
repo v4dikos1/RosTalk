@@ -60,6 +60,7 @@ function prepare(
     | "profile"
     | "general"
     | "appearance"
+    | "notifications"
     | "voice"
     | "hotkeys"
     | "identity"
@@ -590,6 +591,58 @@ describe("SettingsDialog", () => {
     await userEvent.click(traySwitch);
     await waitFor(() =>
       expect(useSettingsStore.getState().settings?.closeToTray).toBe(false),
+    );
+  });
+
+  it("saves notification settings", async () => {
+    prepare("notifications");
+    const update = vi.spyOn(coreApi, "updateSettings");
+    renderDialog();
+
+    // The feature ships off; the note explains why and goes away once on.
+    const enabled = screen.getByTestId("settings-notifications-enabled");
+    expect(enabled).toHaveAttribute("data-state", "unchecked");
+    expect(
+      screen.getByTestId("settings-notifications-off-note"),
+    ).toBeInTheDocument();
+    await userEvent.click(enabled);
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.notifications.enabled,
+      ).toBe(true),
+    );
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notifications: expect.objectContaining({ enabled: true }),
+      }),
+    );
+    expect(
+      screen.queryByTestId("settings-notifications-off-note"),
+    ).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Все сообщения" }));
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.notifications.scope).toBe(
+        "all",
+      ),
+    );
+
+    const showText = screen.getByTestId("settings-notifications-show-text");
+    expect(showText).toHaveAttribute("data-state", "checked");
+    await userEvent.click(showText);
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.notifications.showText,
+      ).toBe(false),
+    );
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notifications: expect.objectContaining({
+          enabled: true,
+          scope: "all",
+          showText: false,
+        }),
+      }),
     );
   });
 

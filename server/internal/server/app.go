@@ -35,6 +35,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/legacy"
 	"github.com/v4dikos1/RosTalk/server/internal/media"
 	"github.com/v4dikos1/RosTalk/server/internal/metrics"
+	"github.com/v4dikos1/RosTalk/server/internal/music"
 	"github.com/v4dikos1/RosTalk/server/internal/nat"
 	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
@@ -164,6 +165,9 @@ type App struct {
 	Media    media.Backend
 	// Chat is the message store and broadcaster (stage 4.1).
 	Chat *chat.Service
+	// Music is the in-memory shared-listening state of voice channels
+	// (stage P41). It is shared by the hub and the control plane.
+	Music *music.Service
 	// Avatars stores user pictures by their content hash (stage P11).
 	Avatars *avatars.Service
 	// Tokens maps the chat HTTP bearer tokens to user sessions.
@@ -387,11 +391,13 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.Tokens = sessionauth.New(0)
+	a.Music = music.New(music.Config{})
 	a.Hub = state.NewHub(state.Config{
 		Logger:     a.logger,
 		MaxUsers:   settings.MaxUsers,
 		Channels:   a.Channels,
 		Visibility: a.Roles,
+		Music:      a.Music,
 		Tokens:     a.Tokens,
 	})
 	a.NewYear = a.openNewYear(ctx)
@@ -449,6 +455,7 @@ func (a *App) Start(ctx context.Context) error {
 		Media:    a.Media,
 		MediaURL: a.mediaURL,
 		Chat:     a.Chat,
+		Music:    a.Music,
 		// GIFConfigured is the key half of ServerInfo.gif_enabled; the
 		// administrator's switch is stored in settings.
 		GIFConfigured: a.GIFs.Configured,
@@ -888,21 +895,25 @@ func (a *App) applyStreamEvent(event media.Event) {
 	if event.UserID == 0 || event.ParticipantKind != media.KindStream {
 		return
 	}
-	var streaming bool
+	var streaming, systemAudio *bool
 	switch event.Kind {
-	case media.EventTrackPublished:
-		if event.Source != media.SourceScreenShare {
+	case media.EventTrackPublished, media.EventTrackUnpublished:
+		on := event.Kind == media.EventTrackPublished
+		switch event.Source {
+		case media.SourceScreenShare:
 			// A stream may publish its system-audio track first or without
 			// video; only the video track defines "streaming".
-			return
-		}
-		streaming = true
-	case media.EventTrackUnpublished:
-		if event.Source != media.SourceScreenShare {
-			return
+			streaming = &on
+		case media.SourceScreenShareAudio:
+			// The stream participant only publishes system audio on the
+			// WebView fallback; the core path publishes from the voice
+			// participant. Such a mix contains RosTalk's own output (P41).
+			systemAudio = &on
 		}
 	case media.EventParticipantLeft:
-		streaming = false
+		off := false
+		streaming = &off
+		systemAudio = &off
 	default:
 		return
 	}
@@ -912,17 +923,29 @@ func (a *App) applyStreamEvent(event media.Event) {
 	if !online || presence.ChannelID == 0 || presence.ChannelID != event.ChannelID {
 		return
 	}
-	changed, err := a.Hub.SetStreaming(event.UserID, streaming)
-	if err != nil {
-		if !errors.Is(err, state.ErrNotOnline) {
-			a.logger.Warn("could not update the streaming flag",
-				"user_id", event.UserID, "streaming", streaming, "error", err)
+	if streaming != nil {
+		changed, err := a.Hub.SetStreaming(event.UserID, *streaming)
+		if err != nil {
+			if !errors.Is(err, state.ErrNotOnline) {
+				a.logger.Warn("could not update the streaming flag",
+					"user_id", event.UserID, "streaming", *streaming, "error", err)
+			}
+		} else if changed {
+			a.logger.Debug("streaming flag changed",
+				"user_id", event.UserID, "streaming", *streaming, "channel_id", event.ChannelID)
 		}
-		return
 	}
-	if changed {
-		a.logger.Debug("streaming flag changed",
-			"user_id", event.UserID, "streaming", streaming, "channel_id", event.ChannelID)
+	if systemAudio != nil {
+		changed, err := a.Hub.SetStreamSystemAudio(event.UserID, *systemAudio)
+		if err != nil {
+			if !errors.Is(err, state.ErrNotOnline) {
+				a.logger.Warn("could not update the system-audio flag",
+					"user_id", event.UserID, "system_audio", *systemAudio, "error", err)
+			}
+		} else if changed {
+			a.logger.Debug("system-audio flag changed",
+				"user_id", event.UserID, "system_audio", *systemAudio, "channel_id", event.ChannelID)
+		}
 	}
 }
 

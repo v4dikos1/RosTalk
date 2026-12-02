@@ -15,6 +15,7 @@ pub mod error;
 pub mod identity;
 pub mod link;
 pub mod model;
+pub mod notify;
 pub mod proto;
 pub mod protocol;
 pub mod proxy;
@@ -31,19 +32,25 @@ pub use error::{CoreError, CoreErrorCode, ServerErrorCode};
 pub use identity::IdentityProvider;
 pub use link::{InviteLink, ServerMode};
 pub use model::{
-    AttachmentView, BookmarkLogin, ChannelKindView, ChannelPermissionsView, ChannelView,
-    ChatProxyView, ChatTarget, ConnectionPhase, CoreEvent, CoreState, LoginModeView,
-    MessageDeletedDelta, MessageView, PermissionsView, ReconnectInfo, ResetDelta, RoleView,
-    ServerBookmark, ServerProbeView, ServerView, StateDelta, UnreadView, UserView,
-    VoiceProfileView, VoiceStateView,
+    AttachmentView, BookmarkLogin, ChannelKindView, ChannelMusicAction, ChannelMusicRequest,
+    ChannelMusicView, ChannelPermissionsView, ChannelView, ChatProxyView, ChatTarget,
+    ConnectionPhase, CoreEvent, CoreState, LoginModeView, MessageDeletedDelta, MessageView,
+    MusicStopReason, PermissionsView, ReconnectInfo, ResetDelta, RoleView, ServerBookmark,
+    ServerProbeView, ServerView, StateDelta, UnreadView, UserView, VoiceProfileView,
+    VoiceStateView,
+};
+pub use notify::{
+    ru_plural, toast_text, NotificationBatcher, NotificationContext, Toast, ToastSummary,
+    CONVERSATION_TOAST_INTERVAL, GLOBAL_TOAST_INTERVAL, MAX_TOAST_BODY_CHARS, TOAST_BATCH_DELAY,
 };
 pub use protocol::{HelloParams, Incoming, Session};
 pub use settings::{
     participant_key, AudioProcessing, ClientSettings, CueSettings, CustomSound, DiagnosticsConsent,
-    DiagnosticsSettings, GateSettings, HotkeyAction, HotkeyBinding, LocalePreference,
-    NoiseSuppressor, ParticipantSettings, PendingMandatory, ProfileView, SoundEvent,
-    ThemePreference, UserHotkey, VoicePreferences, VoiceSettings, MAX_CUSTOM_SOUND_DURATION_MS,
-    MAX_CUSTOM_SOUND_NAME_CHARS, MAX_USER_HOTKEYS, SOUND_EVENT_COUNT,
+    DiagnosticsSettings, GateSettings, HotkeyAction, HotkeyBinding, LocalePreference, MusicConsent,
+    MusicSettings, NoiseSuppressor, NotificationScope, NotificationSettings, ParticipantSettings,
+    PendingMandatory, ProfileView, SoundEvent, ThemePreference, UserHotkey, VoicePreferences,
+    VoiceSettings, MAX_CUSTOM_SOUND_DURATION_MS, MAX_CUSTOM_SOUND_NAME_CHARS, MAX_USER_HOTKEYS,
+    SOUND_EVENT_COUNT,
 };
 
 /// Wire protocol version implemented by this client. Must match

@@ -26,7 +26,11 @@ export default {
     "src/lib/permissions.ts",
     "src/lib/quality.ts",
     "src/lib/time.ts",
+    "src/lib/soundcloudUrl.ts",
+    "src/lib/musicSync.ts",
+    "src/lib/musicAccess.ts",
     "src/store/coreStore.ts",
+    "src/store/music.ts",
   ],
 
   // One mutant at a time can reuse the jsdom environment per test file thanks

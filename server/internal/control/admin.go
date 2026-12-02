@@ -332,7 +332,7 @@ func (p *Plane) ChannelsFor(subject perms.Subject) []*rostalkv1.Channel {
 		if !p.roles.CanSubject(subject, rostalkv1.Permission_PERMISSION_VIEW_CHANNEL, channelID) {
 			continue
 		}
-		out = append(out, channel.Proto(p.channelCount(channelID)))
+		out = append(out, p.channelProto(channel, p.channelCount(channelID)))
 	}
 	return out
 }
@@ -362,7 +362,7 @@ func (p *Plane) adminChannelCreate(ctx context.Context, a actor, req *rostalkv1.
 	}
 	p.audit(ctx, a, "channel.create", 0, channel.ID, 0, channel.Name)
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Channel{
-		Channel: channel.Proto(p.channelCount(uint64(channel.ID))),
+		Channel: p.channelProto(channel, p.channelCount(uint64(channel.ID))),
 	}}, nil
 }
 
@@ -407,7 +407,7 @@ func (p *Plane) adminChannelUpdate(ctx context.Context, a actor, req *rostalkv1.
 	}
 	p.audit(ctx, a, "channel.update", 0, channelID, 0, details)
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Channel{
-		Channel: channel.Proto(p.channelCount(uint64(channelID))),
+		Channel: p.channelProto(channel, p.channelCount(uint64(channelID))),
 	}}, nil
 }
 
@@ -443,7 +443,7 @@ func (p *Plane) adminChannelMove(ctx context.Context, a actor, req *rostalkv1.Ch
 	p.audit(ctx, a, "channel.move", 0, channel.ID, 0,
 		fmt.Sprintf("parent=%d position=%d", channel.ParentID, channel.Position))
 	return &rostalkv1.AdminResult{Result: &rostalkv1.AdminResult_Channel{
-		Channel: channel.Proto(p.channelCount(uint64(channel.ID))),
+		Channel: p.channelProto(channel, p.channelCount(uint64(channel.ID))),
 	}}, nil
 }
 
@@ -1347,7 +1347,7 @@ func (p *Plane) applyPermissionChanges(ctx context.Context, before visibilitySta
 			case !wasVisible && isVisible:
 				p.sendSelfEvent(userID, &rostalkv1.Event{
 					Payload: &rostalkv1.Event_ChannelCreated{ChannelCreated: &rostalkv1.ChannelCreated{
-						Channel: channel.Proto(p.channelCount(channelID)),
+						Channel: p.channelProto(channel, p.channelCount(channelID)),
 					}},
 				})
 				for _, other := range users {
@@ -1521,6 +1521,9 @@ func (p *Plane) serverInfo() *rostalkv1.ServerInfo {
 		MaxAttachmentBytes: uint64(settings.MaxAttachmentBytesOrDefault()),
 		IconHash:           settings.ServerIconHash,
 		GifEnabled:         p.gifEnabled(settings),
+		// Typing and reactions are implemented (A4, A5).
+		ChatTyping:    true,
+		ChatReactions: true,
 	}
 }
 

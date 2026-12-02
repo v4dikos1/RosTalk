@@ -33,12 +33,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rostalk_core::{
-    ConnectRequest, ConnectTarget, ConnectionPhase, CoreErrorCode, CoreHandle, CoreState,
-    InviteLink,
+    ChannelMusicAction, ChannelMusicRequest, ChannelMusicView, ConnectRequest, ConnectTarget,
+    ConnectionPhase, CoreErrorCode, CoreHandle, CoreState, InviteLink, MusicStopReason,
 };
 use rostalk_platform::{IdentityVault, MemoryStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -418,6 +418,8 @@ struct Recorder {
     snapshots: AtomicUsize,
     deltas: AtomicUsize,
     resets: AtomicUsize,
+    /// Every present `Channel.music` carried by a `channelUpdated` delta.
+    music: Mutex<Vec<ChannelMusicView>>,
 }
 
 impl Recorder {
@@ -428,6 +430,15 @@ impl Recorder {
             }
             rostalk_core::CoreEvent::Delta(rostalk_core::StateDelta::Reset(_)) => {
                 self.resets.fetch_add(1, Ordering::SeqCst);
+                self.deltas.fetch_add(1, Ordering::SeqCst);
+            }
+            rostalk_core::CoreEvent::Delta(rostalk_core::StateDelta::ChannelUpdated(channel)) => {
+                if let Some(music) = &channel.music {
+                    self.music
+                        .lock()
+                        .expect("music recorder lock")
+                        .push(music.clone());
+                }
                 self.deltas.fetch_add(1, Ordering::SeqCst);
             }
             rostalk_core::CoreEvent::Delta(_) => {
@@ -449,6 +460,10 @@ impl Recorder {
 
     fn resets(&self) -> usize {
         self.resets.load(Ordering::SeqCst)
+    }
+
+    fn music(&self) -> Vec<ChannelMusicView> {
+        self.music.lock().expect("music recorder lock").clone()
     }
 }
 
@@ -764,6 +779,64 @@ async fn join_stores_media_credentials_in_memory_only() {
     })
     .await;
     assert!(core.voice_credentials().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires ROSTALK_SERVER_BIN or ROSTALK_TEST_LINK"]
+async fn a_started_track_reaches_the_client_in_a_channel_delta() {
+    let Some(server) = server_or_skip().await else {
+        return;
+    };
+    let Some(link) = server.link_for_new_user() else {
+        return;
+    };
+    let (core, recorder, _dir) = make_recorded_core();
+    let state = connect(&core, &link, "alice").await;
+    let channel = voice_channel(&state);
+    core.join_channel(channel, None).await.expect("join");
+    wait_until(&core, "the user to be in the channel", |state| {
+        state
+            .users
+            .iter()
+            .any(|user| user.id == state.self_user_id && user.channel_id == channel)
+    })
+    .await;
+
+    let track = "https://soundcloud.com/artist/integration-track";
+    core.set_channel_music(ChannelMusicRequest {
+        action: ChannelMusicAction::Start,
+        url: track.to_owned(),
+        position_ms: 0,
+        reason: MusicStopReason::Stopped,
+    })
+    .await
+    .expect("start the shared track");
+
+    // The core applies the server's ChannelUpdated to the mirror...
+    let state = wait_until(&core, "the shared track in the channel", |state| {
+        state.channels.iter().any(|channel| {
+            channel
+                .music
+                .as_ref()
+                .is_some_and(|music| music.url == track)
+        })
+    })
+    .await;
+    let music = state
+        .channels
+        .iter()
+        .find(|entry| entry.id == channel)
+        .and_then(|entry| entry.music.as_ref())
+        .expect("track in the channel");
+    assert_eq!(music.started_by, state.self_user_id);
+    assert!(!music.paused);
+    assert!(music.revision > 0);
+
+    // ...and the event that carried it was a delta, not only a new snapshot.
+    wait_until(&core, "the music delta", |_| {
+        recorder.music().iter().any(|music| music.url == track)
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

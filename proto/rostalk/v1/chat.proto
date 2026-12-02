@@ -63,6 +63,23 @@ message Message {
   // when the message is sent; clients use the list for highlighting and
   // unread mention counters.
   repeated uint64 mention_user_ids = 10;
+
+  // Reactions on this message, one entry per emoji, ordered by the first use
+  // of each emoji (stage P39). Empty when nobody reacted, when the server
+  // does not support reactions, or for a message that was just deleted.
+  repeated Reaction reactions = 11;
+}
+
+// Reaction is one emoji on a message with the users who chose it.
+message Reaction {
+  // The emoji. Clients render it as text; the server stores at most 32 bytes.
+  string emoji = 1;
+
+  // Authoritative count.
+  uint32 count = 2;
+
+  // In reaction order; may be truncated to 100.
+  repeated uint64 user_ids = 3;
 }
 
 // Attachment is one uploaded file. The server determines the content type
@@ -200,4 +217,65 @@ message UnreadCounter {
 message UnreadState {
   // One entry per conversation with a read marker or unread messages.
   repeated UnreadCounter conversations = 1;
+}
+
+// SetTyping tells the conversation that the caller is typing (or stopped).
+// The reply is an Ack. The server never stores it; excess frames are dropped
+// silently. Requires the same rights as ChatSend.
+message SetTyping {
+  // Conversation to notify.
+  ChatTarget target = 1;
+
+  // True while the caller is typing, false when they stopped or sent.
+  bool typing = 2;
+}
+
+// TypingUpdated: user_id started or stopped typing in a conversation.
+message TypingUpdated {
+  // Who is typing.
+  uint64 user_id = 1;
+
+  // 0 for a direct message.
+  uint64 channel_id = 2;
+
+  // DM: the other participant as seen by the recipient (= user_id).
+  uint64 peer_user_id = 3;
+
+  // True while the user is typing, false when they stopped or sent.
+  bool typing = 4;
+
+  // Client drops the indicator after this, 6000.
+  uint32 expires_in_ms = 5;
+}
+
+// ReactMessage adds or removes the caller's reaction. Idempotent; reply is an
+// Ack. No event is sent when the reaction was already in the requested state.
+message ReactMessage {
+  // Message to react to.
+  uint64 message_id = 1;
+
+  // One emoji, at most 32 bytes.
+  string emoji = 2;
+
+  // True adds the reaction, false removes it.
+  bool add = 3;
+}
+
+// ReactionsUpdated replaces the full reaction list of one message. Sent to
+// every participant of the conversation; clients replace their cached list.
+message ReactionsUpdated {
+  // Message whose reactions changed.
+  uint64 message_id = 1;
+
+  // 0 for a direct message.
+  uint64 channel_id = 2;
+
+  // Author of the message.
+  uint64 sender_id = 3;
+
+  // The other participant of a direct message, 0 for a channel.
+  uint64 recipient_id = 4;
+
+  // Complete new list, ordered like Message.reactions.
+  repeated Reaction reactions = 5;
 }

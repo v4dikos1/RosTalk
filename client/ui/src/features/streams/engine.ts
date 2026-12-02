@@ -469,6 +469,12 @@ export class StreamEngine {
      * it to compare codecs on machines without VP9/AV1 hardware encoders.
      */
     codec?: StreamVideoCodec;
+    /**
+     * True while shared SoundCloud playback runs in this channel (stage P41).
+     * The unfiltered WebView system-audio fallback would retransmit the
+     * widget, so it is never requested while this is set.
+     */
+    sharedMusicActive?: boolean;
   }): Promise<void> {
     if (this.snapshot.local.streaming || this.nativeActive) {
       return;
@@ -494,6 +500,7 @@ export class StreamEngine {
     });
     // The core captures everything except RosTalk; the WebView system audio
     // (with the friends' voices in it) is only the fallback.
+    const sharedMusic = options.sharedMusicActive === true;
     let coreAudio = false;
     let coreAudioError: string | null = null;
     if (options.includeAudio && this.provider.audio) {
@@ -504,9 +511,14 @@ export class StreamEngine {
         coreAudioError = messageOf(error);
       }
     }
+    // Shared playback runs in the WebView, so the unfiltered mix would carry
+    // it to the viewers. Without the filtered core capture the share goes
+    // silent instead (stage P41).
+    const fallbackAudio =
+      options.includeAudio && !coreAudio && !sharedMusic;
     let media: MediaStream;
     try {
-      media = await this.capture(options.includeAudio && !coreAudio, preset);
+      media = await this.capture(fallbackAudio, preset);
     } catch (error) {
       if (coreAudio) {
         await this.provider.audio?.stop().catch(() => {});
@@ -608,13 +620,21 @@ export class StreamEngine {
         stats: null,
       });
       // The fallback is explicit: friends will hear themselves in this stream.
+      // With shared playback the fallback is off altogether and the notice
+      // says how to get audio back.
       this.setError(
-        audioPath === "webview" && this.provider.audio
+        sharedMusic && options.includeAudio && !coreAudio
           ? {
-              code: "audioFallback",
-              message: coreAudioError ?? "core capture unavailable",
+              code: "sharedMusic",
+              message:
+                "shared listening is playing in this channel; the share has no system audio",
             }
-          : null,
+          : audioPath === "webview" && this.provider.audio
+            ? {
+                code: "audioFallback",
+                message: coreAudioError ?? "core capture unavailable",
+              }
+            : null,
       );
       this.startStats();
       this.emit();

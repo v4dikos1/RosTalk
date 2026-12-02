@@ -53,6 +53,7 @@ const channels: ChannelView[] = [
     userCount: 2,
     voiceProfile: "voice",
     afk: false,
+    music: null,
   },
   {
     id: 4,
@@ -67,6 +68,7 @@ const channels: ChannelView[] = [
     userCount: 0,
     voiceProfile: "voiceHq",
     afk: false,
+    music: null,
   },
 ];
 

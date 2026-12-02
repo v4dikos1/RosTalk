@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/channels.proto.
  */
 export const file_rostalk_v1_channels: GenFile = /*@__PURE__*/
-  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCJSChdSZXF1ZXN0TWVkaWFDcmVkZW50aWFscxISCgpjaGFubmVsX2lkGAEgASgEEiMKBGtpbmQYAiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZCLHAQoQTWVkaWFDcmVkZW50aWFscxILCgN1cmwYASABKAkSDAoEcm9vbRgCIAEoCRINCgV0b2tlbhgDIAEoCRIcChRwYXJ0aWNpcGFudF9pZGVudGl0eRgEIAEoCRIaChJleHBpcmVzX2luX3NlY29uZHMYBSABKA0SIwoEa2luZBgGIAEoDjIVLnJvc3RhbGsudjEuTWVkaWFLaW5kEhIKCmNoYW5uZWxfaWQYByABKAQSFgoOc3RyZWFtX3ByZXNldHMYCCADKAkqVAoJTWVkaWFLaW5kEhoKFk1FRElBX0tJTkRfVU5TUEVDSUZJRUQQABIUChBNRURJQV9LSU5EX1ZPSUNFEAESFQoRTUVESUFfS0lORF9TVFJFQU0QAkI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM");
+  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCLmAQoPU2V0Q2hhbm5lbE11c2ljEicKBXN0YXJ0GAEgASgLMhYucm9zdGFsay52MS5NdXNpY1N0YXJ0SAASJwoFcGF1c2UYAiABKAsyFi5yb3N0YWxrLnYxLk11c2ljUGF1c2VIABIpCgZyZXN1bWUYAyABKAsyFy5yb3N0YWxrLnYxLk11c2ljUmVzdW1lSAASJQoEc2VlaxgEIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTZWVrSAASJQoEc3RvcBgFIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTdG9wSABCCAoGYWN0aW9uIi4KCk11c2ljU3RhcnQSCwoDdXJsGAEgASgJEhMKC3Bvc2l0aW9uX21zGAIgASgEIiEKCk11c2ljUGF1c2USEwoLcG9zaXRpb25fbXMYASABKAQiIgoLTXVzaWNSZXN1bWUSEwoLcG9zaXRpb25fbXMYASABKAQiIAoJTXVzaWNTZWVrEhMKC3Bvc2l0aW9uX21zGAEgASgEIjgKCU11c2ljU3RvcBIrCgZyZWFzb24YASABKA4yGy5yb3N0YWxrLnYxLk11c2ljU3RvcFJlYXNvbiJSChdSZXF1ZXN0TWVkaWFDcmVkZW50aWFscxISCgpjaGFubmVsX2lkGAEgASgEEiMKBGtpbmQYAiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZCLHAQoQTWVkaWFDcmVkZW50aWFscxILCgN1cmwYASABKAkSDAoEcm9vbRgCIAEoCRINCgV0b2tlbhgDIAEoCRIcChRwYXJ0aWNpcGFudF9pZGVudGl0eRgEIAEoCRIaChJleHBpcmVzX2luX3NlY29uZHMYBSABKA0SIwoEa2luZBgGIAEoDjIVLnJvc3RhbGsudjEuTWVkaWFLaW5kEhIKCmNoYW5uZWxfaWQYByABKAQSFgoOc3RyZWFtX3ByZXNldHMYCCADKAkqkQEKD011c2ljU3RvcFJlYXNvbhIhCh1NVVNJQ19TVE9QX1JFQVNPTl9VTlNQRUNJRklFRBAAEh0KGU1VU0lDX1NUT1BfUkVBU09OX1NUT1BQRUQQARIeChpNVVNJQ19TVE9QX1JFQVNPTl9GSU5JU0hFRBACEhwKGE1VU0lDX1NUT1BfUkVBU09OX0ZBSUxFRBADKlQKCU1lZGlhS2luZBIaChZNRURJQV9LSU5EX1VOU1BFQ0lGSUVEEAASFAoQTUVESUFfS0lORF9WT0lDRRABEhUKEU1FRElBX0tJTkRfU1RSRUFNEAJCP1o9Z2l0aHViLmNvbS92NGRpa29zMS9Sb3NUYWxrL3Byb3RvL2dlbi9nby9yb3N0YWxrL3YxO3Jvc3RhbGt2MWIGcHJvdG8z");
 
 /**
  * JoinChannel asks the server to move the caller into a channel.
@@ -166,6 +166,192 @@ export const SetWatchingSchema: GenMessage<SetWatching> = /*@__PURE__*/
   messageDesc(file_rostalk_v1_channels, 4);
 
 /**
+ * SetChannelMusic changes the shared track of the caller's voice channel
+ * (stage P41). Every listener plays the track in its own SoundCloud widget;
+ * the server only synchronises the link, the state and the position.
+ *
+ * The caller must be in a voice channel that is not the idle channel, and the
+ * server checks permissions on every action. The reply is an Ack; everyone who
+ * may see the channel receives a ChannelUpdated event carrying the new
+ * Channel.music. Only one track plays per channel.
+ *
+ * @generated from message rostalk.v1.SetChannelMusic
+ */
+export type SetChannelMusic = Message<"rostalk.v1.SetChannelMusic"> & {
+  /**
+   * The requested change. Exactly one variant must be set.
+   *
+   * @generated from oneof rostalk.v1.SetChannelMusic.action
+   */
+  action: {
+    /**
+     * Start a track, replacing the current one when the caller started it or
+     * is a moderator. The url must be a SoundCloud track link.
+     *
+     * @generated from field: rostalk.v1.MusicStart start = 1;
+     */
+    value: MusicStart;
+    case: "start";
+  } | {
+    /**
+     * Pause the current track at its current position.
+     *
+     * @generated from field: rostalk.v1.MusicPause pause = 2;
+     */
+    value: MusicPause;
+    case: "pause";
+  } | {
+    /**
+     * Resume a paused track from its current position.
+     *
+     * @generated from field: rostalk.v1.MusicResume resume = 3;
+     */
+    value: MusicResume;
+    case: "resume";
+  } | {
+    /**
+     * Move the current track to position_ms.
+     *
+     * @generated from field: rostalk.v1.MusicSeek seek = 4;
+     */
+    value: MusicSeek;
+    case: "seek";
+  } | {
+    /**
+     * Stop the current track. FINISHED and FAILED are accepted only from the
+     * user who started it.
+     *
+     * @generated from field: rostalk.v1.MusicStop stop = 5;
+     */
+    value: MusicStop;
+    case: "stop";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message rostalk.v1.SetChannelMusic.
+ * Use `create(SetChannelMusicSchema)` to create a new message.
+ */
+export const SetChannelMusicSchema: GenMessage<SetChannelMusic> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 5);
+
+/**
+ * MusicStart starts a track in the caller's voice channel.
+ *
+ * @generated from message rostalk.v1.MusicStart
+ */
+export type MusicStart = Message<"rostalk.v1.MusicStart"> & {
+  /**
+   * SoundCloud track link, https://soundcloud.com/<user>/<track>. on.soundcloud.com
+   * short links, sets, profiles and non-SoundCloud hosts are rejected.
+   *
+   * @generated from field: string url = 1;
+   */
+  url: string;
+
+  /**
+   * Initial position in milliseconds, normally 0.
+   *
+   * @generated from field: uint64 position_ms = 2;
+   */
+  positionMs: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicStart.
+ * Use `create(MusicStartSchema)` to create a new message.
+ */
+export const MusicStartSchema: GenMessage<MusicStart> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 6);
+
+/**
+ * MusicPause pauses the current track.
+ *
+ * @generated from message rostalk.v1.MusicPause
+ */
+export type MusicPause = Message<"rostalk.v1.MusicPause"> & {
+  /**
+   * Position the client observed, in milliseconds. The server keeps its own
+   * monotonic anchor and does not trust this value.
+   *
+   * @generated from field: uint64 position_ms = 1;
+   */
+  positionMs: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicPause.
+ * Use `create(MusicPauseSchema)` to create a new message.
+ */
+export const MusicPauseSchema: GenMessage<MusicPause> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 7);
+
+/**
+ * MusicResume resumes the current track.
+ *
+ * @generated from message rostalk.v1.MusicResume
+ */
+export type MusicResume = Message<"rostalk.v1.MusicResume"> & {
+  /**
+   * Position the client observed, in milliseconds. The server keeps its own
+   * monotonic anchor and does not trust this value.
+   *
+   * @generated from field: uint64 position_ms = 1;
+   */
+  positionMs: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicResume.
+ * Use `create(MusicResumeSchema)` to create a new message.
+ */
+export const MusicResumeSchema: GenMessage<MusicResume> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 8);
+
+/**
+ * MusicSeek moves the current track to a new position.
+ *
+ * @generated from message rostalk.v1.MusicSeek
+ */
+export type MusicSeek = Message<"rostalk.v1.MusicSeek"> & {
+  /**
+   * Target position in milliseconds.
+   *
+   * @generated from field: uint64 position_ms = 1;
+   */
+  positionMs: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicSeek.
+ * Use `create(MusicSeekSchema)` to create a new message.
+ */
+export const MusicSeekSchema: GenMessage<MusicSeek> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 9);
+
+/**
+ * MusicStop stops the current track.
+ *
+ * @generated from message rostalk.v1.MusicStop
+ */
+export type MusicStop = Message<"rostalk.v1.MusicStop"> & {
+  /**
+   * Why the track stopped. STOPPED is a normal stop by the starter or a
+   * moderator; FINISHED and FAILED are playback reports from the starter.
+   *
+   * @generated from field: rostalk.v1.MusicStopReason reason = 1;
+   */
+  reason: MusicStopReason;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicStop.
+ * Use `create(MusicStopSchema)` to create a new message.
+ */
+export const MusicStopSchema: GenMessage<MusicStop> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 10);
+
+/**
  * RequestMediaCredentials asks for a media token without changing the channel.
  * It is used for the screen-share participant, which is separate from the
  * voice participant of the same user (see MediaCredentials.participant_identity).
@@ -194,7 +380,7 @@ export type RequestMediaCredentials = Message<"rostalk.v1.RequestMediaCredential
  * Use `create(RequestMediaCredentialsSchema)` to create a new message.
  */
 export const RequestMediaCredentialsSchema: GenMessage<RequestMediaCredentials> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 5);
+  messageDesc(file_rostalk_v1_channels, 11);
 
 /**
  * MediaCredentials are everything the client needs to connect to the media
@@ -273,7 +459,48 @@ export type MediaCredentials = Message<"rostalk.v1.MediaCredentials"> & {
  * Use `create(MediaCredentialsSchema)` to create a new message.
  */
 export const MediaCredentialsSchema: GenMessage<MediaCredentials> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 6);
+  messageDesc(file_rostalk_v1_channels, 12);
+
+/**
+ * MusicStopReason explains the end of a shared track.
+ *
+ * @generated from enum rostalk.v1.MusicStopReason
+ */
+export enum MusicStopReason {
+  /**
+   * Not set; clients must treat it as MUSIC_STOP_REASON_STOPPED.
+   *
+   * @generated from enum value: MUSIC_STOP_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The track was stopped on purpose by the starter or a moderator.
+   *
+   * @generated from enum value: MUSIC_STOP_REASON_STOPPED = 1;
+   */
+  STOPPED = 1,
+
+  /**
+   * The widget reported that the track played to its end.
+   *
+   * @generated from enum value: MUSIC_STOP_REASON_FINISHED = 2;
+   */
+  FINISHED = 2,
+
+  /**
+   * The widget could not play the track (removed, private or blocked).
+   *
+   * @generated from enum value: MUSIC_STOP_REASON_FAILED = 3;
+   */
+  FAILED = 3,
+}
+
+/**
+ * Describes the enum rostalk.v1.MusicStopReason.
+ */
+export const MusicStopReasonSchema: GenEnum<MusicStopReason> = /*@__PURE__*/
+  enumDesc(file_rostalk_v1_channels, 0);
 
 /**
  * MediaKind selects the media participant a token belongs to.
@@ -308,5 +535,5 @@ export enum MediaKind {
  * Describes the enum rostalk.v1.MediaKind.
  */
 export const MediaKindSchema: GenEnum<MediaKind> = /*@__PURE__*/
-  enumDesc(file_rostalk_v1_channels, 0);
+  enumDesc(file_rostalk_v1_channels, 1);
 

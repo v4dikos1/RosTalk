@@ -18,6 +18,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker } from "./GifPicker";
 import { PendingAttachmentChip } from "./PendingAttachmentChip";
 import type { ChatUploads } from "./useChatUploads";
+import { useTypingSignal } from "./useTypingSignal";
 
 export interface MessageComposerProps {
   target: ChatTarget;
@@ -73,6 +74,7 @@ export function MessageComposer({
   const gifEnabled = useCoreStore(
     (store) => store.state?.server?.gifEnabled ?? false,
   );
+  const typing = useTypingSignal(target);
 
   const mentionMatches = useMemo(() => {
     if (!mention) {
@@ -131,6 +133,9 @@ export function MessageComposer({
     if (!canSubmit) {
       return;
     }
+    // Sending ends the indicator even if the request fails: the user stopped
+    // typing, and the next change announces a new frame.
+    typing.stop();
     setSending(true);
     const body = draft.trim();
     const ok = await runCoreAction(() =>
@@ -329,6 +334,7 @@ export function MessageComposer({
           onChange={(event) => {
             const value = event.target.value;
             setDraft(value);
+            typing.onChange(value);
             syncMention(value, event.target.selectionStart ?? value.length);
             resizeField(event.currentTarget);
           }}

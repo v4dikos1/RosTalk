@@ -69,6 +69,13 @@ export default tseslint.config(
     },
   },
   {
+    // Plain browser scripts that the Playwright specs serve into a page.
+    files: ["e2e/assets/**/*.js"],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
+  {
     files: ["vite.config.ts", "playwright.config.ts", "stryker.config.mjs", "e2e/**/*.ts"],
     languageOptions: {
       globals: { ...globals.node },

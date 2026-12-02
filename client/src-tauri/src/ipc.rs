@@ -17,10 +17,10 @@ use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event as _;
 
 use rostalk_core::{
-    AudioProcessing, ChatProxyView, ChatTarget, ClientSettings, ConnectRequest, CoreError,
-    CoreErrorCode, CoreEvent, CoreHandle, CoreState, CueSettings, CustomSound, GateSettings,
-    HotkeyAction, IdentityInfo, LocalePreference, ParticipantSettings, ServerProbeView,
-    VoiceStatePatch, VoiceToggle,
+    AudioProcessing, ChannelMusicRequest, ChatProxyView, ChatTarget, ClientSettings,
+    ConnectRequest, CoreError, CoreErrorCode, CoreEvent, CoreHandle, CoreState, CueSettings,
+    CustomSound, GateSettings, HotkeyAction, IdentityInfo, LocalePreference, ParticipantSettings,
+    ServerProbeView, VoiceStatePatch, VoiceToggle,
 };
 use rostalk_voice::custom_sound::{self, CustomSoundError};
 use rostalk_voice::loopback::StreamAudioSupport;
@@ -222,6 +222,42 @@ pub async fn mark_read(
     core.mark_read(target, up_to_message_id).await
 }
 
+/// Tells a conversation the caller is typing or stopped (stage P39).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_typing(
+    core: State<'_, Arc<CoreHandle>>,
+    target: ChatTarget,
+    typing: bool,
+) -> Result<(), CoreError> {
+    core.set_typing(target, typing).await
+}
+
+/// Adds or removes the caller's reaction on a message (stage P39).
+#[tauri::command]
+#[specta::specta]
+pub async fn react_message(
+    core: State<'_, Arc<CoreHandle>>,
+    message_id: u64,
+    emoji: String,
+    add: bool,
+) -> Result<(), CoreError> {
+    core.react_message(message_id, emoji, add).await
+}
+
+/// Records which conversation the UI currently shows (stage P39).
+///
+/// The core needs it to decide whether an incoming message deserves a Windows
+/// toast: the active conversation with a focused window never does.
+#[tauri::command]
+#[specta::specta]
+pub fn set_chat_focus(app: AppHandle, target: Option<ChatTarget>) {
+    let Some(service) = app.try_state::<crate::notifications::NotificationService>() else {
+        return;
+    };
+    service.set_active(target);
+}
+
 /// Coordinates of the loopback chat proxy, `null` while disconnected.
 #[tauri::command]
 #[specta::specta]
@@ -252,6 +288,18 @@ pub async fn set_watching(
     streamer_ids: Vec<u64>,
 ) -> Result<(), CoreError> {
     core.set_watching(streamer_ids).await
+}
+
+/// Starts, pauses, resumes, seeks or stops the shared track of the caller's
+/// voice channel (stage P41). The reply is an `Ack`; the track itself arrives in
+/// the next `channelUpdated` delta.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_channel_music(
+    core: State<'_, Arc<CoreHandle>>,
+    request: ChannelMusicRequest,
+) -> Result<(), CoreError> {
+    core.set_channel_music(request).await
 }
 
 /// Changes own microphone/deafen/away flags.
@@ -934,6 +982,9 @@ pub fn update_settings(
         crate::apply_autostart(&app, saved.autostart);
     }
     crate::apply_voice_settings(core.inner(), &voice, &saved);
+    if let Some(service) = app.try_state::<crate::notifications::NotificationService>() {
+        service.set_settings(saved.notifications, saved.locale);
+    }
     Ok(saved)
 }
 
@@ -1117,6 +1168,7 @@ fn core_processing(settings: ProcessingSettings) -> AudioProcessing {
 /// Emits one core event to the WebView.
 pub fn emit_core_event(app: &tauri::AppHandle, event: CoreEvent) {
     mirror_server_mute(app, &event);
+    mirror_notifications(app, &event);
     if let Err(error) = CoreStateEvent(event).emit(app) {
         // Never log the payload: it can contain a nickname, but never a token.
         eprintln!("rostalk: failed to emit a core event: {error}");
@@ -1160,6 +1212,43 @@ fn mirror_server_mute(app: &tauri::AppHandle, event: &CoreEvent) {
             "rostalk: could not apply the server mute locally: {}",
             error.user_message()
         );
+    }
+}
+
+/// Feeds a created message into the toast batcher (stage P39).
+///
+/// This runs on the core event thread, before the WebView event: a destroyed
+/// page must not stop a toast. Conversation names come from the mirrored
+/// state; the batcher itself stays free of I/O.
+fn mirror_notifications(app: &tauri::AppHandle, event: &CoreEvent) {
+    use rostalk_core::StateDelta;
+    use tauri::Manager as _;
+
+    let Some(service) = app.try_state::<crate::notifications::NotificationService>() else {
+        return;
+    };
+    match event {
+        CoreEvent::Delta(StateDelta::MessageCreated(message)) => {
+            let Some(core) = app.try_state::<Arc<CoreHandle>>() else {
+                return;
+            };
+            let state = core.state();
+            if state.self_user_id == 0 || message.sender_id == state.self_user_id {
+                return;
+            }
+            let conversation = if message.channel_id == 0 {
+                message.sender_nickname.clone()
+            } else {
+                state
+                    .channels
+                    .iter()
+                    .find(|channel| channel.id == message.channel_id)
+                    .map_or_else(String::new, |channel| channel.name.clone())
+            };
+            service.notify(message, state.self_user_id, &conversation);
+        }
+        CoreEvent::Delta(StateDelta::Reset(_)) => service.reset(),
+        _ => {}
     }
 }
 

@@ -627,6 +627,67 @@ describe("StreamEngine", () => {
     expect(audio.stop).not.toHaveBeenCalled();
   });
 
+  // Stage P41: shared playback runs in this WebView, so the unfiltered system
+  // fallback would retransmit the widget. Even a forced core-capture failure
+  // must not request it.
+  it("keeps shared music out of the unfiltered system-audio fallback", async () => {
+    const audio = coreBridge({ startFails: true });
+    const engine = engineWithCore(audio);
+    engine.setChannel(4);
+    const getDisplayMedia = fakeDisplay(true);
+
+    await engine.startLocal({
+      preset: "1080p30",
+      includeAudio: true,
+      sharedMusicActive: true,
+    });
+
+    expect(audio.start).toHaveBeenCalledTimes(1);
+    expect(getDisplayMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: false }),
+    );
+    const sources = currentRoom()
+      .localParticipant.publishTrack.mock.calls.map(
+        (call) => (call[1] as { source: string }).source,
+      );
+    expect(sources).toEqual(["screen_share"]);
+    expect(engine.getSnapshot().local).toMatchObject({
+      streaming: true,
+      hasAudio: false,
+      audioPath: null,
+    });
+    expect(engine.getSnapshot().error?.code).toBe("sharedMusic");
+
+    await engine.stopLocal();
+    // The failed core start owns nothing to stop, exactly like the plain
+    // fallback path.
+    expect(audio.stop).not.toHaveBeenCalled();
+  });
+
+  // The filtered core path excludes RosTalk, so it stays available beside
+  // shared playback.
+  it("still captures the filtered core audio beside shared music", async () => {
+    const audio = coreBridge();
+    const engine = engineWithCore(audio);
+    engine.setChannel(4);
+    const getDisplayMedia = fakeDisplay(true);
+
+    await engine.startLocal({
+      preset: "1080p30",
+      includeAudio: true,
+      sharedMusicActive: true,
+    });
+
+    expect(getDisplayMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: false }),
+    );
+    expect(engine.getSnapshot().local).toMatchObject({
+      hasAudio: true,
+      audioPath: "core",
+    });
+    expect(engine.getSnapshot().error).toBeNull();
+  });
+
   it("does not start the core capture for a video-only stream", async () => {
     const audio = coreBridge();
     const engine = engineWithCore(audio);

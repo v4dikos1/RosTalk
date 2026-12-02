@@ -54,6 +54,17 @@ export const commands = {
 	deleteMessage: (messageId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_message", { messageId }, options),
 	/**  Advances the read marker of a conversation. */
 	markRead: (target: ChatTarget, upToMessageId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_read", { target, upToMessageId }, options),
+	/**  Tells a conversation the caller is typing or stopped (stage P39). */
+	setTyping: (target: ChatTarget, typing: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_typing", { target, typing }, options),
+	/**  Adds or removes the caller's reaction on a message (stage P39). */
+	reactMessage: (messageId: number, emoji: string, add: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("react_message", { messageId, emoji, add }, options),
+	/**
+	 *  Records which conversation the UI currently shows (stage P39).
+	 * 
+	 *  The core needs it to decide whether an incoming message deserves a Windows
+	 *  toast: the active conversation with a focused window never does.
+	 */
+	setChatFocus: (target: ChatTarget | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_chat_focus", { target }, options),
 	/**  Coordinates of the loopback chat proxy, `null` while disconnected. */
 	chatProxy: (options?: InvokeOptions) => __TAURI_INVOKE<ChatProxyView | null>("chat_proxy", undefined, options),
 	/**
@@ -69,6 +80,12 @@ export const commands = {
 	 *  invents a viewer list of its own.
 	 */
 	setWatching: (streamerIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_watching", { streamerIds }, options),
+	/**
+	 *  Starts, pauses, resumes, seeks or stops the shared track of the caller's
+	 *  voice channel (stage P41). The reply is an `Ack`; the track itself arrives in
+	 *  the next `channelUpdated` delta.
+	 */
+	setChannelMusic: (request: ChannelMusicRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_channel_music", { request }, options),
 	/**
 	 *  Whether this machine supports the optional native mode. This is an OS/API
 	 *  probe, not a hardware-encoder check.
@@ -525,6 +542,60 @@ export type ChannelDeletedDelta = {
 /**  Voice or text channel (design 4.5/4.6). */
 export type ChannelKindView = "voice" | "text";
 
+/**  Action requested through `set_channel_music` (stage P41). */
+export type ChannelMusicAction = "start" | "pause" | "resume" | "seek" | "stop";
+
+/**
+ *  One `set_channel_music` request. `url` is used by `Start`, `position_ms`
+ *  by `Start`, `Pause`, `Resume` and `Seek`, and `reason` by `Stop`.
+ */
+export type ChannelMusicRequest = ChannelMusicRequest_Serialize | ChannelMusicRequest_Deserialize;
+
+/**
+ *  One `set_channel_music` request. `url` is used by `Start`, `position_ms`
+ *  by `Start`, `Pause`, `Resume` and `Seek`, and `reason` by `Stop`.
+ */
+export type ChannelMusicRequest_Deserialize = {
+	action: ChannelMusicAction,
+	url?: string,
+	positionMs?: number,
+	reason?: MusicStopReason,
+};
+
+/**
+ *  One `set_channel_music` request. `url` is used by `Start`, `position_ms`
+ *  by `Start`, `Pause`, `Resume` and `Seek`, and `reason` by `Stop`.
+ */
+export type ChannelMusicRequest_Serialize = {
+	action: ChannelMusicAction,
+	url: string,
+	positionMs: number,
+	reason: MusicStopReason,
+};
+
+/**
+ *  Shared SoundCloud track currently playing in one voice channel (stage P41).
+ * 
+ *  Every listener plays the track in its own embedded widget; the server only
+ *  synchronises the link, the state and the position. The audio never travels
+ *  through the control plane or the media plane.
+ */
+export type ChannelMusicView = {
+	/**  Canonical `https://soundcloud.com/<user>/<track>` link. */
+	url: string,
+	/**  User id of the participant who started the track. */
+	startedBy: number,
+	/**  True while playback is paused. */
+	paused: boolean,
+	/**  Position at the moment the server built the frame, milliseconds. */
+	positionMs: number,
+	/**
+	 *  Monotonic revision of the shared track. A delta with a revision that is
+	 *  not newer than the one already held is ignored.
+	 */
+	revision: number,
+};
+
 /**  Effective permissions in one channel. */
 export type ChannelPermissionsView = {
 	channelId: number,
@@ -532,7 +603,10 @@ export type ChannelPermissionsView = {
 };
 
 /**  One node of the channel tree. */
-export type ChannelView = {
+export type ChannelView = ChannelView_Serialize | ChannelView_Deserialize;
+
+/**  One node of the channel tree. */
+export type ChannelView_Deserialize = {
 	id: number,
 	parentId: number,
 	position: number,
@@ -547,6 +621,28 @@ export type ChannelView = {
 	voiceProfile: VoiceProfileView,
 	/**  Server's idle channel: its occupants are muted by the server (ADR 0009). */
 	afk: boolean,
+	/**  Shared track of the channel (stage P41); `None` when nothing plays. */
+	music?: ChannelMusicView | null,
+};
+
+/**  One node of the channel tree. */
+export type ChannelView_Serialize = {
+	id: number,
+	parentId: number,
+	position: number,
+	name: string,
+	topic: string,
+	kind: ChannelKindView,
+	userLimit: number,
+	passwordProtected: boolean,
+	temporary: boolean,
+	userCount: number,
+	/**  Opus/APM preset the server applies to the channel. */
+	voiceProfile: VoiceProfileView,
+	/**  Server's idle channel: its occupants are muted by the server (ADR 0009). */
+	afk: boolean,
+	/**  Shared track of the channel (stage P41); `None` when nothing plays. */
+	music: ChannelMusicView | null,
 };
 
 /**
@@ -647,6 +743,11 @@ export type ClientSettings_Deserialize = {
 	appearance: AppearanceSettings_Deserialize,
 	/**  Local diagnostics consent and nothing else. */
 	diagnostics: DiagnosticsSettings_Deserialize,
+	/**
+	 *  Chat toast notifications (stage P39). A settings file written before
+	 *  P39 has no section and gets the defaults.
+	 */
+	notifications?: NotificationSettings_Deserialize,
 	plugins: PluginSettings,
 	voice: VoiceSettings_Deserialize,
 	participants: ParticipantSettings[],
@@ -715,6 +816,11 @@ export type ClientSettings_Serialize = {
 	appearance: AppearanceSettings_Serialize,
 	/**  Local diagnostics consent and nothing else. */
 	diagnostics: DiagnosticsSettings_Serialize,
+	/**
+	 *  Chat toast notifications (stage P39). A settings file written before
+	 *  P39 has no section and gets the defaults.
+	 */
+	notifications: NotificationSettings_Serialize,
 	plugins: PluginSettings,
 	voice: VoiceSettings_Serialize,
 	participants: ParticipantSettings[],
@@ -1010,7 +1116,7 @@ export type CoreState_Deserialize = {
 	reconnect?: ReconnectInfo | null,
 	server?: ServerView | null,
 	roles: RoleView_Deserialize[],
-	channels: ChannelView[],
+	channels: ChannelView_Deserialize[],
 	users: UserView_Deserialize[],
 	/**
 	 *  Every non-banned member, online or offline, most recently seen first.
@@ -1042,7 +1148,7 @@ export type CoreState_Serialize = {
 	reconnect: ReconnectInfo | null,
 	server: ServerView | null,
 	roles: RoleView_Serialize[],
-	channels: ChannelView[],
+	channels: ChannelView_Serialize[],
 	users: UserView_Serialize[],
 	/**
 	 *  Every non-banned member, online or offline, most recently seen first.
@@ -1485,7 +1591,16 @@ export type MessageDeletedDelta = {
  *  channel). The conversation peer is `recipient_id` for an own message and
  *  `sender_id` for an incoming one.
  */
-export type MessageView = {
+export type MessageView = MessageView_Serialize | MessageView_Deserialize;
+
+/**
+ *  One chat message.
+ * 
+ *  `recipient_id` is the stored recipient of a direct message (0 for a
+ *  channel). The conversation peer is `recipient_id` for an own message and
+ *  `sender_id` for an incoming one.
+ */
+export type MessageView_Deserialize = {
 	id: number,
 	channelId: number,
 	senderId: number,
@@ -1496,7 +1611,103 @@ export type MessageView = {
 	editedAtUnixMs: number,
 	attachments: AttachmentView[],
 	mentionUserIds: number[],
+	/**
+	 *  Reactions in first-use order (stage P39). Older servers and older
+	 *  snapshots omit the field; the default keeps the shape stable.
+	 */
+	reactions?: ReactionView[],
 };
+
+/**
+ *  One chat message.
+ * 
+ *  `recipient_id` is the stored recipient of a direct message (0 for a
+ *  channel). The conversation peer is `recipient_id` for an own message and
+ *  `sender_id` for an incoming one.
+ */
+export type MessageView_Serialize = {
+	id: number,
+	channelId: number,
+	senderId: number,
+	recipientId: number,
+	senderNickname: string,
+	body: string,
+	createdAtUnixMs: number,
+	editedAtUnixMs: number,
+	attachments: AttachmentView[],
+	mentionUserIds: number[],
+	/**
+	 *  Reactions in first-use order (stage P39). Older servers and older
+	 *  snapshots omit the field; the default keeps the shape stable.
+	 */
+	reactions: ReactionView[],
+};
+
+/**
+ *  Whether this installation may load the SoundCloud widget (stage P41).
+ * 
+ *  The widget is an external document: loading it reveals the listener's IP
+ *  address to SoundCloud. Every installation must see the one-time disclosure
+ *  and accept it before the first request; `Declined` keeps the player hidden
+ *  behind an explicit "enable" action.
+ */
+export type MusicConsent = 
+/**  The disclosure has not been answered yet. */
+"unset" | 
+/**  The user agreed to load the external widget. */
+"accepted" | 
+/**  The user refused; the card stays hidden until they enable it. */
+"declined";
+
+/**
+ *  Local playback of the shared channel music (stage P41).
+ * 
+ *  These are per-listener values: every participant plays the track in its own
+ *  widget, so the volume and the ducking switch never leave this client. A file
+ *  written before P41 has no `music` object and gets the defaults.
+ */
+export type MusicSettings = MusicSettings_Serialize | MusicSettings_Deserialize;
+
+/**
+ *  Local playback of the shared channel music (stage P41).
+ * 
+ *  These are per-listener values: every participant plays the track in its own
+ *  widget, so the volume and the ducking switch never leave this client. A file
+ *  written before P41 has no `music` object and gets the defaults.
+ */
+export type MusicSettings_Deserialize = {
+	/**  Playback volume of the widget, 0..=100 %. */
+	volume?: number,
+	/**  Lower the music to 40 % of the slider while somebody speaks. */
+	ducking?: boolean,
+	/**  Whether the external SoundCloud widget may load on this installation. */
+	listenerConsent?: MusicConsent,
+};
+
+/**
+ *  Local playback of the shared channel music (stage P41).
+ * 
+ *  These are per-listener values: every participant plays the track in its own
+ *  widget, so the volume and the ducking switch never leave this client. A file
+ *  written before P41 has no `music` object and gets the defaults.
+ */
+export type MusicSettings_Serialize = {
+	/**  Playback volume of the widget, 0..=100 %. */
+	volume: number,
+	/**  Lower the music to 40 % of the slider while somebody speaks. */
+	ducking: boolean,
+	/**  Whether the external SoundCloud widget may load on this installation. */
+	listenerConsent: MusicConsent,
+};
+
+/**  Why a shared track stopped (stage P41). */
+export type MusicStopReason = 
+/**  The starter or a moderator stopped the track on purpose. */
+"stopped" | 
+/**  The widget played the track to its end. */
+"finished" | 
+/**  The widget could not play the track. */
+"failed";
 
 /**  Events the UI mirrors. They are token-free and safe to log. */
 export type NativeStreamEvent = 
@@ -1630,6 +1841,59 @@ export type NoiseModel =
 export type NoiseSuppressor = "off" | "webRtc" | "rnNoise" | 
 /**  DeepFilterNet3, the "strong" mode (stage P17, ADR 0029). */
 "deepFilter";
+
+/**  Which chat messages may produce a Windows toast (stage P39, ADR 0052). */
+export type NotificationScope = 
+/**  Direct messages and channel messages that mention the caller. */
+"directAndMentions" | 
+/**  Every message in every conversation. */
+"all";
+
+/**
+ *  Chat toast notifications (stage P39, ADR 0052).
+ * 
+ *  The core shows the toast, not the WebView: it has to work while the window
+ *  is in the tray or the WebView is destroyed by economy mode. `show_text`
+ *  keeps the message body out of Windows when the user prefers the generic
+ *  line; the title (conversation name) is shown either way.
+ */
+export type NotificationSettings = NotificationSettings_Serialize | NotificationSettings_Deserialize;
+
+/**
+ *  Chat toast notifications (stage P39, ADR 0052).
+ * 
+ *  The core shows the toast, not the WebView: it has to work while the window
+ *  is in the tray or the WebView is destroyed by economy mode. `show_text`
+ *  keeps the message body out of Windows when the user prefers the generic
+ *  line; the title (conversation name) is shown either way.
+ */
+export type NotificationSettings_Deserialize = {
+	/**
+	 *  Off until the user turns it on. The feature ships off pending the live
+	 *  Vanguard gate (ADR 0052); a settings file without the field stays off.
+	 */
+	enabled?: boolean,
+	scope?: NotificationScope,
+	showText?: boolean,
+};
+
+/**
+ *  Chat toast notifications (stage P39, ADR 0052).
+ * 
+ *  The core shows the toast, not the WebView: it has to work while the window
+ *  is in the tray or the WebView is destroyed by economy mode. `show_text`
+ *  keeps the message body out of Windows when the user prefers the generic
+ *  line; the title (conversation name) is shown either way.
+ */
+export type NotificationSettings_Serialize = {
+	/**
+	 *  Off until the user turns it on. The feature ships off pending the live
+	 *  Vanguard gate (ADR 0052); a settings file without the field stays off.
+	 */
+	enabled: boolean,
+	scope: NotificationScope,
+	showText: boolean,
+};
 
 /**  Level of one remote participant. */
 export type ParticipantLevel = {
@@ -1776,6 +2040,25 @@ export type PttStatus_Serialize = {
 	binding: string,
 	/**  Token-free installation error, when `hook` is `Unavailable`. */
 	error: string | null,
+};
+
+/**  One emoji reaction with the users who chose it. */
+export type ReactionView = {
+	emoji: string,
+	/**  Authoritative count; `user_ids` may be truncated on the wire. */
+	count: number,
+	userIds: number[],
+};
+
+/**  The complete reaction list of one message (stage P39). */
+export type ReactionsDelta = {
+	messageId: number,
+	/**  Channel conversation, 0 for a direct message. */
+	channelId: number,
+	senderId: number,
+	recipientId: number,
+	/**  Full replacement list in first-use order. */
+	reactions: ReactionView[],
 };
 
 /**  Reconnect attempt details for the connection indicator. */
@@ -2039,6 +2322,10 @@ export type ServerView = {
 	 *  only decides whether the button is drawn at all.
 	 */
 	gifEnabled: boolean,
+	/**  True when the server relays typing indicators (stage P39). */
+	chatTyping: boolean,
+	/**  True when the server stores and relays message reactions (stage P39). */
+	chatReactions: boolean,
 };
 
 /**
@@ -2113,17 +2400,21 @@ export type StateDelta_Deserialize =
 /**  A member directory entry was added or changed. */
 { type: "memberUpdated"; payload: MemberView_Deserialize } | 
 /**  A member left the directory (a ban hides them from every viewer). */
-{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Deserialize } | { type: "channelUpdated"; payload: ChannelView_Deserialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Deserialize[] } | 
 /**  The caller's own effective permissions changed. */
 { type: "permissionsUpdated"; payload: PermissionsView } | 
 /**  A chat message was created (also sent to its author). */
-{ type: "messageCreated"; payload: MessageView } | 
+{ type: "messageCreated"; payload: MessageView_Deserialize } | 
 /**  A message was edited. */
-{ type: "messageUpdated"; payload: MessageView } | 
+{ type: "messageUpdated"; payload: MessageView_Deserialize } | 
 /**  A message was removed. */
 { type: "messageDeleted"; payload: MessageDeletedDelta } | 
+/**  A participant started or stopped typing (stage P39). */
+{ type: "typingUpdated"; payload: TypingView } | 
+/**  The full reaction list of one message changed (stage P39). */
+{ type: "reactionsUpdated"; payload: ReactionsDelta } | 
 /**  Unread or mention counters of one conversation changed. */
 { type: "unreadUpdated"; payload: UnreadView } | 
 /**  Saved-server list changed. */
@@ -2140,17 +2431,21 @@ export type StateDelta_Serialize =
 /**  A member directory entry was added or changed. */
 { type: "memberUpdated"; payload: MemberView_Serialize } | 
 /**  A member left the directory (a ban hides them from every viewer). */
-{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView } | { type: "channelUpdated"; payload: ChannelView } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Serialize } | { type: "channelUpdated"; payload: ChannelView_Serialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Serialize[] } | 
 /**  The caller's own effective permissions changed. */
 { type: "permissionsUpdated"; payload: PermissionsView } | 
 /**  A chat message was created (also sent to its author). */
-{ type: "messageCreated"; payload: MessageView } | 
+{ type: "messageCreated"; payload: MessageView_Serialize } | 
 /**  A message was edited. */
-{ type: "messageUpdated"; payload: MessageView } | 
+{ type: "messageUpdated"; payload: MessageView_Serialize } | 
 /**  A message was removed. */
 { type: "messageDeleted"; payload: MessageDeletedDelta } | 
+/**  A participant started or stopped typing (stage P39). */
+{ type: "typingUpdated"; payload: TypingView } | 
+/**  The full reaction list of one message changed (stage P39). */
+{ type: "reactionsUpdated"; payload: ReactionsDelta } | 
 /**  Unread or mention counters of one conversation changed. */
 { type: "unreadUpdated"; payload: UnreadView } | 
 /**  Saved-server list changed. */
@@ -2253,6 +2548,19 @@ export type StreamCredentialsView = {
 
 /**  Theme selected by the user. The desktop client ships two themes. */
 export type ThemePreference = "dark" | "light";
+
+/**  Somebody started or stopped typing in a conversation (stage P39). */
+export type TypingView = {
+	/**  Who is typing. */
+	userId: number,
+	/**  Channel conversation, 0 for a direct message. */
+	channelId: number,
+	/**  Direct message: the other participant as seen by the recipient. */
+	peerUserId: number,
+	typing: boolean,
+	/**  The UI drops the indicator after this, even without a stop event. */
+	expiresInMs: number,
+};
 
 /**  Unread state of one conversation. */
 export type UnreadView = {
@@ -2405,6 +2713,12 @@ export type UserView_Deserialize = {
 	voice: VoiceStateView,
 	streaming: boolean,
 	/**
+	 *  True while this user's screen share publishes the unfiltered WebView
+	 *  system-audio fallback (stage P41). Shared listening must not start in
+	 *  that channel: the mix carries RosTalk's own output.
+	 */
+	streamSystemAudio: boolean,
+	/**
 	 *  Screen shares this user watches, by streamer id (stage P12).
 	 *  Only live shares of the user's own channel ever appear here: the server
 	 *  drops everything else and clears the list when the user leaves, the
@@ -2428,6 +2742,12 @@ export type UserView_Serialize = {
 	channelId: number,
 	voice: VoiceStateView,
 	streaming: boolean,
+	/**
+	 *  True while this user's screen share publishes the unfiltered WebView
+	 *  system-audio fallback (stage P41). Shared listening must not start in
+	 *  that channel: the mix carries RosTalk's own output.
+	 */
+	streamSystemAudio: boolean,
 	/**
 	 *  Screen shares this user watches, by streamer id (stage P12).
 	 *  Only live shares of the user's own channel ever appear here: the server
@@ -2555,6 +2875,8 @@ export type VoiceSettings_Deserialize = {
 	 */
 	backgroundKeyboard?: boolean,
 	sounds: CueSettings,
+	/**  Local volume and ducking of the shared channel music (stage P41). */
+	music?: MusicSettings_Deserialize,
 	hotkeys: HotkeyBinding_Deserialize[],
 	/**
 	 *  Keys that toggle one participant's manual local mute while the RosTalk
@@ -2603,6 +2925,8 @@ export type VoiceSettings_Serialize = {
 	 */
 	backgroundKeyboard: boolean,
 	sounds: CueSettings,
+	/**  Local volume and ducking of the shared channel music (stage P41). */
+	music: MusicSettings_Serialize,
 	hotkeys: HotkeyBinding_Serialize[],
 	/**
 	 *  Keys that toggle one participant's manual local mute while the RosTalk

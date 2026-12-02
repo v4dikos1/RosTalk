@@ -120,6 +120,8 @@ type Message struct {
 	EditedAt       int64
 	Attachments    []Attachment
 	MentionIDs     []int64
+	// Reactions are ordered by the first use of each emoji (stage P39).
+	Reactions []Reaction
 }
 
 // ConversationOf derives the conversation from the message as seen by viewer.
@@ -150,6 +152,10 @@ func (m Message) Proto() *rostalkv1.Message {
 			mentions = append(mentions, uint64(id))
 		}
 	}
+	reactions := make([]*rostalkv1.Reaction, 0, len(m.Reactions))
+	for _, reaction := range m.Reactions {
+		reactions = append(reactions, reaction.Proto())
+	}
 	return &rostalkv1.Message{
 		Id:              uint64(m.ID),
 		ChannelId:       m.ChannelID,
@@ -161,6 +167,7 @@ func (m Message) Proto() *rostalkv1.Message {
 		EditedAtUnixMs:  m.EditedAt,
 		Attachments:     attachments,
 		MentionUserIds:  mentions,
+		Reactions:       reactions,
 	}
 }
 
@@ -249,6 +256,18 @@ type Service struct {
 
 	limitMu sync.Mutex
 	buckets map[int64]*bucket
+	// typingBuckets is deliberately separate from the send buckets: typing
+	// must not spend the message budget, and vice versa (stage P39).
+	typingBuckets map[int64]*bucket
+	// reactionBuckets is the same idea for reactions: a burst of emoji must not
+	// silence messages, and a reaction framed as a message must not spend the
+	// reaction budget (stage P39).
+	reactionBuckets map[int64]*bucket
+
+	// reactMu serialises the reaction transaction, the follow-up list read and
+	// the enqueue, so every recipient sees the full lists in one order and
+	// never a list that a concurrent reaction has already superseded.
+	reactMu sync.Mutex
 
 	// quotaMu serialises "check the quota, insert the row" so two uploads
 	// cannot both pass the last free bytes.
@@ -291,17 +310,19 @@ func New(cfg Config) (*Service, error) {
 		return nil, err
 	}
 	return &Service{
-		store:         cfg.Store,
-		roles:         cfg.Roles,
-		hub:           cfg.Hub,
-		filesDir:      cfg.FilesDir,
-		logger:        logger,
-		now:           now,
-		settings:      settings,
-		interval:      interval,
-		onChannelText: cfg.OnChannelText,
-		buckets:       make(map[int64]*bucket),
-		uploadSlots:   make(chan struct{}, MaxConcurrentUploads),
+		store:           cfg.Store,
+		roles:           cfg.Roles,
+		hub:             cfg.Hub,
+		filesDir:        cfg.FilesDir,
+		logger:          logger,
+		now:             now,
+		settings:        settings,
+		interval:        interval,
+		onChannelText:   cfg.OnChannelText,
+		buckets:         make(map[int64]*bucket),
+		typingBuckets:   make(map[int64]*bucket),
+		reactionBuckets: make(map[int64]*bucket),
+		uploadSlots:     make(chan struct{}, MaxConcurrentUploads),
 	}, nil
 }
 
@@ -483,6 +504,7 @@ func (s *Service) Delete(ctx context.Context, userID, messageID int64) error {
 		copy.Body = ""
 		copy.Attachments = nil
 		copy.MentionIDs = nil
+		copy.Reactions = nil
 		return &rostalkv1.Event{Payload: &rostalkv1.Event_MessageDeleted{MessageDeleted: &rostalkv1.MessageDeleted{
 			Message: copy.Proto(),
 		}}}
@@ -938,6 +960,11 @@ func (s *Service) decorateRow(
 		return Message{}, fmt.Errorf("list message mentions: %w", err)
 	}
 	message.MentionIDs = mentions
+	reactions, err := s.loadReactions(ctx, id)
+	if err != nil {
+		return Message{}, err
+	}
+	message.Reactions = reactions
 	return message, nil
 }
 

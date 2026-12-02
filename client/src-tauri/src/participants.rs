@@ -317,6 +317,8 @@ mod tests {
             max_attachment_bytes: 1024,
             icon_hash: String::new(),
             gif_enabled: false,
+            chat_typing: false,
+            chat_reactions: false,
         }
     }
 
@@ -329,6 +331,7 @@ mod tests {
             channel_id,
             voice: VoiceStateView::default(),
             streaming: false,
+            stream_system_audio: false,
             watching_user_ids: Vec::new(),
             connected_at_unix_ms,
             avatar_hash: String::new(),

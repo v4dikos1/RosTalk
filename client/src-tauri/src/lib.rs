@@ -12,6 +12,7 @@ mod economy;
 mod ipc;
 mod logging;
 mod native_stream;
+mod notifications;
 mod participants;
 mod ptt;
 mod updates;
@@ -91,9 +92,13 @@ fn specta_builder() -> SpectaBuilder<tauri::Wry> {
             ipc::edit_message,
             ipc::delete_message,
             ipc::mark_read,
+            ipc::set_typing,
+            ipc::react_message,
+            ipc::set_chat_focus,
             ipc::chat_proxy,
             ipc::request_stream_credentials,
             ipc::set_watching,
+            ipc::set_channel_music,
             native_stream::native_stream_support,
             native_stream::start_native_stream,
             native_stream::stop_native_stream,
@@ -1124,6 +1129,10 @@ pub fn run() {
         // the settings/config; the plugin exposes no command to the WebView,
         // so the whole flow stays behind the core IPC (capabilities/default).
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // P39: Windows toasts for chat messages (ADR 0052). The plugin is used
+        // from Rust only; the WebView gets no notification command, so the
+        // capability set stays without `notification:*`.
+        .plugin(tauri_plugin_notification::init())
         // Visibility and decorations are not restored on purpose. Visibility:
         // the window-state plugin calls tao's window-focus helper after `show`
         // while restoring it, and that call can fall back to a synthetic ALT
@@ -1156,6 +1165,13 @@ pub fn run() {
                 if core.settings().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                    // A hidden window is not in focus: chat toasts must resume.
+                    if let Some(service) = window
+                        .app_handle()
+                        .try_state::<notifications::NotificationService>()
+                    {
+                        service.set_focused(false);
+                    }
                 } else {
                     // A real quit: the last-window handler must not keep the
                     // process alive in the tray.
@@ -1176,6 +1192,25 @@ pub fn run() {
                     if let Some(voice) = window.app_handle().try_state::<VoiceHandle>() {
                         let _ = voice.stop_stream_audio();
                     }
+                    // Economy mode destroys the window; from then on the core
+                    // must treat it as unfocused and keep sending toasts.
+                    if let Some(service) = window
+                        .app_handle()
+                        .try_state::<notifications::NotificationService>()
+                    {
+                        service.set_focused(false);
+                    }
+                }
+            }
+            if let WindowEvent::Focused(focused) = event {
+                if window.label() != "main" {
+                    return;
+                }
+                if let Some(service) = window
+                    .app_handle()
+                    .try_state::<notifications::NotificationService>()
+                {
+                    service.set_focused(*focused);
                 }
             }
         })
@@ -1185,8 +1220,17 @@ pub fn run() {
             // when the registry is missing, and a panic in the voice thread
             // would leave the application without audio (stage 2.3.1b).
             specta.mount_events(app);
+            // P39: the toast batcher must exist before the core can emit the
+            // first message event; its settings are applied right after the
+            // settings file is loaded.
+            app.manage(notifications::NotificationService::new(
+                app.handle().clone(),
+            ));
             let core = create_core(app.handle())?;
             let settings = core.settings();
+            if let Some(service) = app.try_state::<notifications::NotificationService>() {
+                service.set_settings(settings.notifications, settings.locale);
+            }
             // The settings are the only source of the diagnostics consent: the
             // file is opened here, after the load, and never before.
             logging::set_enabled(settings.diagnostics.consent == DiagnosticsConsent::Granted);
@@ -1206,6 +1250,14 @@ pub fn run() {
             // opens it from the tray, which `show_main_window` handles.
             if !start_minimized {
                 let _ = ensure_main_window(app.handle());
+            }
+            // A window that exists but is not focused (a start minimized or a
+            // window created behind another one) must not suppress toasts.
+            let focused = app
+                .get_webview_window("main")
+                .is_some_and(|window| window.is_focused().unwrap_or(false));
+            if let Some(service) = app.try_state::<notifications::NotificationService>() {
+                service.set_focused(focused);
             }
             // Economy mode: the window is destroyed after the configured time
             // in the tray; the core and the voice engine stay alive.

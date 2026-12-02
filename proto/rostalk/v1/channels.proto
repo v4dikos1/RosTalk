@@ -72,6 +72,81 @@ message SetWatching {
   repeated uint64 streamer_ids = 1;
 }
 
+// SetChannelMusic changes the shared track of the caller's voice channel
+// (stage P41). Every listener plays the track in its own SoundCloud widget;
+// the server only synchronises the link, the state and the position.
+//
+// The caller must be in a voice channel that is not the idle channel, and the
+// server checks permissions on every action. The reply is an Ack; everyone who
+// may see the channel receives a ChannelUpdated event carrying the new
+// Channel.music. Only one track plays per channel.
+message SetChannelMusic {
+  // The requested change. Exactly one variant must be set.
+  oneof action {
+    // Start a track, replacing the current one when the caller started it or
+    // is a moderator. The url must be a SoundCloud track link.
+    MusicStart start = 1;
+    // Pause the current track at its current position.
+    MusicPause pause = 2;
+    // Resume a paused track from its current position.
+    MusicResume resume = 3;
+    // Move the current track to position_ms.
+    MusicSeek seek = 4;
+    // Stop the current track. FINISHED and FAILED are accepted only from the
+    // user who started it.
+    MusicStop stop = 5;
+  }
+}
+
+// MusicStart starts a track in the caller's voice channel.
+message MusicStart {
+  // SoundCloud track link, https://soundcloud.com/<user>/<track>. on.soundcloud.com
+  // short links, sets, profiles and non-SoundCloud hosts are rejected.
+  string url = 1;
+
+  // Initial position in milliseconds, normally 0.
+  uint64 position_ms = 2;
+}
+
+// MusicPause pauses the current track.
+message MusicPause {
+  // Position the client observed, in milliseconds. The server keeps its own
+  // monotonic anchor and does not trust this value.
+  uint64 position_ms = 1;
+}
+
+// MusicResume resumes the current track.
+message MusicResume {
+  // Position the client observed, in milliseconds. The server keeps its own
+  // monotonic anchor and does not trust this value.
+  uint64 position_ms = 1;
+}
+
+// MusicSeek moves the current track to a new position.
+message MusicSeek {
+  // Target position in milliseconds.
+  uint64 position_ms = 1;
+}
+
+// MusicStop stops the current track.
+message MusicStop {
+  // Why the track stopped. STOPPED is a normal stop by the starter or a
+  // moderator; FINISHED and FAILED are playback reports from the starter.
+  MusicStopReason reason = 1;
+}
+
+// MusicStopReason explains the end of a shared track.
+enum MusicStopReason {
+  // Not set; clients must treat it as MUSIC_STOP_REASON_STOPPED.
+  MUSIC_STOP_REASON_UNSPECIFIED = 0;
+  // The track was stopped on purpose by the starter or a moderator.
+  MUSIC_STOP_REASON_STOPPED = 1;
+  // The widget reported that the track played to its end.
+  MUSIC_STOP_REASON_FINISHED = 2;
+  // The widget could not play the track (removed, private or blocked).
+  MUSIC_STOP_REASON_FAILED = 3;
+}
+
 // RequestMediaCredentials asks for a media token without changing the channel.
 // It is used for the screen-share participant, which is separate from the
 // voice participant of the same user (see MediaCredentials.participant_identity).

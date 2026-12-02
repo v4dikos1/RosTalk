@@ -22,6 +22,7 @@ type Querier interface {
 	CountChannelMentions(ctx context.Context, arg CountChannelMentionsParams) (int64, error)
 	CountChannels(ctx context.Context) (int64, error)
 	CountDMMentions(ctx context.Context, arg CountDMMentionsParams) (int64, error)
+	CountReactionKinds(ctx context.Context, messageID int64) (int64, error)
 	CountRoles(ctx context.Context) (int64, error)
 	CountUnreadChannel(ctx context.Context, arg CountUnreadChannelParams) (int64, error)
 	CountUnreadDM(ctx context.Context, arg CountUnreadDMParams) (int64, error)
@@ -44,6 +45,7 @@ type Querier interface {
 	DeleteMentions(ctx context.Context, messageID int64) error
 	DeleteMessage(ctx context.Context, id int64) error
 	DeleteNYSeason(ctx context.Context, season string) (int64, error)
+	DeleteReaction(ctx context.Context, arg DeleteReactionParams) (int64, error)
 	DeleteReadMarkersForChannel(ctx context.Context, channelID int64) error
 	DeleteRole(ctx context.Context, id int64) error
 	DeleteUserRoles(ctx context.Context, userID int64) error
@@ -80,6 +82,11 @@ type Querier interface {
 	// than the cursor, newest first, and the caller reverses the page.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
 	InsertNYSeason(ctx context.Context, arg InsertNYSeasonParams) (int64, error)
+	// Idempotent: the primary key (message, user, emoji) makes a repeated add a
+	// no-op. The caller broadcasts only when a row really changed. seq is the
+	// persistent insertion order: millisecond created_at alone cannot order two
+	// reactions of different emoji added within the same millisecond.
+	InsertReaction(ctx context.Context, arg InsertReactionParams) (int64, error)
 	InsertRole(ctx context.Context, arg InsertRoleParams) (Role, error)
 	ListActiveBanKeysAndIPs(ctx context.Context, expiresAt sql.NullInt64) ([]ListActiveBanKeysAndIPsRow, error)
 	ListApiTokens(ctx context.Context) ([]ApiToken, error)
@@ -109,6 +116,12 @@ type Querier interface {
 	ListMessageAttachmentFiles(ctx context.Context, messageID sql.NullInt64) ([]ListMessageAttachmentFilesRow, error)
 	ListMessageAttachments(ctx context.Context, messageID sql.NullInt64) ([]Attachment, error)
 	ListMessageMentions(ctx context.Context, messageID int64) ([]int64, error)
+	// One row per user and emoji, ordered by the first use of each emoji and then
+	// by the order each user reacted. seq is the insertion order, so two reactions
+	// added in the same millisecond keep the order they were stored in. The
+	// service groups the rows into Reaction entries; the first appearance of an
+	// emoji therefore fixes its position.
+	ListMessageReactions(ctx context.Context, messageID int64) ([]MessageReaction, error)
 	ListNYClaims(ctx context.Context, arg ListNYClaimsParams) ([]ListNYClaimsRow, error)
 	ListNYInventory(ctx context.Context, arg ListNYInventoryParams) ([]ListNYInventoryRow, error)
 	ListNYLayout(ctx context.Context, arg ListNYLayoutParams) ([]ListNYLayoutRow, error)

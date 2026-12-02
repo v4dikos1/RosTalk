@@ -3,6 +3,7 @@ import type {
   ClientSettings,
   HotkeyAction,
   HotkeyBinding,
+  NotificationSettings,
   ParticipantSettings,
   PluginSettings,
   UserHotkey,
@@ -31,6 +32,13 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   selfDeafened: false,
   appearance: DEFAULT_APPEARANCE,
   diagnostics: { consent: "undecided" },
+  // Mirrors the Rust defaults: toasts off until the user enables them, direct
+  // messages and mentions once on, with the message text (stage P39, ADR 0052).
+  notifications: {
+    enabled: false,
+    scope: "directAndMentions",
+    showText: true,
+  },
   plugins: { newYear: "absent" },
   updateSource: null,
   lastUpdateCheck: null,
@@ -63,6 +71,7 @@ export const DEFAULT_SETTINGS: ClientSettings = {
       connection: true,
       pushToTalk: false,
     },
+    music: { volume: 70, ducking: true, listenerConsent: "unset" },
     hotkeys: [
       { action: "pushToTalk", accelerator: "X1/X2" },
       { action: "toggleMute", accelerator: "Ctrl+Shift+M" },
@@ -154,9 +163,10 @@ export function participantKey(
 /** A patch of the settings; the nested sections are merged, not replaced. */
 export type SettingsPatch = Omit<
   Partial<ClientSettings>,
-  "appearance" | "plugins" | "voice"
+  "appearance" | "notifications" | "plugins" | "voice"
 > & {
   appearance?: Partial<AppearanceSettings>;
+  notifications?: Partial<NotificationSettings>;
   plugins?: Partial<PluginSettings>;
   voice?: Partial<VoiceSettings>;
 };
@@ -172,6 +182,9 @@ export function mergeSettings(
     appearance: patch.appearance
       ? mergeAppearance(current.appearance, patch.appearance)
       : current.appearance,
+    notifications: patch.notifications
+      ? { ...current.notifications, ...patch.notifications }
+      : current.notifications,
     plugins: { ...current.plugins, ...patch.plugins },
     voice: patch.voice
       ? mergeVoiceSettings(current.voice, patch.voice)
@@ -197,6 +210,9 @@ export function mergeVoiceSettings(
     sounds: patch.sounds
       ? { ...current.sounds, ...patch.sounds }
       : current.sounds,
+    music: patch.music
+      ? { ...current.music, ...patch.music }
+      : current.music,
     hotkeys,
     userHotkeys: normalizeUserHotkeys(
       patch.userHotkeys ?? current.userHotkeys,
@@ -240,6 +256,14 @@ export function clampSettings(settings: ClientSettings): ClientSettings {
     // The appearance section is the source of truth; these two stay for the
     // tray, the window title and an older UI bundle.
     appearance,
+    // A settings payload written before P39 has no section at all; toasts stay
+    // off unless the file explicitly says the user turned them on.
+    notifications: {
+      enabled: settings.notifications?.enabled === true,
+      scope:
+        settings.notifications?.scope === "all" ? "all" : "directAndMentions",
+      showText: settings.notifications?.showText !== false,
+    },
     plugins: {
       newYear: newYear === "enabled" || newYear === "disabled" ? newYear : "absent",
     },
@@ -255,6 +279,12 @@ export function clampSettings(settings: ClientSettings): ClientSettings {
       sounds: {
         ...settings.voice.sounds,
         volume: Math.min(100, Math.max(0, settings.voice.sounds.volume)),
+      },
+      music: {
+        ...settings.voice.music,
+        volume: Math.min(100, Math.max(0, settings.voice.music?.volume ?? 70)),
+        ducking: settings.voice.music?.ducking ?? true,
+        listenerConsent: settings.voice.music?.listenerConsent ?? "unset",
       },
       hotkeys,
       userHotkeys: normalizeUserHotkeys(

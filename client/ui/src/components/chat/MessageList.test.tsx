@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { vi } from "vitest";
 
 import type { MessageView } from "@/core/api";
+import type { ScrollMemory } from "@/lib/chatScroll";
 import { fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
@@ -26,15 +27,29 @@ vi.mock("@tanstack/react-virtual", () => ({
     measureElement: () => {},
     measure: () => {},
     scrollToIndex: virtualizer.scrollToIndex,
+    // The emoji picker in the message toolbar mounts its own virtualizer and
+    // resets its offset when the query changes (P39).
+    scrollToOffset: vi.fn(),
   }),
 }));
 
 const originalMarkRead = useChatStore.getState().markRead;
+const originalEnsureLoaded = useChatStore.getState().ensureLoaded;
+
+beforeEach(() => {
+  // A remembered position is conversation state like the cache: every test
+  // starts with a clean one, otherwise an unmount capture leaks into the next
+  // feed and it opens at a stale anchor.
+  useChatStore.setState({ scroll: {} });
+});
 
 afterEach(() => {
-  // These tests replace the store action to observe read receipts; leaving it
-  // replaced made the file order-dependent (R2-5).
-  useChatStore.setState({ markRead: originalMarkRead });
+  // These tests replace store actions to observe read receipts and reloads;
+  // leaving them replaced made the file order-dependent (R2-5).
+  useChatStore.setState({
+    markRead: originalMarkRead,
+    ensureLoaded: originalEnsureLoaded,
+  });
 });
 
 function message(
@@ -74,6 +89,63 @@ function loadMessages(messages: MessageView[]) {
     activeKey: "channel:1",
     proxy: null,
     notices: [],
+  });
+}
+
+const channelTarget = { kind: "channel" as const, channelId: 1 };
+
+/** A loaded conversation for the two scroll describes below. */
+function conversationOf(messages: MessageView[]) {
+  return {
+    "channel:1": {
+      key: "channel:1" as const,
+      target: channelTarget,
+      messages,
+      nextCursor: "",
+      hasMore: false,
+      loaded: true,
+      loading: false,
+      error: null,
+      stale: false,
+    },
+  };
+}
+
+function seedScroll(messages: MessageView[], scroll?: ScrollMemory) {
+  useChatStore.setState({
+    conversations: conversationOf(messages),
+    activeKey: "channel:1",
+    proxy: null,
+    notices: [],
+    scroll: scroll ? { "channel:1": scroll } : {},
+  });
+}
+
+function setScrollMessages(messages: MessageView[]) {
+  useChatStore.setState({ conversations: conversationOf(messages) });
+}
+
+/** jsdom has no layout; the feed only needs a scrollable box. */
+function giveGeometry() {
+  const list = screen.getByTestId("message-list");
+  Object.defineProperty(list, "scrollHeight", {
+    value: 2000,
+    configurable: true,
+  });
+  Object.defineProperty(list, "clientHeight", {
+    value: 200,
+    configurable: true,
+  });
+  return list;
+}
+
+async function flushFrames(times = 3) {
+  await act(async () => {
+    for (let index = 0; index < times; index += 1) {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    }
   });
 }
 
@@ -650,5 +722,266 @@ describe("MessageList", () => {
       "pack.zip",
     );
     expect(screen.queryByTestId("attachment-image")).toBeNull();
+  });
+});
+
+describe("MessageList scroll memory", () => {
+  const target = channelTarget;
+  const seed = seedScroll;
+  const setMessages = setScrollMessages;
+
+  beforeEach(() => {
+    virtualizer.scrollToIndex.mockClear();
+    useChatStore.setState({ scroll: {} });
+    // Incoming messages come from user 2; the previous tests leave the core
+    // store with a different self id, which would make message 2 "own".
+    useCoreStore.setState({
+      state: { ...structuredClone(fixtureState), selfUserId: 1 },
+    });
+  });
+
+  it("restores the reading position when the conversation is reopened", async () => {
+    seed(
+      [1, 2, 3, 4, 5, 6, 7, 8].map((id) => message(id, `m${id}`)),
+      { anchorId: 5, offsetPx: 10, atBottom: false },
+    );
+    render(<MessageList target={target} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+
+    // Date separator at 0, messages 1..8 at 1..8: message 5 is index 5.
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(5, {
+      align: "start",
+    });
+    // 400 px start minus the remembered 10 px screenshot of the old layout.
+    expect(list.scrollTop).toBe(390);
+  });
+
+  it("opens at the newest message when the reader left it at the bottom", async () => {
+    seed([1, 2, 3].map((id) => message(id, `m${id}`)), {
+      anchorId: 0,
+      offsetPx: 0,
+      atBottom: true,
+    });
+    render(<MessageList target={target} canManage={false} />);
+    giveGeometry();
+    await flushFrames();
+
+    const call = virtualizer.scrollToIndex.mock.calls.at(-1);
+    expect(call?.[0]).toBe(3);
+    expect(call?.[1]).toEqual({ align: "end" });
+  });
+
+  it("keeps the anchor when the cache trims old rows", async () => {
+    seed(
+      [1, 2, 3, 4, 5].map((id) => message(id, `m${id}`)),
+      { anchorId: 4, offsetPx: 0, atBottom: false },
+    );
+    render(<MessageList target={target} canManage={false} />);
+    giveGeometry();
+    await flushFrames();
+    virtualizer.scrollToIndex.mockClear();
+
+    // Message 1 is trimmed; the reader was looking at message 4, which is now
+    // one row higher but must stay in place.
+    act(() => {
+      setMessages([2, 3, 4, 5, 6].map((id) => message(id, `m${id}`)));
+    });
+    await flushFrames();
+
+    const call = virtualizer.scrollToIndex.mock.calls.at(-1);
+    expect(call?.[0]).toBe(3);
+    expect(call?.[1]).toEqual({ align: "start" });
+  });
+
+  it("a new message while scrolled up does not move the feed", async () => {
+    seed([1, 2, 3].map((id) => message(id, `m${id}`)));
+    render(<MessageList target={target} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+    // The initial open scrolls to the newest row; that is not the subject.
+    virtualizer.scrollToIndex.mockClear();
+
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    await flushFrames(1);
+    act(() => {
+      useChatStore.getState().applyMessage(message(4, "m4"), 1);
+    });
+    await flushFrames();
+
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it("forgets the position after a server change", async () => {
+    // The cleared store makes the feed ask for a first page; without the stub
+    // the mock core would load its fixture conversation over the seeded one
+    // and move the feed for a reason this test does not measure.
+    useChatStore.setState({ ensureLoaded: vi.fn().mockResolvedValue(undefined) });
+    seed(
+      [1, 2, 3].map((id) => message(id, `m${id}`)),
+      { anchorId: 2, offsetPx: 0, atBottom: false },
+    );
+    render(<MessageList target={target} canManage={false} />);
+    giveGeometry();
+    await flushFrames();
+
+    act(() => {
+      useChatStore.getState().clear();
+    });
+    expect(useChatStore.getState().scroll).toEqual({});
+    expect(screen.queryByTestId("message-list")).toBeNull();
+
+    // The same conversation on the new server has no memory: newest message.
+    seed([1, 2, 3].map((id) => message(id, `m${id}`)));
+    await flushFrames();
+
+    const call = virtualizer.scrollToIndex.mock.calls.at(-1);
+    expect(call?.[0]).toBe(3);
+    expect(call?.[1]).toEqual({ align: "end" });
+  });
+});
+
+describe("MessageList jump to latest", () => {
+  beforeEach(() => {
+    virtualizer.scrollToIndex.mockClear();
+    useChatStore.setState({ scroll: {} });
+    useCoreStore.setState({
+      state: { ...structuredClone(fixtureState), selfUserId: 1 },
+    });
+  });
+
+  /** Renders three messages, then leaves the reader one screen above the end. */
+  async function renderScrolledUp() {
+    seedScroll([1, 2, 3].map((id) => message(id, `m${id}`)));
+    render(<MessageList target={channelTarget} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+    // The opening scroll is not the subject of these tests.
+    virtualizer.scrollToIndex.mockClear();
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    await flushFrames(1);
+    return list;
+  }
+
+  it("shows the jump button only after scrolling up a screen", async () => {
+    seedScroll([1, 2, 3].map((id) => message(id, `m${id}`)));
+    render(<MessageList target={channelTarget} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+    const button = screen.getByTestId("chat-jump-latest");
+
+    expect(button).toHaveAttribute("data-visible", "false");
+    expect(button).toHaveAttribute("aria-hidden", "true");
+    expect(button.tabIndex).toBe(-1);
+
+    // 1800 px from the bottom is more than the 200 px viewport.
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    expect(button).toHaveAttribute("data-visible", "true");
+    expect(button).toHaveAttribute("aria-hidden", "false");
+    expect(button.tabIndex).toBe(0);
+
+    // Back at the lower edge: the button disappears again.
+    list.scrollTop = 1800;
+    fireEvent.scroll(list);
+    expect(button).toHaveAttribute("data-visible", "false");
+  });
+
+  it("counts messages that arrive while away and ignores own", async () => {
+    await renderScrolledUp();
+
+    act(() => {
+      useChatStore.getState().applyMessage(message(4, "m4"), 1);
+    });
+    expect(screen.getByTestId("chat-jump-count")).toHaveTextContent("1 новое");
+
+    act(() => {
+      useChatStore.getState().applyMessage(message(5, "m5"), 1);
+    });
+    expect(screen.getByTestId("chat-jump-count")).toHaveTextContent("2 новых");
+
+    // The reader's own message is not news; the feed follows it instead.
+    act(() => {
+      useChatStore
+        .getState()
+        .applyMessage({ ...message(6, "mine"), senderId: 1 }, 1);
+    });
+    expect(screen.queryByTestId("chat-jump-count")).toBeNull();
+    expect(screen.getByTestId("chat-jump-latest")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+  });
+
+  it("jump scrolls to the newest message and hides the button", async () => {
+    await renderScrolledUp();
+    act(() => {
+      useChatStore.getState().applyMessage(message(4, "m4"), 1);
+    });
+    expect(screen.getByTestId("chat-jump-count")).toBeInTheDocument();
+    virtualizer.scrollToIndex.mockClear();
+
+    fireEvent.click(screen.getByTestId("chat-jump-latest"));
+    await flushFrames(1);
+
+    // Date separator plus messages 1..4: the newest row is index 4.
+    const call = virtualizer.scrollToIndex.mock.calls.at(-1);
+    expect(call?.[0]).toBe(4);
+    expect(call?.[1]).toEqual({ align: "end" });
+    expect(screen.getByTestId("chat-jump-latest")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    expect(screen.queryByTestId("chat-jump-count")).toBeNull();
+
+    // The jump set the feed near-bottom: the next message follows it.
+    virtualizer.scrollToIndex.mockClear();
+    act(() => {
+      useChatStore.getState().applyMessage(message(5, "m5"), 1);
+    });
+    await flushFrames(1);
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(5, {
+      align: "end",
+    });
+  });
+
+  it("reloads a stale conversation when jumping", async () => {
+    const ensureLoaded = vi.fn().mockResolvedValue(undefined);
+    const messages = [1, 2, 3].map((id) => message(id, `m${id}`));
+    seedScroll(messages);
+    useChatStore.setState({
+      conversations: {
+        "channel:1": { ...conversationOf(messages)["channel:1"], stale: true },
+      },
+      ensureLoaded,
+    });
+
+    render(<MessageList target={channelTarget} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    ensureLoaded.mockClear();
+
+    fireEvent.click(screen.getByTestId("chat-jump-latest"));
+
+    expect(ensureLoaded).toHaveBeenCalledWith(channelTarget);
+  });
+
+  it("does not show the button at the bottom", async () => {
+    seedScroll([1, 2, 3].map((id) => message(id, `m${id}`)));
+    render(<MessageList target={channelTarget} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+
+    list.scrollTop = 1800;
+    fireEvent.scroll(list);
+    expect(screen.getByTestId("chat-jump-latest")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    expect(screen.queryByTestId("chat-jump-count")).toBeNull();
   });
 });

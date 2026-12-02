@@ -145,6 +145,11 @@ export function applyDelta(state: CoreState, delta: StateDelta): CoreState {
     case "messageDeleted":
       // Messages live in the chat store, not in the connection snapshot.
       return state;
+    case "typingUpdated":
+    case "reactionsUpdated":
+      // Typing lives in the typing store and reactions in the chat store
+      // (stage P39); the connection snapshot only carries server capabilities.
+      return state;
     case "bookmarks":
       return { ...state, servers: delta.payload };
     case "profile":

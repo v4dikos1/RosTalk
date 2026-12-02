@@ -20,6 +20,40 @@ and `internal/control`, not a second rule set.
 - Secrets are never logged. Audit entries of API actions have `actorId: 0` and
   `actorName: "api:<token name>"`.
 
+## Shared listening (control plane)
+
+Stage P41 adds shared listening to a voice channel. It is carried by the
+control protocol, not by this HTTP API: there are no `/music` endpoints and the
+track never passes through the media plane. Every participant plays the track
+in its own SoundCloud widget, so the server only synchronises the link, the
+state and a position.
+
+- `ClientFrame.set_channel_music` (`25`) carries one of `MusicStart`,
+  `MusicPause`, `MusicResume`, `MusicSeek` or `MusicStop`. Every successful
+  action is answered with `Ack`; everyone who may see the channel then receives
+  `ChannelUpdated` with the new `Channel.music`.
+- `Channel.music` is absent when nothing plays. It carries the canonical track
+  `url`, `started_by`, `paused`, `position_ms` and a monotonic `revision`.
+  `position_ms` is computed when the frame is built; clients correct drift
+  locally instead of sharing a clock and ignore a revision that is not newer
+  than the one they hold.
+- Only a public full SoundCloud track link is accepted:
+  `https://soundcloud.com/<user>/<track>`. `m.` and `www.` are normalised to
+  `soundcloud.com`; query and fragment are dropped. `on.soundcloud.com` short
+  links, sets, profiles, unlisted `/s-<secret>` links, `http`, non-SoundCloud
+  hosts and links longer than 512 bytes are rejected with `INVALID_REQUEST`.
+  An unlisted link is refused because `Channel.music` is broadcast to everyone
+  who can view the channel. The URL is never logged and never echoed in an
+  error.
+- The caller must be in a normal voice channel with `PERMISSION_STREAM` to
+  start a track. The starter and a moderator (`PERMISSION_MUTE_MEMBERS`) may
+  pause, resume, seek, replace or stop it; `FINISHED` and `FAILED` are accepted
+  only from the starter. A second track in the same channel is refused with
+  `REJECTED`.
+- At most ten `set_channel_music` requests per ten seconds per session; further
+  requests get `RATE_LIMITED`. State lives in server memory only: it ends when
+  the starter leaves the channel, when the channel is deleted and on restart.
+
 ## Smoke test
 
 ```sh
@@ -168,6 +202,30 @@ Messages are sent, edited and deleted over the control WebSocket
 live updates arrive as `MessageCreated`, `MessageUpdated`, `MessageDeleted`
 and `UnreadUpdated` events. The HTTP endpoints are only the paged history and
 the file bytes, which are awkward inside the protobuf state channel.
+
+Reactions use the control WebSocket too: `ReactMessage` adds or removes the
+caller's emoji (the reply is an `Ack`) and every participant receives
+`ReactionsUpdated` with the complete list for that message, so a client replaces
+its copy instead of patching it. Reactions need the same rights as sending; a
+message accepts at most 20 different emoji, one emoji is at most 32 bytes, and a
+message that cannot be seen is reported as `not_found`. Deleting a message
+removes its reactions with it. A history message carries `reactions` only when
+it has any (`userIds` may be truncated to 100 while `count` stays exact):
+
+```json
+{
+  "id": 42,
+  "channelId": 7,
+  "senderId": 3,
+  "body": "hello",
+  "reactions": [
+    {"emoji": "👍", "count": 2, "userIds": [4, 5]},
+    {"emoji": "🔥", "count": 1, "userIds": [6]}
+  ],
+  "attachments": [],
+  "mentionUserIds": []
+}
+```
 
 Editing is restricted to the author: `manage_messages` allows deleting and
 moderating another user's message, but not rewriting it (ADR 0025).

@@ -80,6 +80,17 @@ func (q *Queries) CountDMMentions(ctx context.Context, arg CountDMMentionsParams
 	return count, err
 }
 
+const countReactionKinds = `-- name: CountReactionKinds :one
+SELECT count(DISTINCT emoji) FROM message_reactions WHERE message_id = ?
+`
+
+func (q *Queries) CountReactionKinds(ctx context.Context, messageID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countReactionKinds, messageID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUnreadChannel = `-- name: CountUnreadChannel :one
 SELECT count(*) FROM messages
 WHERE channel_id = ? AND id > ? AND sender_id <> ?
@@ -161,6 +172,24 @@ DELETE FROM messages WHERE id = ?
 func (q *Queries) DeleteMessage(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, deleteMessage, id)
 	return err
+}
+
+const deleteReaction = `-- name: DeleteReaction :execrows
+DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?
+`
+
+type DeleteReactionParams struct {
+	MessageID int64
+	UserID    int64
+	Emoji     string
+}
+
+func (q *Queries) DeleteReaction(ctx context.Context, arg DeleteReactionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReaction, arg.MessageID, arg.UserID, arg.Emoji)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteReadMarkersForChannel = `-- name: DeleteReadMarkersForChannel :exec
@@ -370,6 +399,35 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.EditedAt,
 	)
 	return i, err
+}
+
+const insertReaction = `-- name: InsertReaction :execrows
+INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at, seq)
+VALUES (?, ?, ?, ?, (SELECT COALESCE(max(seq), 0) + 1 FROM message_reactions))
+`
+
+type InsertReactionParams struct {
+	MessageID int64
+	UserID    int64
+	Emoji     string
+	CreatedAt int64
+}
+
+// Idempotent: the primary key (message, user, emoji) makes a repeated add a
+// no-op. The caller broadcasts only when a row really changed. seq is the
+// persistent insertion order: millisecond created_at alone cannot order two
+// reactions of different emoji added within the same millisecond.
+func (q *Queries) InsertReaction(ctx context.Context, arg InsertReactionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertReaction,
+		arg.MessageID,
+		arg.UserID,
+		arg.Emoji,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const listChannelMessagesAfter = `-- name: ListChannelMessagesAfter :many
@@ -953,6 +1011,53 @@ func (q *Queries) ListMessageMentions(ctx context.Context, messageID int64) ([]i
 			return nil, err
 		}
 		items = append(items, user_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessageReactions = `-- name: ListMessageReactions :many
+SELECT r.message_id, r.user_id, r.emoji, r.created_at, r.seq
+FROM message_reactions r
+JOIN (
+    SELECT mr.emoji, min(mr.seq) AS first_used
+    FROM message_reactions mr
+    WHERE mr.message_id = ?1
+    GROUP BY mr.emoji
+) f ON f.emoji = r.emoji
+WHERE r.message_id = ?1
+ORDER BY f.first_used, r.seq
+`
+
+// One row per user and emoji, ordered by the first use of each emoji and then
+// by the order each user reacted. seq is the insertion order, so two reactions
+// added in the same millisecond keep the order they were stored in. The
+// service groups the rows into Reaction entries; the first appearance of an
+// emoji therefore fixes its position.
+func (q *Queries) ListMessageReactions(ctx context.Context, messageID int64) ([]MessageReaction, error) {
+	rows, err := q.db.QueryContext(ctx, listMessageReactions, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MessageReaction{}
+	for rows.Next() {
+		var i MessageReaction
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.UserID,
+			&i.Emoji,
+			&i.CreatedAt,
+			&i.Seq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
