@@ -41,9 +41,9 @@ pub use protocol::{HelloParams, Incoming, Session};
 pub use settings::{
     participant_key, AudioProcessing, ClientSettings, CueSettings, CustomSound, DiagnosticsConsent,
     DiagnosticsSettings, GateSettings, HotkeyAction, HotkeyBinding, LocalePreference,
-    NoiseSuppressor, ParticipantSettings, ProfileView, SoundEvent, ThemePreference, UserHotkey,
-    VoicePreferences, VoiceSettings, MAX_CUSTOM_SOUND_DURATION_MS, MAX_CUSTOM_SOUND_NAME_CHARS,
-    MAX_USER_HOTKEYS, SOUND_EVENT_COUNT,
+    NoiseSuppressor, ParticipantSettings, PendingMandatory, ProfileView, SoundEvent,
+    ThemePreference, UserHotkey, VoicePreferences, VoiceSettings, MAX_CUSTOM_SOUND_DURATION_MS,
+    MAX_CUSTOM_SOUND_NAME_CHARS, MAX_USER_HOTKEYS, SOUND_EVENT_COUNT,
 };
 
 /// Wire protocol version implemented by this client. Must match

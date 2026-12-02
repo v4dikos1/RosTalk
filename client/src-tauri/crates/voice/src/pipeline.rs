@@ -1776,37 +1776,54 @@ fn feed_device_mix(
     let _ = producer.push_slice(&scratch[..written]);
 }
 
+/// Applies the track part of one mixer update to `mixer`.
+///
+/// Shared by the playback loop and the engine's resubscription regression
+/// (P40 A4), so both drive the same translation from `MixerUpdate` to the
+/// mixer. An update that is not about tracks is returned to the caller.
+pub(crate) fn apply_track_update(
+    mixer: &mut Mixer,
+    update: MixerUpdate,
+) -> Result<(), MixerUpdate> {
+    match update {
+        MixerUpdate::Add {
+            identity,
+            consumer,
+            level,
+        } => mixer.insert_track(&identity, consumer, level),
+        MixerUpdate::AddStream {
+            identity,
+            consumer,
+            level,
+        } => mixer.insert_stream_track(&identity, consumer, level),
+        MixerUpdate::Remove(identity) => mixer.remove_track(&identity),
+        MixerUpdate::Volume { identity, volume } => mixer.set_volume(&identity, volume),
+        MixerUpdate::Muted { identity, muted } => mixer.set_muted(&identity, muted),
+        MixerUpdate::MasterVolume(volume) => mixer.set_master_volume(volume),
+        MixerUpdate::Leveling(enabled) => mixer.set_leveling(enabled),
+        other => return Err(other),
+    }
+    Ok(())
+}
+
 fn drain_updates(ctx: &mut PlaybackContext) {
     loop {
-        match ctx.updates.try_recv() {
-            Ok(MixerUpdate::Add {
-                identity,
-                consumer,
-                level,
-            }) => ctx.mixer.insert_track(&identity, consumer, level),
-            Ok(MixerUpdate::AddStream {
-                identity,
-                consumer,
-                level,
-            }) => ctx.mixer.insert_stream_track(&identity, consumer, level),
-            Ok(MixerUpdate::Remove(identity)) => ctx.mixer.remove_track(&identity),
-            Ok(MixerUpdate::Volume { identity, volume }) => {
-                ctx.mixer.set_volume(&identity, volume);
-            }
-            Ok(MixerUpdate::Muted { identity, muted }) => ctx.mixer.set_muted(&identity, muted),
-            Ok(MixerUpdate::MasterVolume(volume)) => ctx.mixer.set_master_volume(volume),
-            Ok(MixerUpdate::Leveling(enabled)) => ctx.mixer.set_leveling(enabled),
-            Ok(MixerUpdate::Sound { sound, preview }) => {
+        let update = match ctx.updates.try_recv() {
+            Ok(update) => update,
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        };
+        match apply_track_update(&mut ctx.mixer, update) {
+            Ok(()) => {}
+            Err(MixerUpdate::Sound { sound, preview }) => {
                 if preview {
                     ctx.sounds.preview(sound);
                 } else {
                     ctx.sounds.play(sound);
                 }
             }
-            Ok(MixerUpdate::CustomSound { sound, clip }) => ctx.sounds.set_custom(sound, clip),
-            Ok(MixerUpdate::Sounds(settings)) => ctx.sounds.set_settings(settings),
-            Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Disconnected) => break,
+            Err(MixerUpdate::CustomSound { sound, clip }) => ctx.sounds.set_custom(sound, clip),
+            Err(MixerUpdate::Sounds(settings)) => ctx.sounds.set_settings(settings),
+            Err(_) => {}
         }
     }
 }

@@ -108,12 +108,11 @@ export const en: typeof ru = {
   },
   memberProfile: {
     title: "Member profile",
-    presence: "Status",
-    roles: "Roles",
     noRoles: "No roles",
     channel: "Channel",
     voice: "Voice",
-    lastSeen: "Last seen {{time}}",
+    since: "since {{time}}",
+    lastSeen: "{{time}}",
   },
   tree: {
     label: "Channels",
@@ -513,9 +512,21 @@ export const en: typeof ru = {
     },
     stages: {
       echoCancellation: "Echo cancellation",
-      noiseSuppression: "WebRTC noise suppression",
+      noiseSuppression: "Noise suppression",
       gainControl: "Automatic gain",
-      highPassFilter: "High-pass filter",
+      highPassFilter: "Low-cut filter",
+    },
+    help: {
+      label: "About: {{name}}",
+      noiseModel:
+        "RNNoise removes background noise better than the built-in model but uses more CPU",
+      echoCancellation:
+        "Keeps sound from your speakers out of your microphone, so others do not hear themselves",
+      noiseSuppression: "When off, no model suppresses noise",
+      gainControl:
+        "Evens out your voice volume but raises background noise in pauses",
+      highPassFilter:
+        "Cuts low rumble and thumps from desks, air conditioners and wind",
     },
     outputVolume: "Output volume",
     levelVoices: "Even out voices",
@@ -1194,7 +1205,7 @@ export const en: typeof ru = {
     tab: "Streams ({{count}})",
     start: "Screen",
     stop: "Stop the stream",
-    startTitle: "Share your screen",
+    startTitle: "Show screen",
     nativeMode: "Native capture (experimental)",
     nativeHint:
       "Windows capture without the WebView2 badge. Watching other streams pauses while you share in this mode.",
@@ -1207,14 +1218,14 @@ export const en: typeof ru = {
     nativeCursorHidden:
       "The system cursor is hidden; a cursor drawn by the game stays in the frame.",
     nativeBorderStays:
-      "This Windows build keeps the capture border visible.",
+      "On this version of Windows, a yellow border stays around the window. Only you see it; it is not in the stream.",
     nativeBorderHint:
-      "The app asked the OS to hide it; this build does not have that API. The system cursor is still hidden.",
+      "Windows draws the border itself and it cannot be turned off. The system cursor is hidden in the stream.",
     nativeParticipantNote:
       "Native capture uses your stream participant: watching other streams pauses until it stops.",
     nativeCancelled: "The source picker was cancelled; nothing was captured.",
     nativeBorderNotice:
-      "Windows keeps the capture border on this build; the system cursor is hidden.",
+      "Windows draws the yellow border, and only you see it. It cannot be turned off on this version.",
     nativeTile: "Native capture — system cursor hidden",
     nativeReconnecting: "Native capture — reconnecting…",
     nativeSourceClosed: "The selected window was closed; the stream ended.",
@@ -1273,8 +1284,6 @@ export const en: typeof ru = {
     soundOff: "Unmute sound",
     soundHint:
       "Turns incoming sound off. Your microphone keeps working.",
-    micTestOn: "Listen to yourself",
-    micTestOff: "Stop listening",
     gate: {
       continuous: "Always transmitting",
       pushToTalk: "Push to talk",
@@ -1286,14 +1295,30 @@ export const en: typeof ru = {
     pttBinding: "Key: {{binding}}",
     pttUnavailable: "Push-to-talk unavailable",
     screen: "Screen",
-    screenOn: "Stop sharing the screen",
-    screenOff: "Share the screen",
+    screenOn: "Stop showing the screen",
+    screenOff: "Show screen",
+    soundSettings: "Sound settings",
     settings: "Settings",
     connected: "Voice channel",
     notConnected: "Not in a channel",
     voiceGroup: "Voice actions",
     leaveHint: "Leave voice channel “{{channel}}”",
     transmitting: "Transmitting",
+    voiceDown: "Voice unavailable",
+    voiceIssueTitle: "No connection to the voice server",
+    voiceIssueGaveUp: "Could not connect to voice",
+    voiceIssueRetryIn: "Retry in {{seconds}} s",
+    voiceIssueRetrying: "Connecting…",
+    voiceConnect: "Connect",
+    voiceIssueKind: {
+      unreachable: "The server is unreachable",
+      timeout: "The server is not responding",
+      certificateChanged: "The server certificate changed",
+      rejected: "The server refused the sign-in",
+      removed: "The server ended the voice session",
+      sessionElsewhere: "The session is open on another device",
+      unknown: "The voice server is unavailable",
+    },
   },
   gif: {
     button: "GIF",
@@ -1302,10 +1327,14 @@ export const en: typeof ru = {
     loading: "Loading GIFs…",
     attribution: "Powered by KLIPY",
     selectFailed: "The GIF did not load. Try again",
+    previewFailed: "Preview unavailable",
     errors: {
       notConfigured: "The catalogue is off",
       keyRejected: "The key was rejected",
       rateLimited: "Request limit reached. Try again later",
+      rateLimitedWait: "Too many requests. Wait {{seconds}} s",
+      tooLarge: "This GIF is too large to send",
+      expired: "The list is out of date. Open the GIFs again",
       network: "The catalogue is unavailable",
       timeout: "The catalogue is not responding. Check the connection and try again",
       unavailable: "The catalogue is unavailable",
@@ -1490,6 +1519,15 @@ export const en: typeof ru = {
     available: "v{{version}} is available",
     update: "Update",
     later: "Later",
+    mandatoryTitle: "Update to v{{version}} is required",
+    mandatoryBody:
+      "This version of RosTalk is no longer supported. Update it to continue.",
+    quit: "Quit RosTalk",
+    checkFailedTitle: "Could not check for updates",
+    checkFailedBody:
+      "Version v{{version}} is required, but the update source is unavailable right now. Check the connection and try again.",
+    retry: "Try again",
+    continue: "Continue",
   },
   gallery: {
     title: "Component gallery",

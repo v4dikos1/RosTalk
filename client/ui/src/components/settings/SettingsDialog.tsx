@@ -32,7 +32,11 @@ import {
 } from "@/components/settings/hotkeyScope";
 import { PluginSettings } from "@/plugins/new-year/PluginSettings";
 import { DiagnosticsSection } from "@/components/settings/DiagnosticsSection";
-import { SettingRow, SectionTitle } from "@/components/settings/SettingsPrimitives";
+import {
+  SettingRow,
+  SectionTitle,
+  SettingsGroups,
+} from "@/components/settings/SettingsPrimitives";
 import { LevelMeter } from "@/components/voice/LevelMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,6 +67,7 @@ import { useAcceleratorCapture } from "@/hooks/useAcceleratorCapture";
 import { asCoreError, coreErrorKey, coreErrorText } from "@/lib/coreError";
 import { readDebugFlags } from "@/lib/debug";
 import { defaultUpdateSource, RELEASES_URL } from "@/lib/release";
+import { roleName, roleNameStyle } from "@/lib/roles";
 import {
   HOTKEY_ACTIONS,
   assignHotkey,
@@ -97,11 +102,10 @@ const sections: {
 ];
 
 /**
- * Profile: the nickname and the avatar. The default channel stays in the
- * general section; the server is the authority for the nickname, so saving
- * while connected also sends it to the server. Since stage P27 the avatar
- * itself is edited here: the preview opens the existing crop dialog, and the
- * separate "change avatar" item in the profile menu is gone.
+ * Profile: how other members see you, then the nickname. The default channel
+ * stays in the general section; the server is the authority for the nickname,
+ * so saving while connected also sends it to the server. The avatar is edited
+ * here: the picture opens the existing crop dialog.
  */
 function ProfileSection() {
   const { t } = useTranslation();
@@ -115,10 +119,22 @@ function ProfileSection() {
     return null;
   }
   const self = state?.users.find((user) => user.id === state.selfUserId);
+  const roles =
+    state && self
+      ? state.roles
+          .filter((role) => self.roleIds.includes(role.id))
+          .sort(
+            (a, b) => b.position - a.position || a.name.localeCompare(b.name),
+          )
+      : [];
+  const shownName = self?.nickname || settings.nickname || "?";
+  const trimmed = nickname.trim();
+  const nicknameChanged =
+    trimmed !== settings.nickname && trimmed.length >= 2;
 
   async function saveNickname() {
     const value = nickname.trim();
-    if (value.length < 2) {
+    if (value.length < 2 || value === settings?.nickname) {
       return;
     }
     await update({ nickname: value });
@@ -128,60 +144,89 @@ function ProfileSection() {
   }
 
   return (
-    <div className="divide-y divide-border">
-      <div>
-        <SectionTitle>{t("settings.general.profile")}</SectionTitle>
-        <div className="flex items-center gap-3 py-2">
-          <button
-            type="button"
-            onClick={() => setAvatarOpen(true)}
-            aria-label={t("avatar.change")}
-            title={t("avatar.change")}
-            data-testid="settings-avatar-preview"
-            className="rounded-full transition-opacity duration-150 hover:opacity-90"
-          >
-            <UserAvatar
-              name={self?.nickname || nickname || "?"}
-              color={self?.color ?? null}
-              serverId={state?.server?.id ?? null}
-              userId={self?.id}
-              avatarHash={self?.avatarHash ?? ""}
-              size="xl"
-            />
-          </button>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-medium text-foreground">
-              {t("settings.general.avatarPreview")}
-            </p>
+    <div className="max-w-[620px]">
+      <div className="w-full max-w-[480px] rounded-md border border-border p-4">
+        <SettingsGroups>
+          <div>
+            <SectionTitle>{t("settings.general.avatarPreview")}</SectionTitle>
+            <div className="flex items-start gap-4">
+              <button
+                type="button"
+                onClick={() => setAvatarOpen(true)}
+                aria-label={t("avatar.change")}
+                title={t("avatar.change")}
+                data-testid="settings-avatar-preview"
+                className="shrink-0 rounded-full transition-opacity duration-150 hover:opacity-90"
+              >
+                <UserAvatar
+                  name={shownName}
+                  color={self?.color ?? null}
+                  serverId={state?.server?.id ?? null}
+                  userId={self?.id}
+                  avatarHash={self?.avatarHash ?? ""}
+                  size="xl"
+                />
+              </button>
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p
+                  className="truncate text-[14px] font-medium"
+                  style={roleNameStyle(roles[0]?.color)}
+                  data-testid="settings-avatar-name"
+                >
+                  {shownName}
+                </p>
+                {roles.length > 0 ? (
+                  <div
+                    className="mt-1.5 flex flex-wrap gap-1"
+                    data-testid="settings-avatar-roles"
+                  >
+                    {roles.map((role) => (
+                      <span
+                        key={role.id}
+                        data-testid={`settings-avatar-role-${role.id}`}
+                        className="rounded-sm bg-raised px-1.5 py-0.5 text-[11px]"
+                        style={roleNameStyle(role.color)}
+                      >
+                        {roleName(role, t)}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="mt-3"
+                  onClick={() => setAvatarOpen(true)}
+                  data-testid="settings-avatar-change"
+                >
+                  {t("avatar.change")}
+                </Button>
+              </div>
+            </div>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setAvatarOpen(true)}
-            data-testid="settings-avatar-change"
-          >
-            {t("avatar.change")}
-          </Button>
-        </div>
-        <SettingRow label={t("settings.general.nickname")}>
-          <div className="flex items-center gap-1.5">
-            <Input
-              value={nickname}
-              onChange={(event) => setNickname(event.target.value)}
-              maxLength={32}
-              className="w-44"
-              data-testid="settings-nickname"
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={nickname.trim().length < 2}
-              onClick={() => void saveNickname()}
-            >
-              {t("common.save")}
-            </Button>
+          <div>
+            <SectionTitle>{t("settings.general.nickname")}</SectionTitle>
+            <div className="flex items-center gap-2">
+              <div className="w-[320px] shrink-0">
+                <Input
+                  value={nickname}
+                  onChange={(event) => setNickname(event.target.value)}
+                  maxLength={32}
+                  aria-label={t("settings.general.nickname")}
+                  data-testid="settings-nickname"
+                />
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!nicknameChanged}
+                onClick={() => void saveNickname()}
+              >
+                {t("common.save")}
+              </Button>
+            </div>
           </div>
-        </SettingRow>
+        </SettingsGroups>
       </div>
       <AvatarDialog open={avatarOpen} onOpenChange={setAvatarOpen} />
     </div>
@@ -199,7 +244,7 @@ function GeneralSection() {
   }
 
   return (
-    <div className="divide-y divide-border">
+    <SettingsGroups className="max-w-[620px]">
       <div>
         <SectionTitle>{t("settings.general.interface")}</SectionTitle>
         <SettingRow label={t("settings.general.language")}>
@@ -284,7 +329,7 @@ function GeneralSection() {
           </p>
         </div>
       </div>
-    </div>
+    </SettingsGroups>
   );
 }
 
@@ -306,6 +351,22 @@ function VoiceSection() {
   useEffect(() => {
     void useVoiceStore.getState().refresh();
   }, []);
+
+  // The loopback keeps the microphone open and used to stay on after the
+  // panel's ear was removed. Leaving the voice tab always stops it once.
+  const micTestRunning = voiceState?.micTest === true;
+  const micTestRunningRef = useRef(micTestRunning);
+  useEffect(() => {
+    micTestRunningRef.current = micTestRunning;
+  }, [micTestRunning]);
+  useEffect(
+    () => () => {
+      if (micTestRunningRef.current) {
+        void coreApi.setVoiceMicTest(false).catch(() => {});
+      }
+    },
+    [],
+  );
 
   if (!settings) {
     return null;
@@ -372,7 +433,7 @@ function VoiceSection() {
     ((voiceState?.publishing ?? false) || levelDb > threshold);
 
   return (
-    <div className="divide-y divide-border">
+    <SettingsGroups className="max-w-[620px]">
       <div>
         <div className="mb-1 flex items-center justify-between">
           <SectionTitle>{t("voice.devices")}</SectionTitle>
@@ -463,7 +524,7 @@ function VoiceSection() {
               {testing ? t("voice.testStop") : t("voice.testStart")}
             </Button>
           </div>
-          {voiceState?.error ? (
+          {voiceState?.error && !voiceState.mediaIssue ? (
             <p className="mt-2 text-[11px] text-danger">
               {t("voice.deviceError")}
             </p>
@@ -543,7 +604,10 @@ function VoiceSection() {
 
       <div>
         <SectionTitle>{t("voice.processing")}</SectionTitle>
-        <SettingRow label={t("voice.noiseModel")}>
+        <SettingRow
+          label={t("voice.noiseModel")}
+          help={t("voice.help.noiseModel")}
+        >
           <Select
             value={voice.processing.noiseModel}
             onValueChange={(value) =>
@@ -573,7 +637,11 @@ function VoiceSection() {
             "highPassFilter",
           ] as const
         ).map((stage) => (
-          <SettingRow key={stage} label={t(`voice.stages.${stage}`)}>
+          <SettingRow
+            key={stage}
+            label={t(`voice.stages.${stage}`)}
+            help={t(`voice.help.${stage}`)}
+          >
             <Switch
               checked={voice.processing[stage]}
               onCheckedChange={(checked) =>
@@ -789,7 +857,7 @@ function VoiceSection() {
           </div>
         ) : null}
       </div>
-    </div>
+    </SettingsGroups>
   );
 }
 
@@ -1264,7 +1332,7 @@ function IdentitySection() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="max-w-[620px] space-y-3">
       <div className="rounded-md border border-border bg-raised p-3">
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-4 text-accent" aria-hidden />
@@ -1439,7 +1507,7 @@ function UpdatesSection() {
       : null;
 
   return (
-    <div className="divide-y divide-border">
+    <SettingsGroups className="max-w-[620px]">
       <div>
         <SectionTitle>{t("settings.updates.startup")}</SectionTitle>
         <SettingRow
@@ -1575,12 +1643,11 @@ function UpdatesSection() {
             </div>
           </div>
         ) : null}
+        <p className="mt-2 text-[11px] leading-snug text-faint">
+          {t("settings.updates.manualHint", { url: RELEASES_URL })}
+        </p>
       </div>
-
-      <p className="pt-2 text-[11px] leading-snug text-faint">
-        {t("settings.updates.manualHint", { url: RELEASES_URL })}
-      </p>
-    </div>
+    </SettingsGroups>
   );
 }
 
@@ -1618,7 +1685,7 @@ function AboutSection() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="max-w-[620px] space-y-3">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 rounded-md border border-border bg-raised p-3 text-[12px]">
         <dt className="text-muted">{t("settings.about.version")}</dt>
         <dd className="text-foreground" data-testid="about-version">

@@ -31,11 +31,14 @@ const (
 	Network
 	// Timeout means a phase exceeded its budget.
 	Timeout
-	// Unavailable is any other provider failure, including a malformed or
-	// oversized body.
+	// Unavailable is any other provider failure, including a malformed body.
 	Unavailable
 	// BadMedia means the bytes did not match their declared signature.
 	BadMedia
+	// TooLarge means a provider media body exceeded its documented limit: the
+	// 8 MiB full GIF or the 1 MiB preview (P40 L5: an oversized API page is
+	// Unavailable, not TooLarge).
+	TooLarge
 )
 
 // Error implements the error interface.
@@ -60,8 +63,35 @@ func (e Error) Code() string {
 		return "unavailable"
 	case BadMedia:
 		return "bad_media"
+	case TooLarge:
+		return "gif_too_large"
 	default:
 		return "unavailable"
+	}
+}
+
+// failureReason is the counter vocabulary for a closed Error: the names the
+// administrator sees in GET /gifs/settings.
+func (e Error) failureReason() string {
+	switch e {
+	case NotConfigured:
+		return "not_configured"
+	case KeyRejected:
+		return "key_rejected"
+	case RateLimited:
+		return reasonRateLimited
+	case Network:
+		return reasonNetwork
+	case Timeout:
+		return reasonTimeout
+	case Unavailable:
+		return "unavailable"
+	case BadMedia:
+		return reasonBadSignature
+	case TooLarge:
+		return reasonTooLarge
+	default:
+		return "error"
 	}
 }
 
@@ -199,6 +229,10 @@ type Service struct {
 	media *mediaCache
 	table *mediaTable
 	group *flightGroup
+
+	// failures is the closed set of diagnostic counters behind
+	// GET /gifs/settings. It never stores a URL or a request name.
+	failures failureCounters
 }
 
 // New builds the service and loads the stored key. A malformed or unreadable
@@ -435,12 +469,16 @@ func (s *Service) page(ctx context.Context, kind pageKind, query, cursor string,
 		if err != nil {
 			return nil, err
 		}
-		page, err := parsePage(body)
+		provider, err := parsePage(body)
 		if err != nil {
 			return nil, err
 		}
-		s.pages.put(cacheKey, page)
-		return page, nil
+		// Count the dropped results once per provider fetch: every waiter sees
+		// the same page, and a cached page must not inflate the counters.
+		_, skips := s.selectPage(provider)
+		s.countPageSkips(skips)
+		s.pages.put(cacheKey, provider)
+		return provider, nil
 	})
 	if err != nil {
 		s.fail("page", err)
@@ -460,13 +498,49 @@ func (s *Service) page(ctx context.Context, kind pageKind, query, cursor string,
 	return page, nil
 }
 
-func (s *Service) toPage(provider providerPage) (Page, error) {
-	items := make([]Item, 0, len(provider.items))
-	for _, entry := range provider.items {
-		gif, ok := entry.formats["gif"]
+// shareFormat picks the first format the provider supplied at a URL this
+// server is willing to fetch, in preference order. Formats are untrusted
+// input: a disallowed host removes that candidate only, so a valid fallback
+// format still yields an item. Every rejected candidate adds one closed
+// reason, never the URL.
+func (s *Service) shareFormat(entry providerItem, order ...string) (providerFormat, []string, bool) {
+	var reasons []string
+	for _, name := range order {
+		format, ok := entry.formats[name]
 		if !ok {
-			gif, ok = entry.formats["mediumgif"]
+			continue
 		}
+		reason, allowed := s.client.mediaURLRejection(format.url)
+		if allowed {
+			return format, reasons, true
+		}
+		reasons = append(reasons, reason)
+	}
+	if len(reasons) == 0 {
+		reasons = append(reasons, reasonNoGIF)
+	}
+	return providerFormat{}, reasons, false
+}
+
+// selectedItem is one result that passed the host checks and is ready for the
+// id table. Selection is separate from minting so the page path can count the
+// skips once per provider fetch without touching the table twice.
+type selectedItem struct {
+	gif         providerFormat
+	preview     providerFormat
+	previewKind mediaKind
+	title       string
+}
+
+// selectPage applies the format and host rules to a parsed provider page. It
+// returns the usable results and one closed reason per skipped result or
+// rejected format; it never returns or logs a URL.
+func (s *Service) selectPage(provider providerPage) ([]selectedItem, []string) {
+	reasons := append([]string(nil), provider.skips...)
+	selected := make([]selectedItem, 0, len(provider.items))
+	for _, entry := range provider.items {
+		gif, formatReasons, ok := s.shareFormat(entry, "mediumgif", "gif")
+		reasons = append(reasons, formatReasons...)
 		if !ok {
 			continue
 		}
@@ -483,20 +557,30 @@ func (s *Service) toPage(provider providerPage) (Page, error) {
 				break
 			}
 		}
-		if !s.client.mediaURLAllowed(gif.url) || !s.client.mediaURLAllowed(preview.url) {
+		if reason, allowed := s.client.mediaURLRejection(preview.url); !allowed {
+			reasons = append(reasons, reason)
 			continue
 		}
-		previewID, err := s.table.insert(mediaTarget{url: preview.url, kind: previewKind})
+		selected = append(selected, selectedItem{gif: gif, preview: preview, previewKind: previewKind, title: entry.title})
+	}
+	return selected, reasons
+}
+
+func (s *Service) toPage(provider providerPage) (Page, error) {
+	selected, _ := s.selectPage(provider)
+	items := make([]Item, 0, len(selected))
+	for _, entry := range selected {
+		previewID, err := s.table.insert(mediaTarget{url: entry.preview.url, kind: entry.previewKind})
 		if err != nil {
 			return Page{}, err
 		}
-		id, err := s.table.insert(mediaTarget{url: gif.url, kind: mediaGIF})
+		id, err := s.table.insert(mediaTarget{url: entry.gif.url, kind: mediaGIF})
 		if err != nil {
 			return Page{}, err
 		}
-		width, height := preview.width, preview.height
+		width, height := entry.preview.width, entry.preview.height
 		if width <= 0 || height <= 0 {
-			width, height = gif.width, gif.height
+			width, height = entry.gif.width, entry.gif.height
 		}
 		items = append(items, Item{
 			ID:        id,
@@ -514,6 +598,13 @@ func (s *Service) toPage(provider providerPage) (Page, error) {
 	return page, nil
 }
 
+// mediaCacheKey identifies cached bytes by kind and URL: the same URL fetched
+// as a preview and as a GIF is a different target, and a new URL never reuses
+// an old entry.
+func mediaCacheKey(target mediaTarget) string {
+	return target.kind.String() + "|" + target.url
+}
+
 // Media resolves an opaque id and returns the bytes. Unknown, expired and
 // evicted ids are ErrUnknownMedia; the caller can only fetch URLs the table
 // minted.
@@ -523,9 +614,10 @@ func (s *Service) Media(ctx context.Context, id string) (Media, error) {
 	}
 	target, ok := s.table.resolve(id)
 	if !ok {
+		s.failures.countMedia(reasonIDUnknown)
 		return Media{}, ErrUnknownMedia
 	}
-	cacheKey := target.kind.String() + "|" + target.url
+	cacheKey := mediaCacheKey(target)
 	if cached, ok := s.media.get(cacheKey); ok {
 		return cached, nil
 	}
@@ -547,7 +639,7 @@ func (s *Service) Media(ctx context.Context, id string) (Media, error) {
 		return media, nil
 	})
 	if err != nil {
-		s.logFailure("media", err)
+		s.fail("media", err)
 		return Media{}, err
 	}
 	media, ok := value.(Media)
@@ -587,22 +679,40 @@ func (s *Service) note(err error) {
 
 func (s *Service) fail(phase string, err error) {
 	s.note(err)
-	s.logFailure(phase, err)
+	reason := failureReason(err)
+	s.countFailure(phase, reason)
+	// One line per failure: phase and reason only, never a request name, a URL
+	// or any part of the key.
+	s.logger.Warn("gif request failed", "phase", phase, "reason", reason)
 }
 
-// logFailure records the phase and the error kind only: no query, URL or key.
-func (s *Service) logFailure(phase string, err error) {
-	code := "error"
-	var gifError Error
-	switch {
-	case errors.As(err, &gifError):
-		code = gifError.Code()
-	case errors.Is(err, ErrUnknownMedia):
-		code = "unknown_media"
-	case errors.Is(err, ErrInvalidRequest):
-		code = "invalid_request"
+// countFailure records a phase failure in its closed counter set. A page
+// failure such as a timeout has no page counter and is only logged.
+func (s *Service) countFailure(phase, reason string) {
+	if phase == "media" {
+		s.failures.countMedia(reason)
 	}
-	s.logger.Warn("gif request failed", "phase", phase, "code", code)
+}
+
+// countPageSkips records one closed reason per provider result or format the
+// page builder dropped. It runs once per provider fetch, never per cache read.
+func (s *Service) countPageSkips(reasons []string) {
+	for _, reason := range reasons {
+		s.failures.countPage(reason)
+	}
+}
+
+// Failures returns the closed counter set since start. It never contains a
+// URL, a query or any part of the key; only manage_server can read it.
+func (s *Service) Failures() map[string]int64 {
+	return s.failures.snapshot()
+}
+
+// ZeroFailures returns the closed counter set at zero, so a route keeps the
+// same JSON shape before the service exists or before any provider request.
+func ZeroFailures() map[string]int64 {
+	var counters failureCounters
+	return counters.snapshot()
 }
 
 func (s *Service) resetCaches() {

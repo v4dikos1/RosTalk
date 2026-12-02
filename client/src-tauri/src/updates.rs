@@ -26,7 +26,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use rostalk_core::{ClientSettings, CoreError, CoreErrorCode, CoreHandle};
+use rostalk_core::{CoreError, CoreErrorCode, CoreHandle, PendingMandatory};
 #[cfg(test)]
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,10 @@ pub struct UpdateInfo {
     pub notes: Option<String>,
     /// RFC 3339 publish date, if any.
     pub date: Option<String>,
+    /// True when the manifest requires this release (P40, ADR 0019). The
+    /// client then blocks the main window until the install starts.
+    #[serde(default)]
+    pub mandatory: bool,
     /// Source description without credentials or query strings.
     pub source: String,
 }
@@ -199,6 +203,10 @@ fn plain_path(path: PathBuf) -> PathBuf {
 /// How often the client checks for updates on its own (P34, ADR 0019).
 pub const CHECK_INTERVAL_SECONDS: u64 = 24 * 60 * 60;
 
+/// How long a mandatory release stays remembered while the source is
+/// unreachable (P40). A forgotten record must not block the client forever.
+pub const PENDING_MANDATORY_TTL_SECONDS: u64 = 7 * 24 * 60 * 60;
+
 /// True when the automatic check may run: no stamp at all, a broken stamp (one
 /// in the future, from a clock that moved back) or one older than a day.
 #[must_use]
@@ -207,6 +215,61 @@ pub fn needs_check(now: u64, last: Option<u64>) -> bool {
         Some(last) if last <= now => now - last >= CHECK_INTERVAL_SECONDS,
         _ => true,
     }
+}
+
+/// True while a remembered mandatory release still counts (P40).
+///
+/// A stamp in the future means the clock moved back; the requirement is kept
+/// rather than dropped, because dropping it would let the user past an update
+/// they were already told about.
+#[must_use]
+pub fn pending_is_fresh(now: u64, pending: &PendingMandatory) -> bool {
+    if pending.seen_at > now {
+        return true;
+    }
+    now - pending.seen_at < PENDING_MANDATORY_TTL_SECONDS
+}
+
+/// The record to show, or `None` once it is seven days old (P40).
+#[must_use]
+pub fn fresh_pending(now: u64, pending: Option<PendingMandatory>) -> Option<PendingMandatory> {
+    pending.filter(|pending| pending_is_fresh(now, pending))
+}
+
+/// Whether the startup check may run (P40).
+///
+/// A fresh mandatory record lifts the daily throttle so every launch asks the
+/// source again; anything else keeps the P34 behaviour.
+#[must_use]
+pub fn check_allowed(now: u64, last: Option<u64>, pending: Option<&PendingMandatory>) -> bool {
+    let mandatory_pending = pending.is_some_and(|pending| pending_is_fresh(now, pending));
+    mandatory_pending || needs_check(now, last)
+}
+
+/// What a successful check leaves in the pending record (P40).
+///
+/// The plugin only hands over a strictly newer release, so a mandatory flag on
+/// any older or equal announcement never reaches this function and the record
+/// is cleared.
+#[must_use]
+pub fn pending_after(now: u64, available: Option<&UpdateInfo>) -> Option<PendingMandatory> {
+    available
+        .filter(|info| info.mandatory)
+        .map(|info| PendingMandatory {
+            version: info.version.clone(),
+            seen_at: now,
+        })
+}
+
+/// Reads the `mandatory` flag from a manifest (P40).
+///
+/// Only the JSON boolean `true` counts: a missing flag, `false`, a string or a
+/// number keeps the update optional.
+#[must_use]
+pub fn manifest_mandatory(raw: &serde_json::Value) -> bool {
+    raw.get("mandatory")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// Unix seconds now, 0 when the clock is before the epoch.
@@ -218,18 +281,20 @@ fn unix_now() -> u64 {
 
 /// The automatic check at startup (P34, ADR 0019).
 ///
-/// Runs at most once per [`CHECK_INTERVAL_SECONDS`]. The attempt is stamped in
-/// the settings **before** the request, so an offline start or a missing
-/// manifest is not retried on every launch. Failures come back as errors for
-/// the log; the startup path stays silent. The manual [`check_for_update`] is
-/// not throttled and does not touch the stamp.
+/// Runs at most once per [`CHECK_INTERVAL_SECONDS`], except while a mandatory
+/// release is remembered (P40): then every launch asks the source again. The
+/// attempt is stamped in the settings **before** the request, so an offline
+/// start or a missing manifest is not retried on every launch. Failures come
+/// back as errors for the log; the startup path stays silent. The manual
+/// [`check_for_update`] is not throttled and does not touch the stamp.
 pub async fn maybe_check_for_update(
     app: &AppHandle,
     core: &CoreHandle,
 ) -> Result<Option<UpdateInfo>, CoreError> {
-    let settings = core.settings();
     let now = unix_now();
-    if !needs_check(now, settings.last_update_check) {
+    let pending = live_pending(app, core);
+    let settings = core.settings();
+    if !check_allowed(now, settings.last_update_check, pending.as_ref()) {
         return Ok(None);
     }
 
@@ -240,14 +305,63 @@ pub async fn maybe_check_for_update(
         log::warn!("could not remember the update check time: {error}");
     }
 
-    Ok(check_for_update(app, &core.settings()).await?.available)
+    Ok(check_for_update(app, core).await?.available)
+}
+
+/// True when the pending record names the version that is already running.
+///
+/// The installer restarts the client before the shell can clear the record, so
+/// an update that did install must not come back as a requirement (P40).
+#[must_use]
+pub fn pending_is_installed(current: &str, pending: &PendingMandatory) -> bool {
+    let normalize = |value: &str| {
+        value
+            .trim()
+            .trim_start_matches('v')
+            .trim_start_matches('V')
+            .to_owned()
+    };
+    normalize(current) == normalize(&pending.version)
+}
+
+/// The pending record that still requires an update (P40).
+///
+/// Expired records and records that name the running version are dropped, so
+/// the daily throttle applies again.
+fn live_pending(app: &AppHandle, core: &CoreHandle) -> Option<PendingMandatory> {
+    let now = unix_now();
+    let current = app.package_info().version.to_string();
+    let stored = core.pending_mandatory();
+    let live = fresh_pending(now, stored.clone())
+        .filter(|pending| !pending_is_installed(&current, pending));
+    if live.is_none() && stored.is_some() {
+        if let Err(error) = core.set_pending_mandatory(None) {
+            log::warn!("could not drop the obsolete mandatory update record: {error}");
+        }
+    }
+    live
+}
+
+/// The mandatory release already seen, for the fail-open window (P40).
+///
+/// `None` once the record is seven days old or names the installed version. A
+/// failed check leaves the store alone, so the caller can ask the user instead
+/// of letting them in silently.
+#[must_use]
+pub fn pending_mandatory(app: &AppHandle, core: &CoreHandle) -> Option<PendingMandatory> {
+    live_pending(app, core)
 }
 
 /// Checks the configured source for a newer release.
+///
+/// A successful answer also updates the pending mandatory record (P40): a newer
+/// mandatory release is remembered, any other answer clears it. A failed check
+/// changes nothing.
 pub async fn check_for_update(
     app: &AppHandle,
-    settings: &ClientSettings,
+    core: &CoreHandle,
 ) -> Result<UpdateCheck, CoreError> {
+    let settings = core.settings();
     let current_version = app.package_info().version.to_string();
     let environment = std::env::var(SOURCE_ENV).ok();
     let raw = effective_source(settings.update_source.as_deref(), environment.as_deref());
@@ -258,23 +372,29 @@ pub async fn check_for_update(
         UpdateSource::Url(url) => check_url(app, url.clone()).await?,
         UpdateSource::Directory(directory) => check_directory(app, directory.clone())?,
     };
+    let available = update.as_ref().map(|update| UpdateInfo {
+        current_version: update.current_version.clone(),
+        version: update.version.clone(),
+        notes: update.body.clone(),
+        // Keep the manifest's RFC 3339 string; `OffsetDateTime`'s Display
+        // is not understood by JavaScript's Date parser.
+        date: update
+            .raw_json
+            .get("pub_date")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        mandatory: manifest_mandatory(&update.raw_json),
+        source: described.clone(),
+    });
+    let pending = pending_after(unix_now(), available.as_ref());
+    if let Err(error) = core.set_pending_mandatory(pending) {
+        log::warn!("could not remember the mandatory update: {error}");
+    }
     Ok(UpdateCheck {
         configured: true,
-        source: Some(described.clone()),
+        source: Some(described),
         current_version,
-        available: update.as_ref().map(|update| UpdateInfo {
-            current_version: update.current_version.clone(),
-            version: update.version.clone(),
-            notes: update.body.clone(),
-            // Keep the manifest's RFC 3339 string; `OffsetDateTime`'s Display
-            // is not understood by JavaScript's Date parser.
-            date: update
-                .raw_json
-                .get("pub_date")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-            source: described,
-        }),
+        available,
     })
 }
 
@@ -282,8 +402,12 @@ pub async fn check_for_update(
 ///
 /// The caller must have shown the version to the user first. On Windows the
 /// plugin starts the NSIS installer and exits the process; the installer
-/// restarts the client when it finishes.
-pub async fn install_update(app: &AppHandle, settings: &ClientSettings) -> Result<(), CoreError> {
+/// restarts the client when it finishes. The pending mandatory record is
+/// cleared after a successful install; on Windows the installer exits the
+/// process first, so the next launch also ignores a record that names the
+/// version it is running (P40).
+pub async fn install_update(app: &AppHandle, core: &CoreHandle) -> Result<(), CoreError> {
+    let settings = core.settings();
     let environment = std::env::var(SOURCE_ENV).ok();
     let raw = effective_source(settings.update_source.as_deref(), environment.as_deref());
     let source = resolve_source(&raw)
@@ -326,6 +450,9 @@ pub async fn install_update(app: &AppHandle, settings: &ClientSettings) -> Resul
             emit_progress(app, bytes.len() as u64, Some(size));
             update.install(bytes).map_err(updater_error)?;
         }
+    }
+    if let Err(error) = core.set_pending_mandatory(None) {
+        log::warn!("could not clear the mandatory update record: {error}");
     }
     Ok(())
 }
@@ -664,6 +791,126 @@ mod tests {
         // A day old or older: check again.
         assert!(needs_check(now, Some(now - CHECK_INTERVAL_SECONDS)));
         assert!(needs_check(now, Some(now - CHECK_INTERVAL_SECONDS - 60)));
+    }
+
+    #[test]
+    fn only_a_json_true_makes_a_release_mandatory() {
+        assert!(manifest_mandatory(
+            &serde_json::json!({ "mandatory": true })
+        ));
+        assert!(!manifest_mandatory(
+            &serde_json::json!({ "mandatory": false })
+        ));
+        // A manifest written before P40 has no flag at all.
+        assert!(!manifest_mandatory(
+            &serde_json::json!({ "version": "0.6.0" })
+        ));
+        // Anything but a boolean is not a requirement.
+        assert!(!manifest_mandatory(
+            &serde_json::json!({ "mandatory": "true" })
+        ));
+        assert!(!manifest_mandatory(&serde_json::json!({ "mandatory": 1 })));
+        assert!(!manifest_mandatory(
+            &serde_json::json!({ "mandatory": null })
+        ));
+        assert!(!manifest_mandatory(&serde_json::json!(null)));
+    }
+
+    #[test]
+    fn a_mandatory_release_is_recorded_and_every_other_answer_clears_it() {
+        let now = 1_800_000_000;
+        let info = |version: &str, mandatory: bool| UpdateInfo {
+            current_version: "0.5.0".to_owned(),
+            version: version.to_owned(),
+            notes: None,
+            date: None,
+            mandatory,
+            source: "https://updates.example/latest.json".to_owned(),
+        };
+
+        let pending = pending_after(now, Some(&info("0.6.0", true))).expect("recorded");
+        assert_eq!(pending.version, "0.6.0");
+        assert_eq!(pending.seen_at, now);
+
+        // Optional release, or a source that offers nothing: nothing blocks.
+        assert_eq!(pending_after(now, Some(&info("0.6.0", false))), None);
+        assert_eq!(pending_after(now, None), None);
+
+        // The plugin never offers an equal or older version, so a mandatory
+        // flag on one cannot create a record.
+        assert!(!is_newer("0.6.0", "0.6.0").expect("same version"));
+        assert!(!is_newer("0.6.0", "0.5.9").expect("older version"));
+    }
+
+    #[test]
+    fn a_pending_record_for_the_running_version_is_not_a_requirement() {
+        let record = |version: &str| PendingMandatory {
+            version: version.to_owned(),
+            seen_at: 1_800_000_000,
+        };
+
+        // The installer restarts the client before the record is cleared; the
+        // new version must not ask about itself (P40).
+        assert!(pending_is_installed("0.6.0", &record("0.6.0")));
+        assert!(pending_is_installed("v0.6.0", &record("0.6.0")));
+        assert!(pending_is_installed("0.6.0", &record(" v0.6.0 ")));
+        assert!(!pending_is_installed("0.5.0", &record("0.6.0")));
+        assert!(!pending_is_installed("0.6.1", &record("0.6.0")));
+    }
+
+    #[test]
+    fn a_pending_mandatory_release_expires_after_seven_days() {
+        let now = 1_800_000_000;
+        let record = |seen_at: u64| PendingMandatory {
+            version: "0.6.0".to_owned(),
+            seen_at,
+        };
+
+        assert!(pending_is_fresh(now, &record(now)));
+        assert!(pending_is_fresh(
+            now,
+            &record(now - PENDING_MANDATORY_TTL_SECONDS + 1)
+        ));
+        assert!(!pending_is_fresh(
+            now,
+            &record(now - PENDING_MANDATORY_TTL_SECONDS)
+        ));
+        assert!(!pending_is_fresh(
+            now,
+            &record(now - PENDING_MANDATORY_TTL_SECONDS - 60)
+        ));
+        // The clock moved back: the requirement is kept, not dropped.
+        assert!(pending_is_fresh(now, &record(now + 60)));
+
+        assert_eq!(fresh_pending(now, Some(record(now))), Some(record(now)));
+        assert_eq!(
+            fresh_pending(now, Some(record(now - PENDING_MANDATORY_TTL_SECONDS))),
+            None
+        );
+        assert_eq!(fresh_pending(now, None), None);
+    }
+
+    #[test]
+    fn a_pending_mandatory_release_bypasses_the_daily_throttle() {
+        let now = 1_800_000_000;
+        let fresh = PendingMandatory {
+            version: "0.6.0".to_owned(),
+            seen_at: now,
+        };
+        let expired = PendingMandatory {
+            version: "0.6.0".to_owned(),
+            seen_at: now - PENDING_MANDATORY_TTL_SECONDS,
+        };
+
+        // A check a minute ago: normally throttled, but a fresh mandatory
+        // release is checked on every launch.
+        assert!(!needs_check(now, Some(now - 60)));
+        assert!(check_allowed(now, Some(now - 60), Some(&fresh)));
+        // Without a record, or with an expired one, the daily rule stands.
+        assert!(!check_allowed(now, Some(now - 60), None));
+        assert!(!check_allowed(now, Some(now - 60), Some(&expired)));
+        // A check that never happened still runs.
+        assert!(check_allowed(now, None, None));
     }
 
     #[test]

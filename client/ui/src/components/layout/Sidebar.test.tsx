@@ -95,6 +95,9 @@ describe("Sidebar", () => {
 
     expect(screen.getByTestId("voice-controls")).toBeInTheDocument();
     expect(screen.getByTestId("control-mic")).toBeInTheDocument();
+    expect(screen.getByTestId("control-share")).toBeInTheDocument();
+    expect(screen.getByTestId("control-sound-settings")).toBeInTheDocument();
+    expect(screen.queryByTestId("control-mic-test")).toBeNull();
     expect(screen.getByTestId("control-leave")).toBeInTheDocument();
     expect(screen.queryByTestId("invite-open")).toBeNull();
     expect(screen.getByTestId("open-palette")).toBeInTheDocument();

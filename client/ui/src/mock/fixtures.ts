@@ -416,6 +416,7 @@ export const fixtureSettings: ClientSettings = {
   plugins: { newYear: "absent" },
   updateSource: null,
   lastUpdateCheck: null,
+  pendingMandatory: null,
   autostart: false,
   voice: {
     inputDevice: null,

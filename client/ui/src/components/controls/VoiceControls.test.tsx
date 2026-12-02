@@ -10,6 +10,7 @@ import { fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore, useVoiceStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useStreamStore } from "@/store/streamStore";
 
 import { VoiceControls } from "./VoiceControls";
 
@@ -99,8 +100,18 @@ describe("VoiceControls", () => {
     cleanup();
     leaveVoiceChannel.mockClear();
     await i18n.changeLanguage("ru");
-    useAppStore.setState({ selectedChannelId: 1 });
+    useAppStore.setState({
+      selectedChannelId: 1,
+      streamDialogOpen: false,
+      settingsOpen: false,
+      settingsSection: "general",
+    });
     useSettingsStore.setState({ settings: null, loaded: true, error: null });
+    const stream = useStreamStore.getState();
+    useStreamStore.setState({
+      local: { ...stream.local, streaming: false },
+      stop: vi.fn(async () => {}),
+    });
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -117,7 +128,7 @@ describe("VoiceControls", () => {
     expect(toggle.mock.calls).toEqual([["deafen"], ["mute"]]);
   });
 
-  it("keeps microphone, mode, monitoring, sound and leave in one labelled row", () => {
+  it("keeps microphone, mode, sound, screen, sound settings and leave in one labelled row", () => {
     prepare();
     renderControls();
 
@@ -130,21 +141,73 @@ describe("VoiceControls", () => {
     expect(screen.getByTestId("control-gate")).toHaveAccessibleName(
       "По голосу",
     );
-    expect(screen.getByTestId("control-mic-test")).toHaveAccessibleName(
-      "Прослушать себя",
-    );
     expect(screen.getByTestId("control-sound")).toHaveAccessibleName(
       "Выключить звук",
     );
+    expect(screen.getByTestId("control-share")).toHaveAccessibleName(
+      "Показать экран",
+    );
+    expect(screen.getByTestId("control-sound-settings")).toHaveAccessibleName(
+      "Настройки звука",
+    );
+    expect(screen.queryByTestId("control-mic-test")).toBeNull();
 
-    // P33: leaving is the fifth control of the row, not a strip below it.
+    // P38: five 32 px controls, a divider and leave at the row's right edge.
     const row = screen.getByTestId("voice-control-row");
+    expect(Array.from(row.children).map((child) => child.getAttribute("data-testid"))).toEqual([
+      "control-mic",
+      "control-gate",
+      "control-sound",
+      "control-share",
+      "control-sound-settings",
+      "voice-divider",
+      "control-leave",
+    ]);
     const leave = screen.getByTestId("control-leave");
     expect(row).toContainElement(leave);
     expect(leave).toHaveAccessibleName("Покинуть голосовой канал «Общий»");
     expect(leave).toHaveClass("size-8");
+    expect(leave).toHaveClass("ml-auto");
     expect(leave).toHaveClass("text-danger");
     expect(leave).not.toHaveAttribute("aria-pressed");
+  });
+
+  it("opens sound settings on the voice section", async () => {
+    prepare();
+    renderControls();
+
+    await userEvent.click(screen.getByTestId("control-sound-settings"));
+
+    expect(useAppStore.getState().settingsOpen).toBe(true);
+    expect(useAppStore.getState().settingsSection).toBe("voice");
+  });
+
+  it("opens the screen dialog from the bar", async () => {
+    prepare();
+    renderControls();
+
+    await userEvent.click(screen.getByTestId("control-share"));
+
+    expect(useAppStore.getState().streamDialogOpen).toBe(true);
+  });
+
+  it("stops an active screen share from the same button", async () => {
+    const stop = vi.fn(async () => {});
+    useStreamStore.setState({
+      local: { ...useStreamStore.getState().local, streaming: true },
+      stop,
+    });
+    prepare();
+    renderControls();
+
+    const share = screen.getByTestId("control-share");
+    expect(share).toHaveAccessibleName("Остановить показ экрана");
+    expect(share).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(share);
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().streamDialogOpen).toBe(false);
   });
 
   it("names leaving the voice channel and uses the actual channel", async () => {
@@ -160,11 +223,13 @@ describe("VoiceControls", () => {
     expect(leaveVoiceChannel).toHaveBeenCalledTimes(1);
   });
 
-  it("shows no leave action and a plain state when not in a voice channel", () => {
+  it("shows no leave or divider and disables sharing outside a voice channel", () => {
     prepare({ channelId: 0, voice: voiceState({ channelId: 0 }) });
     renderControls();
 
     expect(screen.queryByTestId("control-leave")).toBeNull();
+    expect(screen.queryByTestId("voice-divider")).toBeNull();
+    expect(screen.getByTestId("control-share")).toBeDisabled();
     expect(screen.getByTestId("voice-idle")).toHaveTextContent("Не в канале");
   });
 
@@ -209,6 +274,7 @@ describe("VoiceControls", () => {
     expect(screen.getByTestId("control-leave")).toBeInTheDocument();
     expect(screen.getByTestId("control-mic")).toBeDisabled();
     expect(screen.getByTestId("control-sound")).toBeDisabled();
+    expect(screen.getByTestId("control-share")).toBeDisabled();
   });
 
   it("offers three labelled transmission modes and shows the PTT binding", async () => {

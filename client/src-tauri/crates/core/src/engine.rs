@@ -34,8 +34,8 @@ use crate::proto;
 use crate::protocol::{self, HelloParams, Incoming, Session};
 use crate::proxy::ChatProxy;
 use crate::settings::{
-    ClientSettings, CustomSound, ParticipantSettings, ProfileView, SettingsStore, SoundEvent,
-    VoicePreferences,
+    ClientSettings, CustomSound, ParticipantSettings, PendingMandatory, ProfileView, SettingsStore,
+    SoundEvent, VoicePreferences,
 };
 use crate::state::{BookmarkStore, StateStore};
 use crate::stream_proxy::StreamProxy;
@@ -929,6 +929,23 @@ impl CoreHandle {
         self.inner.settings.lock().set_last_update_check(seconds)
     }
 
+    /// The mandatory release seen last and not installed yet (P40).
+    #[must_use]
+    pub fn pending_mandatory(&self) -> Option<PendingMandatory> {
+        self.inner.settings.lock().pending_mandatory()
+    }
+
+    /// Stores or clears the pending mandatory record (P40).
+    ///
+    /// The shell calls this after a check and before an install; the record has
+    /// its own path because the settings UI may not drop it.
+    pub fn set_pending_mandatory(
+        &self,
+        pending: Option<PendingMandatory>,
+    ) -> Result<(), CoreError> {
+        self.inner.settings.lock().set_pending_mandatory(pending)
+    }
+
     /// Current persisted settings (stages 2.3.1 and 2.4).
     #[must_use]
     pub fn settings(&self) -> ClientSettings {
@@ -966,6 +983,9 @@ impl CoreHandle {
             // a full settings write from an older UI mirror must not clear it
             // and turn the daily check into one check per launch (P34).
             settings.last_update_check = store.last_update_check();
+            // The pending mandatory record has the same owner (P40): a stale UI
+            // mirror must not drop a required update either.
+            settings.pending_mandatory = store.pending_mandatory();
             store.replace(settings)?
         };
         // A write that arrived with a stale participant list must not leave the
@@ -1940,10 +1960,10 @@ impl Worker {
                             // A move of the caller changes the channel to rejoin
                             // after a reconnect. Moving to another channel keeps
                             // the old media alive until the new credentials
-                            // arrive: the voice engine connects to the new room
-                            // first and only then closes the old one (stage 2.3,
-                            // requirement 8). Leaving to no channel has no new
-                            // room, so the media goes away immediately.
+                            // arrive: the voice engine closes the old room and
+                            // then connects the new one (P40 A3, ADR 0048).
+                            // Leaving to no channel has no new room, so the
+                            // media goes away immediately.
                             if let StateDelta::UserMoved(moved) = &delta {
                                 if moved.user_id == self_id {
                                     self.inner
@@ -2378,9 +2398,9 @@ fn backoff(attempt: u32) -> Duration {
 /// Whether a self-move drops the media session immediately.
 ///
 /// A move to another channel keeps the current room until the new credentials
-/// arrive: the voice engine connects to the new room first and closes the old
-/// one afterwards. Reaching channel 0 means the caller is no longer in voice,
-/// so there is nothing to hand over.
+/// arrive: the voice engine closes the old room and connects to the new one
+/// afterwards, in that order (P40 A3, ADR 0048). Reaching channel 0 means the
+/// caller is no longer in voice, so there is nothing to hand over.
 fn media_is_cleared_on_move(to_channel_id: u64) -> bool {
     to_channel_id == 0
 }
@@ -2489,6 +2509,27 @@ mod tests {
         assert!(saved.autostart);
         assert_eq!(saved.last_update_check, Some(1_800_000_000));
         assert_eq!(core.settings().last_update_check, Some(1_800_000_000));
+    }
+
+    #[test]
+    fn the_pending_mandatory_record_survives_a_stale_settings_write() {
+        let (core, _dir) = test_core();
+        let pending = PendingMandatory {
+            version: "0.6.0".to_owned(),
+            seen_at: 1_800_000_000,
+        };
+        core.set_pending_mandatory(Some(pending.clone()))
+            .expect("record");
+
+        // A stale UI mirror could drop the record and let the user past a
+        // required update; the shell owns the value (P40).
+        let mut settings = core.settings();
+        settings.pending_mandatory = None;
+        settings.autostart = false;
+        let saved = core.update_settings(settings).expect("save");
+
+        assert_eq!(saved.pending_mandatory, Some(pending.clone()));
+        assert_eq!(core.pending_mandatory(), Some(pending));
     }
 
     #[test]

@@ -138,10 +138,15 @@ func TestMediaFailuresNeverLeakKey(t *testing.T) {
 func TestErrorsAndFormattedKeysDoNotCarrySecrets(t *testing.T) {
 	key := testKey(t)
 	for _, err := range []error{
-		NotConfigured, KeyRejected, RateLimited, Network, Timeout, Unavailable, BadMedia,
+		NotConfigured, KeyRejected, RateLimited, Network, Timeout, Unavailable, BadMedia, TooLarge,
+		reasonError{err: Unavailable, reason: reasonStatus4xx},
+		reasonError{err: Unavailable, reason: reasonStatus5xx},
+		reasonError{err: RateLimited, reason: reasonRateLimited},
+		reasonError{err: RateLimited, reason: reasonCooldown},
 		ErrInvalidKey, ErrInvalidRequest, ErrUnknownMedia, ErrManagedByEnv,
 	} {
 		assertNoKey(t, "error", err, key)
+		assertNoRequestDetail(t, "error", err, key)
 	}
 	// A context cancellation stops the flight group without embedding any
 	// request detail in the returned error.
@@ -166,5 +171,65 @@ func assertNoKey(t *testing.T, label string, value any, key Key) {
 	}
 	if formatted := fmt.Sprintf("%#v", value); strings.Contains(formatted, key.Reveal()) {
 		t.Fatalf("%s leaked the key with %%#v", label)
+	}
+}
+
+func TestFailuresNeverCarryURLsQueriesOrKeys(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	key := testKey(t)
+	big := make([]byte, MaxGIFBytes+1)
+	copy(big, "GIF89a")
+	var base string
+	server := recordedServer(t, &recorder{}, func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v2/search":
+			serveJSON(writer)
+			writeBody(t, writer, []byte(fmt.Sprintf(
+				`{"results":[{"id":"one","media_formats":{"gif":{"url":%q}}}]}`,
+				base+"/media/one.gif?pt=provider-secret",
+			)))
+		case "/media/one.gif":
+			writeBody(t, writer, big)
+		default:
+			http.NotFound(writer, request)
+		}
+	})
+	base = server.URL
+	defer server.Close()
+	service := newTestService(t, server, func(cfg *Config) {
+		cfg.Logger = logger
+	})
+
+	page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if _, err := service.Media(t.Context(), page.Items[0].ID); !errors.Is(err, TooLarge) {
+		t.Fatalf("Media = %v, want TooLarge", err)
+	}
+	failures := service.Failures()
+	if failures[reasonTooLarge] != 1 {
+		t.Fatalf("failures[too_large] = %d, want 1: %v", failures[reasonTooLarge], failures)
+	}
+	assertNoRequestDetail(t, "failures", failures, key)
+	assertNoRequestDetail(t, "logs", logs.String(), key)
+	if logs.Len() == 0 {
+		t.Fatal("no failure was logged; the log leak check proved nothing")
+	}
+}
+
+// assertNoRequestDetail checks the closed error and counter vocabulary for the
+// provider request itself: no scheme, no query marker and no key.
+func assertNoRequestDetail(t *testing.T, label string, value any, key Key) {
+	t.Helper()
+	text := fmt.Sprintf("%v|%+v|%#v", value, value, value)
+	for _, fragment := range []string{"https://", "?pt=", "provider-secret", key.Reveal()} {
+		if fragment == "" {
+			continue
+		}
+		if strings.Contains(text, fragment) {
+			t.Fatalf("%s leaked %q: %s", label, fragment, text)
+		}
 	}
 }

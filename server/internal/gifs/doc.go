@@ -47,7 +47,14 @@
 //
 // Response and media objects are described on
 // docs.klipy.com/migrate-from-tenor/response-objects; unknown fields are
-// ignored and an item without `gif` or `mediumgif` is skipped. Media URLs are
+// ignored and an item without `gif` or `mediumgif` is skipped. The shared file
+// is the first allowed format of `mediumgif`, then `gif`: `mediumgif` is the
+// smaller of the two, so it travels as an ordinary attachment more often, and
+// `gif` remains the fallback when the provider omits it or points it at a host
+// this server does not fetch. A disallowed host drops that format, not the
+// item, when the other format is allowed. Nothing is transcoded or resized;
+// the preview stays the provider's small format and falls back to the shared
+// file with the 8 MiB GIF limit. Media URLs are
 // minted by the provider and served from api.klipy.com or a klipy.com
 // subdomain; the apex klipy.com is not accepted.
 //

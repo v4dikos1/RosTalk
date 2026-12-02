@@ -255,8 +255,9 @@ export interface ChatProxyView {
 }
 
 /**
- * Public GIF failure categories (P36, ADR 0042). The UI maps them to localised
- * text; they never carry a URL, a provider body or any part of the key.
+ * Public GIF failure categories (ADR 0042, ADR 0044). The UI maps them to
+ * localised text; they never carry a URL, a provider body or any part of the
+ * key. `tooLarge` and `expired` come from the media route's closed set.
  */
 export type GifError =
   | "notConfigured"
@@ -265,7 +266,9 @@ export type GifError =
   | "network"
   | "timeout"
   | "unavailable"
-  | "badMedia";
+  | "badMedia"
+  | "tooLarge"
+  | "expired";
 
 /** One search result as the interface sees it: opaque media ids, never URLs. */
 export interface GifItem {
@@ -718,6 +721,11 @@ export interface ClientSettings {
    * before the request, so an offline start is not retried on every launch.
    */
   lastUpdateCheck: number | null;
+  /**
+   * A mandatory release the client has seen and not installed yet (P40).
+   * `null` after seven days or a successful install.
+   */
+  pendingMandatory: PendingMandatory | null;
   /** Start at Windows logon, minimized to the tray. */
   autostart: boolean;
   voice: VoiceSettings;
@@ -730,8 +738,20 @@ export interface UpdateInfo {
   version: string;
   notes: string | null;
   date: string | null;
+  /**
+   * The manifest requires this release (P40). The main window then asks for
+   * the update and offers only "Обновить" or quitting.
+   */
+  mandatory: boolean;
   /** Source description without credentials or query strings. */
   source: string;
+}
+
+/** A mandatory release the client has seen but not installed yet (P40). */
+export interface PendingMandatory {
+  version: string;
+  /** Unix seconds when the release was first seen as mandatory. */
+  seenAt: number;
 }
 
 /** Result of a manual update check. */
@@ -755,6 +775,27 @@ export type MediaPhase =
   | "connected"
   | "reconnecting"
   | "failed";
+
+/** Closed cause of a media problem, shown next to the phase. */
+export type MediaIssueKind =
+  | "unreachable"
+  | "timeout"
+  | "certificateChanged"
+  | "rejected"
+  | "removed"
+  | "sessionElsewhere"
+  | "unknown";
+
+/** One media problem reported by the engine. */
+export interface MediaIssue {
+  kind: MediaIssueKind;
+  /** Consecutive failed attempt that produced this issue, starting at 1. */
+  attempt: number;
+  /** Attempts after which the engine stops retrying. */
+  maxAttempts: number;
+  /** Milliseconds until the next attempt, `null` when the engine gave up. */
+  retryInMs: number | null;
+}
 
 /** How the microphone decides whether to transmit (engine type). */
 export type GateMode =
@@ -886,6 +927,11 @@ export interface VoiceState {
   channelMute: number[];
   inputDevice: string | null;
   outputDevice: string | null;
+  /**
+   * Why the media connection is down: closed kind, attempt number and the
+   * time to the next try. `null` while connecting or connected.
+   */
+  mediaIssue?: MediaIssue | null;
   error: string | null;
 }
 
@@ -1099,11 +1145,18 @@ export interface CoreApi {
   /** Checks the configured source for a newer signed release. */
   checkForUpdate(): Promise<UpdateCheck>;
   /**
-   * The automatic startup check (P34): at most once per 24 hours, stamped
-   * before the request. Returns the newer release, if any; errors are for the
-   * log only and the caller stays silent. The manual check is not throttled.
+   * The automatic startup check (P34, P40): at most once per 24 hours, stamped
+   * before the request, except while a mandatory release is pending. Returns
+   * the newer release, if any; errors are for the log only and the caller stays
+   * silent. The manual check is not throttled.
    */
   maybeCheckForUpdate(): Promise<UpdateInfo | null>;
+  /**
+   * The mandatory release already seen and not installed yet (P40). Lets the
+   * startup window ask instead of silently letting the user in when the source
+   * cannot be read. `null` after seven days or a successful install.
+   */
+  pendingMandatoryUpdate(): Promise<PendingMandatory | null>;
   /**
    * Downloads, verifies and installs the announced release. The client exits
    * on Windows and the installer restarts it; call only after the user agrees.

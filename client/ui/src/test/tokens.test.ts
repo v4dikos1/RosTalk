@@ -291,23 +291,71 @@ describe("design tokens", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps the new-year plugin independent of the preset tokens", () => {
-    // The plugin paints with its own fixed colours; only the interface scale
-    // is shared. If it started reading --background or --foreground, a preset
-    // could restyle the game and the static-theme promise would break.
+  it("keeps the new-year window on the product tokens", () => {
+    // P42: the game window forces data-preset="rostalk" and paints its chrome
+    // with the warm graphite product tokens (surface steps, lines, text,
+    // accent), so the window reads as part of the app. The list is explicit:
+    // a preset-only token such as --background or --chrome must stay out, or
+    // a preset swap could restyle the game and break the static-theme promise.
+    // The scene keeps its own fixed colours; --fixed-scale is the interface
+    // scale every dialog shares.
+    const allowed = new Set([
+      "--fixed-scale",
+      "--surface",
+      "--surface-raised",
+      "--surface-hover",
+      "--surface-active",
+      "--border",
+      "--border-strong",
+      "--foreground",
+      "--muted-foreground",
+      "--faint-foreground",
+      "--accent",
+      "--danger",
+      "--ui-radius-sm",
+      "--ui-radius-lg",
+      "--ui-radius-xs",
+    ]);
     const files = [
       "src/features/new-year/game.css",
       "src/features/new-year/editor.css",
       "src/features/new-year/reel.css",
       "src/features/new-year/art/scene.css",
     ];
-    const shared = new Set<string>();
+    const foreign: string[] = [];
     for (const file of files) {
       const source = readFileSync(path.resolve(process.cwd(), file), "utf8");
       for (const match of source.matchAll(/var\((--[a-z0-9-]+)/g)) {
-        shared.add(match[1] as string);
+        const name = match[1] as string;
+        if (!allowed.has(name)) {
+          foreign.push(`${file}: ${name}`);
+        }
       }
     }
-    expect([...shared]).toEqual(["--fixed-scale"]);
+    expect(foreign).toEqual([]);
+  });
+
+  it("keeps the new-year styles free of decorative slop", () => {
+    // The redesign removed the decorated look: no gradients, no uppercase
+    // tracked labels, no Georgia, no letter-spacing. Painted colours inside
+    // the drawings and the five rarity inks stay (they are colours, not
+    // decoration).
+    const files = [
+      "src/features/new-year/game.css",
+      "src/features/new-year/editor.css",
+      "src/features/new-year/reel.css",
+      "src/features/new-year/art/scene.css",
+    ];
+    const offenders: string[] = [];
+    for (const file of files) {
+      readFileSync(path.resolve(process.cwd(), file), "utf8")
+        .split("\n")
+        .forEach((line, index) => {
+          if (/gradient|uppercase|georgia|letter-spacing/i.test(line)) {
+            offenders.push(`${file}:${index + 1}`);
+          }
+        });
+    }
+    expect(offenders).toEqual([]);
   });
 });

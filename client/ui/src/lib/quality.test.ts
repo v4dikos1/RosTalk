@@ -33,6 +33,7 @@ function stats(patch: Partial<VoiceStats> = {}): VoiceStats {
 
 const inVoice = {
   connection: "connected" as const,
+  media: "connected" as const,
   voiceChannelId: 7,
 };
 
@@ -41,6 +42,7 @@ describe("qualityFor", () => {
     expect(
       qualityFor({
         connection: null,
+        media: null,
         voiceChannelId: 0,
         stats: null,
         previous: null,
@@ -49,6 +51,7 @@ describe("qualityFor", () => {
     expect(
       qualityFor({
         connection: "disconnected",
+        media: "idle",
         voiceChannelId: 0,
         stats: null,
         previous: null,
@@ -61,6 +64,7 @@ describe("qualityFor", () => {
       expect(
         qualityFor({
           connection,
+          media: "idle",
           voiceChannelId: 0,
           stats: null,
           previous: null,
@@ -69,10 +73,36 @@ describe("qualityFor", () => {
     }
   });
 
+  it("follows the media phase even while the control plane is up", () => {
+    // A dead room is offline: a green bar would claim a working call.
+    expect(
+      qualityFor({ ...inVoice, media: "failed", stats: stats(), previous: null }),
+    ).toBe("offline");
+    for (const media of ["connecting", "reconnecting"] as const) {
+      expect(
+        qualityFor({ ...inVoice, media, stats: stats(), previous: null }),
+      ).toBe("fair");
+    }
+    // The mirror says the user is in a channel, the engine holds no room yet.
+    expect(
+      qualityFor({
+        ...inVoice,
+        media: "idle",
+        stats: stats(),
+        previous: null,
+      }),
+    ).toBe("fair");
+    // The same clean metrics stay top-bucket while the room is really up.
+    expect(
+      qualityFor({ ...inVoice, stats: stats(), previous: null }),
+    ).toBe("excellent");
+  });
+
   it("says online outside a voice channel, even with stale voice stats", () => {
     expect(
       qualityFor({
         connection: "connected",
+        media: "idle",
         voiceChannelId: 0,
         stats: stats({ packetLossPercent: 40, jitterMs: 200 }),
         previous: null,

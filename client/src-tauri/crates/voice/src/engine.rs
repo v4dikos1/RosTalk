@@ -4,20 +4,21 @@
 //! core, publishes one microphone track, subscribes to remote microphone
 //! tracks, and reports state, levels and statistics to the UI.
 //!
-//! Design constraints (stage 2.3):
+//! Design constraints (stage 2.3, P40):
 //! - the participant identity comes from the server; the engine never invents
 //!   one;
 //! - tokens are renewed by the core with `RequestMediaCredentials`; a renewal
 //!   does not reconnect the room;
-//! - a new channel is connected before the old room is closed, and the switch
-//!   time is logged;
+//! - at most one room exists at a time: the old room is closed before the new
+//!   one is connected, the last credentials win, and `media_session` decides
+//!   the order (P40 A3, ADR 0011/0048);
 //! - `SetCanPublish(false)` stops publishing and is reported; the engine never
 //!   works around it;
 //! - after the control connection drops, the core clears the credentials and
 //!   re-joins on reconnect, so the engine joins the room anew and republishes.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -25,11 +26,11 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
-    LocalAudioTrack, LocalTrack, LocalTrackPublication, Room, RoomEvent, RoomOptions, TrackSid,
-    TrackSource,
+    LocalAudioTrack, LocalTrack, LocalTrackPublication, RemoteTrackPublication, Room, RoomEvent,
+    RoomOptions, TrackSid, TrackSource,
 };
 use livekit::rtc_engine::SessionStats;
-use livekit::track::RemoteTrack;
+use livekit::track::{RemoteAudioTrack, RemoteTrack};
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
@@ -46,6 +47,8 @@ use crate::error::VoiceError;
 use crate::frame::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::gate::GateMode;
 use crate::loopback::{self, CaptureSource, StreamAudioSupport, StreamCapture, STREAM_CHANNELS};
+use crate::media_retry::{classify, classify_disconnect, MediaIssue, MediaIssueKind, MediaTuning};
+use crate::media_session::{Action, Input, LostReason, MediaSession, Target};
 use crate::mixer::{Mixer, TrackLevel, TrackPublisher};
 use crate::pipeline::{
     AudioConfig, AudioRuntime, MixerUpdate, SharedAudio, StallWatch, StreamSide, TestAudioConfig,
@@ -58,6 +61,9 @@ use crate::stream_audio::{
     mixer_key, stream_publisher_loop, user_id_of, StreamAudioState, StreamCaptureState,
     STREAM_AUDIO_BITRATE,
 };
+use crate::subscriptions::{
+    plan_sweep, Backoff, MicPub, Source as MicSource, Status as MicStatus, SweepAction,
+};
 
 /// How often levels are reported to the UI (at most ten times a second).
 const LEVEL_INTERVAL: Duration = Duration::from_millis(100);
@@ -65,10 +71,12 @@ const LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the engine checks stream errors and publish permissions.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
+/// How often the heartbeat re-checks remote microphone subscriptions: a lost
+/// event is repaired within a few seconds without asking the SFU every tick
+/// (P40 A4).
+const SUBSCRIPTION_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 /// Device polling interval; cpal 0.18 has no device-changed callback.
 const DEVICE_INTERVAL: Duration = Duration::from_secs(2);
-/// Delay before retrying a failed room connection.
-const MEDIA_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Delay before retrying a failed local publication. A transient
 /// `publish_track` error must not look like a server-side ban.
 const PUBLISH_RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -243,6 +251,9 @@ pub struct VoiceState {
     pub input_device: Option<String>,
     /// Opened output device id.
     pub output_device: Option<String>,
+    /// Why the media connection is down (P40 A2): closed kind, attempt number
+    /// and the time to the next try. `None` while connecting or connected.
+    pub media_issue: Option<MediaIssue>,
     /// Token-free error text.
     pub error: Option<String>,
 }
@@ -263,6 +274,7 @@ impl Default for VoiceState {
             channel_mute: Vec::new(),
             input_device: None,
             output_device: None,
+            media_issue: None,
             error: None,
         }
     }
@@ -323,6 +335,8 @@ pub struct VoiceConfig {
     pub output_volume: f32,
     /// Level the loudness of incoming voices (stage P17).
     pub level_voices: bool,
+    /// Timeouts and the retry policy of the media connection (P40 A2).
+    pub media: MediaTuning,
     /// Test backends; honoured only with the `test-audio` feature.
     pub test: Option<TestAudioConfig>,
 }
@@ -339,6 +353,7 @@ impl Default for VoiceConfig {
             sounds: SoundSettings::default(),
             output_volume: 1.0,
             level_voices: false,
+            media: MediaTuning::default(),
             test: None,
         }
     }
@@ -734,6 +749,7 @@ pub fn start(
     let capture_source = capture_source(&config);
     let stream_audio = Arc::new(RwLock::new(StreamAudioState::default()));
     let ptt_request = PttRequest::default();
+    let media = MediaSession::new(&config.media);
 
     let handle = VoiceHandle {
         commands,
@@ -766,10 +782,12 @@ pub fn start(
         publisher: None,
         stats: StatsCollector::default(),
         last_counters: AudioCounters::default(),
-        reconnect_at: None,
         publish_retry_at: None,
         audio_retry_at: None,
         stream_error_policy: StreamErrorPolicy::default(),
+        media,
+        deferred: VecDeque::new(),
+        last_channel: 0,
         last_error: None,
         capture_source,
         stream_audio,
@@ -780,6 +798,8 @@ pub fn start(
         stream_gains: HashMap::new(),
         stream_tracks: HashMap::new(),
         connection_lost: false,
+        subscription_backoff: Backoff::new(),
+        last_subscription_sweep: None,
         last_ptt_down: false,
         ptt_request,
         custom_sounds: std::array::from_fn(|_| None),
@@ -919,13 +939,19 @@ struct Engine {
     stats: StatsCollector,
     /// Last counters reported, for logging only changes.
     last_counters: AudioCounters,
-    reconnect_at: Option<Instant>,
     /// Earliest retry of a failed local publication.
     publish_retry_at: Option<Instant>,
     /// Earliest retry of a failed audio-pipeline rebuild.
     audio_retry_at: Option<Instant>,
     /// Rate limit and backoff for rebuilds caused by cpal stream errors.
     stream_error_policy: StreamErrorPolicy,
+    /// One room at a time, close then connect, last credentials win (P40 A3).
+    media: MediaSession,
+    /// Commands that arrived while `Room::connect` was awaited; they are applied
+    /// in arrival order once the room is up or the attempt was cancelled.
+    deferred: VecDeque<Command>,
+    /// Channel of the last room that came up, for the `join`/`rejoin`/`move` log.
+    last_channel: u64,
     last_error: Option<String>,
     /// Source of the own stream audio.
     capture_source: CaptureSource,
@@ -944,6 +970,11 @@ struct Engine {
     stream_tracks: HashMap<String, StreamTrack>,
     /// The media connection dropped and has not been restored yet.
     connection_lost: bool,
+    /// Spacing of subscription repairs per track sid (P40 A4).
+    subscription_backoff: Backoff,
+    /// Last subscription sweep, so the heartbeat runs it at most every
+    /// [`SUBSCRIPTION_SWEEP_INTERVAL`].
+    last_subscription_sweep: Option<Instant>,
     /// Last push-to-talk state, to sound the edge once (Raw Input repeats).
     last_ptt_down: bool,
     /// Latest press/release, recorded by the handle before the command queue.
@@ -969,6 +1000,14 @@ impl Engine {
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
+            // Commands that waited behind `Room::connect` are applied first, in
+            // the order they arrived (P40 A3).
+            while let Some(command) = self.deferred.pop_front() {
+                match command {
+                    Command::Shutdown => return self.finish().await,
+                    command => self.handle_command(command).await,
+                }
+            }
             tokio::select! {
                 command = self.commands.recv() => {
                     match command {
@@ -982,7 +1021,7 @@ impl Engine {
                         Some(event) => self.handle_room_event(event).await,
                         None => {
                             if self.room_events.is_some() {
-                                self.handle_room_lost().await;
+                                self.handle_room_lost(None).await;
                             }
                         }
                     }
@@ -994,6 +1033,11 @@ impl Engine {
             }
         }
 
+        self.finish().await;
+    }
+
+    /// Releases the room, the publisher and the audio tract at shutdown.
+    async fn finish(mut self) {
         self.stream_wanted = None;
         self.close_session(DisconnectReason::ClientInitiated).await;
         if let Some(sender) = &self.publisher {
@@ -1027,7 +1071,18 @@ impl Engine {
                 .read()
                 .map(|s| s.publish_allowed)
                 .unwrap_or(false),
-            channel_id: self.session.as_ref().map_or(0, |s| s.channel_id),
+            channel_id: self
+                .session
+                .as_ref()
+                .map(|session| session.channel_id)
+                // During a switch the target is shown, not 0: the room of the
+                // new channel is being opened (ADR 0011, P40 A3).
+                .or_else(|| self.media.target().map(|target| target.channel_id))
+                // A stopped scheduler has no target, but the session was
+                // removed from a real channel: keep it so the media issue can
+                // offer "Подключиться" for that channel (P40 B1).
+                .or_else(|| self.media.stopped().then_some(self.last_channel))
+                .unwrap_or(0),
             self_muted: self.shared.self_muted(),
             deafened: self.shared.deafened(),
             mic_test: self.shared.mic_test(),
@@ -1058,6 +1113,11 @@ impl Engine {
             output_device: audio
                 .and_then(|a| a.playback_device().map(str::to_owned))
                 .or_else(|| self.config.output_device.clone()),
+            media_issue: self
+                .state
+                .read()
+                .map(|s| s.media_issue.clone())
+                .unwrap_or(None),
             error: self.last_error.clone(),
         }
     }
@@ -1112,20 +1172,67 @@ impl Engine {
     /// track. `Mixer::insert_track` starts every track at 100 % / unmuted, and
     /// a channel switch or reconnect subscribes the same participants again.
     fn apply_track_settings(&self, identity: &str) {
+        for update in self.replay_updates(identity) {
+            self.update_audio(update);
+        }
+    }
+
+    /// The mixer updates that replay one participant's stored settings.
+    ///
+    /// The production half of [`Self::attach_remote_microphone`] and of the A4
+    /// regression: the test applies exactly this list through the playback
+    /// thread's own translation. A change that stops replaying the volume or
+    /// the mute therefore fails the test.
+    fn replay_updates(&self, identity: &str) -> Vec<MixerUpdate> {
         let (volume, muted) =
             replay_settings(&self.volumes, &self.mutes, &self.channel_mute, identity);
+        let mut updates = Vec::new();
         if let Some(volume) = volume {
-            self.update_audio(MixerUpdate::Volume {
+            updates.push(MixerUpdate::Volume {
                 identity: identity.to_owned(),
                 volume,
             });
         }
         if muted {
-            self.update_audio(MixerUpdate::Muted {
+            updates.push(MixerUpdate::Muted {
                 identity: identity.to_owned(),
                 muted: true,
             });
         }
+        updates
+    }
+
+    /// Subscribes one remote microphone: a mixer track, a receive task and the
+    /// stored volume and mutes of its participant.
+    ///
+    /// Called by `TrackSubscribed` and by the heartbeat sweep, which attaches a
+    /// track the SDK already holds when the event was lost (P40 A4). An
+    /// existing task of the same identity is replaced on purpose: one live
+    /// consumer per participant is the invariant, and `Mixer::create_track`
+    /// starts at 100 % / unmuted, so the stored settings are replayed here.
+    fn attach_remote_microphone(&mut self, identity: &str, audio: RemoteAudioTrack) {
+        self.remove_track(identity);
+        let key = identity.to_owned();
+        let (publisher, level, consumer) = Mixer::create_track(&key);
+        self.update_audio(MixerUpdate::Add {
+            identity: key.clone(),
+            consumer,
+            level: level.clone(),
+        });
+        let mut publisher: TrackPublisher = publisher;
+        // One WAV per subscribed track, before the mixer (stage 2.3.2a).
+        let mut rx_dump = self.audio.as_mut().and_then(AudioRuntime::dump_receiver);
+        let task = tokio::spawn(async move {
+            let mut stream = NativeAudioStream::new(audio.rtc_track(), SAMPLE_RATE as i32, 1);
+            while let Some(frame) = stream.next().await {
+                if let Some(tap) = rx_dump.as_mut() {
+                    tap.push(frame.data.as_ref());
+                }
+                publisher.push(frame.data.as_ref());
+            }
+        });
+        self.apply_track_settings(&key);
+        self.tracks.insert(key, TrackEntry { level, task });
     }
 
     async fn handle_command(&mut self, command: Command) {
@@ -1330,75 +1437,347 @@ impl Engine {
         }
     }
 
+    /// Applies a credentials change from the core.
+    ///
+    /// A renewal of the live session only replaces the token; everything else
+    /// is one decision for the scheduler (P40 A3).
     async fn apply_credentials(&mut self, update: MediaUpdate) {
+        if let MediaUpdate::Available(credentials) = &update {
+            let target = Target {
+                generation: credentials.generation,
+                channel_id: credentials.channel_id,
+            };
+            if self.media.holds(target) {
+                // Token renewal: keep the room and the publication. The new
+                // token is only needed for a future join. A room suspended for
+                // an audio rebuild is a renewal too: reopening it here would
+                // connect without audio (P40 M1).
+                log::info!(
+                    "media credentials renewed: channel_id={} generation={} reason=renew",
+                    credentials.channel_id,
+                    credentials.generation
+                );
+                self.credentials = Some(credentials.clone());
+                return;
+            }
+        }
+        let leaving = matches!(update, MediaUpdate::Unavailable { .. });
+        let input = match update {
+            MediaUpdate::Available(credentials) => {
+                self.credentials = Some(credentials.clone());
+                Input::Credentials {
+                    generation: credentials.generation,
+                    channel_id: credentials.channel_id,
+                }
+            }
+            MediaUpdate::Unavailable { channel_id } => Input::Unavailable { channel_id },
+        };
+        self.pump(input).await;
+        // `Unavailable` drops the token of the room that ended; a stale one for
+        // an older channel keeps the credentials of the new target.
+        if self.media.target().is_none() {
+            self.credentials = None;
+            // A leave with nothing left to connect (a stopped session, a
+            // failed attempt) ends the media state entirely; otherwise the
+            // stale failed phase and channel outlive the leave (P40 B2).
+            if leaving {
+                self.reset_after_leave();
+            }
+        }
+    }
+
+    /// Clears the media session after the user left: no target, no room, no
+    /// issue, Idle and channel 0.
+    ///
+    /// The microphone error of a missing tract is not a media error and stays
+    /// in `last_error`; a media cause was already cleared by `ClearIssue`
+    /// (P40 B2).
+    fn reset_after_leave(&mut self) {
+        self.stream_wanted = None;
+        self.connection_lost = false;
+        self.last_channel = 0;
+        self.mutate_state(|state| {
+            state.media = MediaPhase::Idle;
+            state.channel_id = 0;
+            state.publishing = false;
+            state.publish_allowed = false;
+            state.media_issue = None;
+        });
+    }
+
+    /// Records new credentials for the connect attempt; returns the scheduler
+    /// input that describes the change.
+    fn note_credentials(&mut self, update: MediaUpdate) -> Input {
         match update {
             MediaUpdate::Available(credentials) => {
-                if let Some(session) = &self.session {
-                    if session.generation == credentials.generation
-                        && session.channel_id == credentials.channel_id
-                    {
-                        // Token renewal: keep the room and the publication. The
-                        // new token is only needed for a future join.
-                        log::debug!("voice credentials renewed");
-                        self.credentials = Some(credentials);
-                        return;
-                    }
-                }
-                self.credentials = Some(credentials.clone());
-                self.connect_media(credentials).await;
+                let input = Input::Credentials {
+                    generation: credentials.generation,
+                    channel_id: credentials.channel_id,
+                };
+                self.credentials = Some(credentials);
+                input
             }
-            MediaUpdate::Unavailable { channel_id } => {
-                self.credentials = None;
-                // A stream belongs to the channel it was started in.
-                self.stream_wanted = None;
-                self.stream_error = None;
-                let matches = self
+            MediaUpdate::Unavailable { channel_id } => Input::Unavailable { channel_id },
+        }
+    }
+
+    /// Runs the actions of the scheduler until it has nothing left to do.
+    ///
+    /// `Connect` is the only action that waits; while it does, the command
+    /// queue is still read: new credentials cancel the attempt and win, and
+    /// every other command is deferred and applied in arrival order (P40 A3).
+    async fn pump(&mut self, input: Input) {
+        let mut next = Some(input);
+        while let Some(input) = next.take() {
+            let actions = self.media.event(input, Instant::now());
+            for action in actions {
+                if let Some(follow) = self.execute(action).await {
+                    // The state changed; the rest of the batch is stale.
+                    next = Some(follow);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Executes one scheduler action; returns the input the scheduler must see
+    /// next, if any.
+    async fn execute(&mut self, action: Action) -> Option<Input> {
+        match action {
+            Action::CloseCurrent => {
+                let leaving = self.media.target().is_none();
+                let previous = self
                     .session
                     .as_ref()
-                    .is_some_and(|session| channel_id == 0 || session.channel_id == channel_id);
-                if matches {
-                    self.close_session(DisconnectReason::ClientInitiated).await;
-                    self.reconnect_at = None;
-                    self.last_error = None;
+                    .map(|session| (session.channel_id, session.generation));
+                if leaving {
+                    // A stream belongs to the channel it was started in.
+                    self.stream_wanted = None;
+                    self.stream_error = None;
+                }
+                self.close_session(DisconnectReason::ClientInitiated).await;
+                if leaving {
+                    if let Some((channel_id, generation)) = previous {
+                        log::info!(
+                            "media left: channel_id={channel_id} generation={generation} reason=leave"
+                        );
+                    }
                     self.connection_lost = false;
-                    self.play_sound(EventSound::SelfLeave);
+                    self.last_error = None;
+                    self.last_channel = 0;
+                    self.credentials = None;
+                    if previous.is_some() {
+                        self.play_sound(EventSound::SelfLeave);
+                    }
+                    self.mutate_state(|state| {
+                        state.media = MediaPhase::Idle;
+                        state.publishing = false;
+                        state.publish_allowed = false;
+                        state.media_issue = None;
+                    });
+                } else if let Some(target) = self.media.target() {
+                    // The gap is the close plus the connect, both of them
+                    // bounded; the state never passes through `Idle`, and it
+                    // never claims `Connected` with the target channel while
+                    // the old room is still closing (ADR 0011, P40 A3/L1).
+                    log::info!(
+                        "media switching: channel_id={} generation={} reason=move",
+                        target.channel_id,
+                        target.generation
+                    );
+                    self.mutate_state(|state| {
+                        state.media = MediaPhase::Connecting;
+                        state.channel_id = target.channel_id;
+                        state.publishing = false;
+                        state.publish_allowed = false;
+                        state.media_issue = None;
+                    });
+                }
+                Some(Input::CloseDone)
+            }
+            Action::Connect(target) => self.connect_room(target).await,
+            Action::CancelConnect => {
+                // The `Room::connect` future is dropped by the attempt itself;
+                // only the state of a departing user has to be finished here.
+                if self.media.target().is_none() {
+                    self.connection_lost = false;
+                    self.last_error = None;
+                    self.last_channel = 0;
+                    self.credentials = None;
                     self.mutate_state(|state| {
                         state.media = MediaPhase::Idle;
                         state.channel_id = 0;
                         state.publishing = false;
                         state.publish_allowed = false;
+                        state.media_issue = None;
                     });
                 }
+                None
+            }
+            Action::AbandonCurrent => {
+                log::warn!(
+                    "closing the media room took longer than {} ms; dropping it",
+                    self.config.media.session.close_timeout.as_millis()
+                );
+                if let Some(session) = self.session.take() {
+                    drop(session);
+                }
+                None
+            }
+            Action::Wait(_) => None,
+            Action::SetIssue(issue) => {
+                self.report_issue(issue);
+                None
+            }
+            Action::ClearIssue => {
+                self.last_error = None;
+                self.mutate_state(|state| state.media_issue = None);
+                None
             }
         }
     }
 
-    /// Reports a failed room connection and schedules a retry.
-    ///
-    /// When an old room is still open (a channel switch), it stays connected:
-    /// the failure only affects the new room, which the heartbeat retries.
-    fn media_failed(&mut self, message: String) {
-        log::warn!("{message}");
-        self.last_error = Some(message);
-        let phase = if self.session.is_some() {
+    /// Reports a failed media attempt. The scheduler decided the cause, the
+    /// attempt number and the delay; this only shows and logs them (P40 A2).
+    fn report_issue(&mut self, issue: MediaIssue) {
+        let (channel_id, generation) = self.credentials.as_ref().map_or((0, 0), |credentials| {
+            (credentials.channel_id, credentials.generation)
+        });
+        if issue.gave_up() {
+            log::warn!(
+                "media retries stopped: kind={} attempt={}/{} channel_id={channel_id} generation={generation}",
+                issue.kind.name(),
+                issue.attempt,
+                issue.max_attempts
+            );
+        } else {
+            log::info!(
+                "media attempt failed: kind={} attempt={}/{} channel_id={channel_id} generation={generation}",
+                issue.kind.name(),
+                issue.attempt,
+                issue.max_attempts
+            );
+        }
+        // A retry of a lost session is a reconnect; a failed first join (or a
+        // failed switch, where the old room is already closed) is a failure.
+        let phase = if !issue.gave_up() && self.connection_lost {
             MediaPhase::Reconnecting
         } else {
             MediaPhase::Failed
         };
-        self.mutate_state(|state| state.media = phase);
-        self.reconnect_at = Some(Instant::now() + MEDIA_RETRY_DELAY);
-        // The new channel may use a different processing profile; restore the
-        // one of the room that is still open.
+        self.last_error = Some(issue.kind.message().to_owned());
+        self.mutate_state(move |state| {
+            state.media = phase;
+            state.media_issue = Some(issue);
+        });
+        // A new channel may use a different processing profile.
         if let Some(audio) = &self.audio {
             audio.set_processing(self.effective_processing());
         }
     }
 
-    async fn connect_media(&mut self, credentials: MediaCredentials) {
-        self.reconnect_at = None;
+    /// Opens one room for `target`, unless new credentials or the user cancel
+    /// the attempt first.
+    async fn connect_room(&mut self, target: Target) -> Option<Input> {
+        let Some(credentials) = self.credentials.clone() else {
+            return Some(Input::ConnectFailed(MediaIssueKind::Unknown));
+        };
+        if credentials.generation != target.generation
+            || credentials.channel_id != target.channel_id
+        {
+            // The scheduler only connects targets it was told about, and the
+            // credentials of that target are still in hand.
+            log::debug!("media connect skipped: the credentials already changed");
+            return Some(Input::ConnectFailed(MediaIssueKind::Unknown));
+        }
+        let reason = connect_reason(self.connection_lost, self.last_channel, target.channel_id);
+        self.begin_connect(&credentials, reason);
+
+        let tuning = self.config.media;
+        let started = Instant::now();
+        let proxy = match SignallingProxy::start_with_timeout(
+            &credentials.url,
+            &credentials.tls_fingerprint,
+            tuning.gateway_timeout,
+        )
+        .await
+        {
+            Ok(proxy) => proxy,
+            Err(_) => {
+                // A local configuration problem (the gateway URL, the
+                // fingerprint, the loopback bind), never a gateway failure; the
+                // message is not logged because it can repeat the URL.
+                return Some(Input::ConnectFailed(MediaIssueKind::Unknown));
+            }
+        };
+        let options = media_room_options(&tuning);
+        // The future does not borrow the engine: commands stay readable while
+        // the room is opening. Dropping it is safe in livekit 0.12.0: the SDK
+        // closes a cancelled join itself and restores the join-time tracks
+        // (`room/mod.rs`, `CloseOnDrop`).
+        let token = credentials.token.clone();
+        let local_url = proxy.local_url().to_owned();
+        let mut connect = Box::pin(Room::connect(&local_url, &token, options));
+        loop {
+            tokio::select! {
+                result = &mut connect => {
+                    return match result {
+                        Ok((room, events)) => {
+                            self.adopt_room(credentials, proxy, room, events, started, reason).await;
+                            Some(Input::ConnectOk)
+                        }
+                        Err(error) => {
+                            // Variants only, plus the exact class the proxy
+                            // recorded: the SDK's error text can carry the URL
+                            // and the token (P40 A2).
+                            Some(Input::ConnectFailed(classify(&error, proxy.take_failure())))
+                        }
+                    };
+                }
+                // A closed channel disables this branch: the attempt finishes
+                // and the engine loop exits on its own `None`.
+                Some(command) = self.commands.recv() => {
+                    match command {
+                        Command::Credentials(update) => {
+                            let same = match &update {
+                                MediaUpdate::Available(credentials) => {
+                                    credentials.generation == target.generation
+                                        && credentials.channel_id == target.channel_id
+                                }
+                                MediaUpdate::Unavailable { .. } => false,
+                            };
+                            if same {
+                                // A renewal of the attempt in flight: the new
+                                // token is only needed by a later join.
+                                self.note_credentials(update);
+                                continue;
+                            }
+                            // Last credentials win: drop the attempt and let
+                            // the scheduler decide about the new target.
+                            drop(connect);
+                            return Some(self.note_credentials(update));
+                        }
+                        Command::Shutdown => {
+                            drop(connect);
+                            self.deferred.push_back(Command::Shutdown);
+                            return None;
+                        }
+                        command => self.deferred.push_back(command),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies the channel's profile and shows the attempt before it waits.
+    fn begin_connect(&mut self, credentials: &MediaCredentials, reason: &str) {
         self.publish_retry_at = None;
         self.last_error = None;
-        // Apply the channel's processing profile before the first frame.
+        log::info!(
+            "media connecting: channel_id={} generation={} reason={reason}",
+            credentials.channel_id,
+            credentials.generation
+        );
         if let Some(audio) = &self.audio {
             let processing = if credentials.processing_enabled {
                 self.config.processing
@@ -1410,38 +1789,31 @@ impl Engine {
         self.mutate_state(|state| {
             state.media = MediaPhase::Connecting;
             state.error = None;
+            state.media_issue = None;
         });
+    }
 
-        let started = Instant::now();
-        let proxy =
-            match SignallingProxy::start(&credentials.url, &credentials.tls_fingerprint).await {
-                Ok(proxy) => proxy,
-                Err(error) => {
-                    self.media_failed(format!("voice connection failed: {error}"));
-                    return;
-                }
-            };
-        let mut options = RoomOptions::default();
-        // Only microphone tracks are relevant in stage 2.3; they are subscribed
-        // explicitly on `TrackPublished`, so screen-share audio is never pulled.
-        options.auto_subscribe = false;
-        let (room, events) =
-            match Room::connect(proxy.local_url(), &credentials.token, options).await {
-                Ok(value) => value,
-                Err(error) => {
-                    // The error text is safe: it contains neither the token nor the
-                    // URL (the SDK reports the reason, not the credentials).
-                    self.media_failed(format!("voice connection failed: {error}"));
-                    return;
-                }
-            };
+    /// Takes over a room that came up; no other room may exist (close first).
+    async fn adopt_room(
+        &mut self,
+        credentials: MediaCredentials,
+        proxy: SignallingProxy,
+        room: Room,
+        events: mpsc::UnboundedReceiver<RoomEvent>,
+        started: Instant,
+        reason: &str,
+    ) {
+        debug_assert!(
+            self.session.is_none(),
+            "two media rooms at once: the old one must close first"
+        );
         let room = Arc::new(room);
         log::info!(
-            "joined media room {} in {} ms",
+            "joined media room {} in {} ms (unix={})",
             credentials.room,
-            started.elapsed().as_millis()
+            started.elapsed().as_millis(),
+            unix_now()
         );
-
         let allowed = microphone_allowed(
             PublishGrant::of(
                 room.local_participant()
@@ -1450,9 +1822,8 @@ impl Engine {
             )
             .as_ref(),
         );
-
         let new_session = Session {
-            room: room.clone(),
+            room,
             _proxy: proxy,
             generation: credentials.generation,
             channel_id: credentials.channel_id,
@@ -1463,30 +1834,30 @@ impl Engine {
             bitrate_bps: credentials.bitrate_bps,
             processing_enabled: credentials.processing_enabled,
         };
-
-        // Requirement 8: connect to the new room first, then leave the old one.
-        // The own stream audio was published in the old room; it is published
-        // again below if the room is the same channel.
+        // The own stream audio was released with the previous room; the new one
+        // republishes it below when the channel is the same.
         self.release_stream_publication(false).await;
-        let previous = self.session.replace(new_session);
+        self.session = Some(new_session);
         self.room_events = Some(events);
+        self.last_channel = credentials.channel_id;
         self.clear_tracks();
-        if let Some(previous) = previous {
-            self.close_room(previous).await;
-        }
-
-        let cue = if self.connection_lost {
-            self.connection_lost = false;
-            EventSound::ConnectionRestored
-        } else {
-            EventSound::SelfJoin
-        };
+        // A new room starts with fresh subscription attempts (P40 A4).
+        self.subscription_backoff = Backoff::new();
+        self.last_subscription_sweep = None;
+        let cue = join_cue(self.connection_lost);
+        self.connection_lost = false;
         self.play_sound(cue);
+        log::info!(
+            "media connected: channel_id={} generation={} reason={reason} publish_allowed={allowed}",
+            credentials.channel_id,
+            credentials.generation
+        );
         self.mutate_state(|state| {
             state.media = MediaPhase::Connected;
             state.channel_id = credentials.channel_id;
             state.publish_allowed = allowed;
             state.publishing = false;
+            state.media_issue = None;
         });
         if allowed {
             // A release may have arrived while the room was connecting. Apply
@@ -1518,7 +1889,7 @@ impl Engine {
             "microphone",
             RtcAudioSource::Native(source.clone()),
         );
-        let options = voice_publish_options(session.bitrate_bps, session.stereo);
+        let options = voice_publish_options(session.bitrate_bps);
         let room = session.room.clone();
         match room
             .local_participant()
@@ -1700,28 +2071,12 @@ impl Engine {
                     return;
                 };
                 let identity = participant.identity().to_string();
-                self.remove_track(&identity);
-                let (publisher, level, consumer) = Mixer::create_track(&identity);
-                self.update_audio(MixerUpdate::Add {
-                    identity: identity.clone(),
-                    consumer,
-                    level: level.clone(),
-                });
-                let mut publisher: TrackPublisher = publisher;
-                // One WAV per subscribed track, before the mixer (stage 2.3.2a).
-                let mut rx_dump = self.audio.as_mut().and_then(AudioRuntime::dump_receiver);
-                let task = tokio::spawn(async move {
-                    let mut stream =
-                        NativeAudioStream::new(audio.rtc_track(), SAMPLE_RATE as i32, 1);
-                    while let Some(frame) = stream.next().await {
-                        if let Some(tap) = rx_dump.as_mut() {
-                            tap.push(frame.data.as_ref());
-                        }
-                        publisher.push(frame.data.as_ref());
-                    }
-                });
-                self.apply_track_settings(&identity);
-                self.tracks.insert(identity, TrackEntry { level, task });
+                let sid = publication.sid().to_string();
+                self.attach_remote_microphone(&identity, audio);
+                // The event path and the heartbeat sweep share the attach; a
+                // subscription that arrived clears its attempts (P40 A4).
+                self.subscription_backoff.reset(&sid);
+                log::info!("microphone subscribed: identity={identity} sid={sid}");
             }
             RoomEvent::TrackUnsubscribed {
                 publication,
@@ -1793,45 +2148,116 @@ impl Engine {
             RoomEvent::Reconnected => {
                 self.mutate_state(|state| state.media = MediaPhase::Connected);
                 self.sync_stream_subscriptions();
+                // A restart drops and re-creates remote publications; let the
+                // next heartbeat sweep them without waiting for its interval
+                // (P40 A4).
+                self.last_subscription_sweep = None;
             }
             RoomEvent::Disconnected { reason } => {
                 if reason != DisconnectReason::ClientInitiated {
                     log::warn!("media room disconnected");
-                    self.handle_room_lost().await;
+                    self.handle_room_lost(Some(reason)).await;
                 }
             }
-            RoomEvent::TrackSubscriptionFailed { error, .. } => {
-                log::warn!("audio subscription failed: {error}");
+            RoomEvent::TrackSubscriptionFailed {
+                participant,
+                error,
+                track_sid,
+            } => {
+                // The error text is kept as is; identity and sid make the line
+                // attributable without a token (P40 A4).
+                log::warn!(
+                    "audio subscription failed: identity={} sid={track_sid} error={error}",
+                    participant.identity()
+                );
+            }
+            RoomEvent::LocalTrackRepublished {
+                previous_sid,
+                publication,
+                ..
+            } => {
+                // A full SDK restart unpublishes and republishes every local
+                // track under a new sid. Keeping the old one would unpublish a
+                // track that no longer exists and could publish a second
+                // screen-share audio (P40, item 2).
+                let next_sid = publication.sid();
+                let mut microphone = false;
+                if let Some(session) = &mut self.session {
+                    if let Some(sid) = session.publication.as_mut() {
+                        if replace_sid(sid, &previous_sid, &next_sid) {
+                            session.track = Some(publication);
+                            microphone = true;
+                        }
+                    }
+                }
+                if microphone {
+                    log::info!(
+                        "microphone track republished after a reconnect: \
+                         sid={next_sid} previous_sid={previous_sid}"
+                    );
+                    // A new publication starts unmuted, like a new track.
+                    self.apply_publish_mute();
+                } else if let Some(stream) = &mut self.stream_publication {
+                    if replace_sid(&mut stream.sid, &previous_sid, &next_sid) {
+                        log::info!(
+                            "the stream audio track republished after a reconnect: \
+                             sid={next_sid} previous_sid={previous_sid}"
+                        );
+                    }
+                }
             }
             RoomEvent::LocalTrackPublished { .. } | RoomEvent::LocalTrackUnpublished { .. } => {}
             _ => {}
         }
     }
 
-    async fn handle_room_lost(&mut self) {
+    async fn handle_room_lost(&mut self, reason: Option<DisconnectReason>) {
+        let lost_reason = lost_reason(reason);
+        if lost_reason == LostReason::ClientInitiated {
+            // The engine closes its rooms itself; not a loss.
+            return;
+        }
         self.release_stream_publication(false).await;
         self.clear_tracks();
         self.room_events = None;
         self.publish_retry_at = None;
+        let lost = self
+            .session
+            .as_ref()
+            .map(|session| (session.channel_id, session.generation));
         if let Some(session) = self.session.take() {
             // The room is already gone; just drop it.
             drop(session);
         }
         self.play_sound(EventSound::ConnectionLost);
         self.connection_lost = true;
-        if self.credentials.is_some() {
-            self.mutate_state(|state| {
-                state.media = MediaPhase::Reconnecting;
-                state.publishing = false;
-            });
-            self.reconnect_at = Some(Instant::now() + Duration::from_secs(1));
-        } else {
+        if let Some((channel_id, generation)) = lost {
+            log::info!(
+                "media room lost: channel_id={channel_id} generation={generation} reason={}",
+                disconnect_reason_name(reason)
+            );
+        }
+        self.mutate_state(|state| state.publishing = false);
+        let issue = reason.map_or(MediaIssueKind::Unknown, classify_disconnect);
+        self.pump(Input::RoomLost {
+            reason: lost_reason,
+            issue,
+        })
+        .await;
+        if self.media.target().is_none() && lost_reason != LostReason::DuplicateIdentity {
+            self.credentials = None;
             self.mutate_state(|state| {
                 state.media = MediaPhase::Idle;
+                state.channel_id = 0;
                 state.publishing = false;
                 state.publish_allowed = false;
+                state.media_issue = None;
             });
         }
+        // A duplicate identity is a stop, not a leave: the failed phase, the
+        // `sessionElsewhere` cause and the channel it was removed from stay in
+        // the state, so the user sees the cause and "Подключиться" instead of
+        // an endless "Connecting" (P40 B1).
     }
 
     async fn heartbeat(&mut self) {
@@ -1872,16 +2298,10 @@ impl Engine {
             return;
         }
 
-        // Retry a failed new room even while the old room is still open: the
-        // switch must connect to the new room before closing the old one, and
-        // a transient failure there must not leave the user in the old channel.
-        if let (Some(credentials), Some(at)) = (&self.credentials, self.reconnect_at) {
-            if now >= at {
-                let credentials = credentials.clone();
-                self.connect_media(credentials).await;
-                return;
-            }
-        }
+        // Room transitions are serialized by the scheduler: a due retry, an
+        // expired removal grace or a close that overran all arrive here
+        // (P40 A3).
+        self.pump(Input::Tick(now)).await;
 
         let publish_due = publish_retry_due(self.publish_retry_at, now);
         if publish_due
@@ -1896,6 +2316,122 @@ impl Engine {
                 .is_some_and(|session| session.publication.is_none())
         {
             self.start_publish().await;
+        }
+
+        // A lost subscription event or a full SDK restart is repaired here, at
+        // most every five seconds (P40 A4).
+        self.sweep_subscriptions(now);
+    }
+
+    /// Remote microphone publications with the data the sweep needs.
+    ///
+    /// Screen-share audio and any other source are left to the stream path:
+    /// only microphones are repaired here.
+    fn mic_publications(&self) -> Vec<(MicPub, RemoteTrackPublication)> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let mut publications = Vec::new();
+        for (identity, participant) in session.room.remote_participants() {
+            let identity = identity.to_string();
+            for (sid, publication) in participant.track_publications() {
+                if publication.source() != TrackSource::Microphone {
+                    continue;
+                }
+                let status = if publication.is_subscribed() {
+                    MicStatus::Subscribed
+                } else if publication.is_desired() {
+                    MicStatus::Desired
+                } else {
+                    MicStatus::Unsubscribed
+                };
+                let task_finished = self
+                    .tracks
+                    .get(&identity)
+                    .is_some_and(|entry| entry.task.is_finished());
+                publications.push((
+                    MicPub {
+                        identity: identity.clone(),
+                        sid: sid.to_string(),
+                        source: MicSource::Microphone,
+                        status,
+                        allowed: publication.is_allowed(),
+                        has_track: publication.track().is_some(),
+                        task_finished,
+                    },
+                    publication,
+                ));
+            }
+        }
+        publications
+    }
+
+    /// Re-checks remote microphone subscriptions and repairs a lost event.
+    ///
+    /// Runs at most every [`SUBSCRIPTION_SWEEP_INTERVAL`]: a `TrackPublished`
+    /// lost while the SDK was restarting would otherwise leave the participant
+    /// silent until the next join. The decisions are pure ([`plan_sweep`]); the
+    /// engine only executes them and logs by identity and sid (P40 A4).
+    fn sweep_subscriptions(&mut self, now: Instant) {
+        if self
+            .last_subscription_sweep
+            .is_some_and(|last| now.saturating_duration_since(last) < SUBSCRIPTION_SWEEP_INTERVAL)
+        {
+            return;
+        }
+        self.last_subscription_sweep = Some(now);
+        let publications = self.mic_publications();
+        let attached: HashSet<String> = self
+            .tracks
+            .iter()
+            .filter(|(_, entry)| !entry.task.is_finished())
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let pubs: Vec<MicPub> = publications
+            .iter()
+            .map(|(publication, _)| publication.clone())
+            .collect();
+        // An empty list still clears the attempts of vanished publications.
+        let actions = plan_sweep(&pubs, &attached, now, &mut self.subscription_backoff);
+        if actions.is_empty() {
+            return;
+        }
+        let by_sid: HashMap<String, RemoteTrackPublication> = publications
+            .into_iter()
+            .map(|(publication, remote)| (publication.sid, remote))
+            .collect();
+        for action in actions {
+            match action {
+                SweepAction::Subscribe { identity, sid } => {
+                    if let Some(publication) = by_sid.get(&sid) {
+                        log::info!(
+                            "subscribing to a microphone the event missed: identity={identity} sid={sid}"
+                        );
+                        publication.set_subscribed(true);
+                    }
+                }
+                SweepAction::Resubscribe { identity, sid } => {
+                    if let Some(publication) = by_sid.get(&sid) {
+                        log::info!(
+                            "resubscribing to a microphone that stays desired: identity={identity} sid={sid}"
+                        );
+                        publication.set_subscribed(false);
+                        publication.set_subscribed(true);
+                    }
+                }
+                SweepAction::Attach { identity, sid } => {
+                    let Some(publication) = by_sid.get(&sid) else {
+                        continue;
+                    };
+                    let Some(RemoteTrack::Audio(audio)) = publication.track() else {
+                        continue;
+                    };
+                    log::info!(
+                        "attaching a microphone whose TrackSubscribed was lost: identity={identity} sid={sid}"
+                    );
+                    self.attach_remote_microphone(&identity, audio);
+                }
+            }
         }
     }
 
@@ -2030,7 +2566,20 @@ impl Engine {
     }
 
     async fn restart_audio(&mut self) {
-        let credentials = self.credentials.clone();
+        // The room goes down with the tract. The scheduler is told before the
+        // session disappears, so it never reports a live room the engine does
+        // not hold (P40 M1); `Rejoin` reopens the same target when ready.
+        let had_room = self.session.is_some();
+        self.pump(Input::RoomClosed).await;
+        if had_room {
+            // The audio is going away; the voice room is not usable until the
+            // rebuild finishes.
+            self.mutate_state(|state| {
+                state.media = MediaPhase::Connecting;
+                state.publishing = false;
+                state.publish_allowed = false;
+            });
+        }
         self.close_session(DisconnectReason::ClientInitiated).await;
         if let Some(audio) = self.audio.take() {
             audio.stop();
@@ -2091,8 +2640,10 @@ impl Engine {
                 // Re-add the per-user settings; the tracks themselves come back
                 // with the new room subscription.
                 self.apply_volumes();
-                if let Some(credentials) = credentials {
-                    self.connect_media(credentials).await;
+                if self.credentials.is_some() {
+                    // The room was closed by the rebuild, not by the core: the
+                    // scheduler opens the same target again (P40 A3).
+                    self.pump(Input::Rejoin).await;
                 } else {
                     self.mutate_state(|state| {
                         state.media = MediaPhase::Idle;
@@ -2107,7 +2658,11 @@ impl Engine {
                 // application or a plug/unplug race must not end in a dead
                 // tract until the next device-list change (stage 2.3.1).
                 self.audio_retry_at = Some(Instant::now() + AUDIO_RETRY_DELAY);
-                self.mutate_state(|state| state.media = MediaPhase::Failed);
+                self.mutate_state(|state| {
+                    state.media = MediaPhase::Failed;
+                    state.publishing = false;
+                    state.publish_allowed = false;
+                });
             }
         }
     }
@@ -2123,20 +2678,22 @@ impl Engine {
         if let Some(session) = self.session.take() {
             self.close_room_with(session, reason).await;
         }
-        self.mutate_state(|state| {
-            state.publishing = false;
-            state.channel_id = 0;
-        });
-    }
-
-    async fn close_room(&mut self, session: Session) {
-        self.close_room_with(session, DisconnectReason::ClientInitiated)
-            .await;
+        // No state is emitted here: the caller decides the phase (P40 L1). An
+        // emit at this point would resolve `channel_id` from the scheduler
+        // target while still reporting the previous `Connected`.
     }
 
     async fn close_room_with(&mut self, session: Session, reason: DisconnectReason) {
-        if let Err(error) = session.room.close_with_reason(reason).await {
-            log::debug!("closing the media room failed: {error}");
+        // The close is bounded: a gateway that stopped answering must not keep
+        // the engine from its next room (P40 A3, `ROOM_CLOSE_TIMEOUT`).
+        let timeout = self.config.media.session.close_timeout;
+        match tokio::time::timeout(timeout, session.room.close_with_reason(reason)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => log::debug!("closing the media room failed: {error}"),
+            Err(_) => log::warn!(
+                "closing the media room timed out after {} ms",
+                timeout.as_millis()
+            ),
         }
     }
 
@@ -2240,16 +2797,7 @@ impl Engine {
             "screen-audio",
             RtcAudioSource::Native(native.clone()),
         );
-        let options = TrackPublishOptions {
-            audio_encoding: Some(AudioEncoding {
-                max_bitrate: STREAM_AUDIO_BITRATE,
-            }),
-            // A quiet moment in a game is not a reason to cut the stream.
-            dtx: false,
-            red: true,
-            source: TrackSource::ScreenshareAudio,
-            ..Default::default()
-        };
+        let options = stream_publish_options();
         match room
             .local_participant()
             .publish_track(LocalTrack::Audio(track), options)
@@ -2503,6 +3051,32 @@ impl Engine {
     }
 }
 
+/// Room options of the voice session (P40 A1/A2, ADR 0002).
+///
+/// The room runs two peer connections, one per direction. In the default
+/// single-PC mode `livekit` 0.12.0 munges `stereo=1` into the receive m-lines
+/// of the local offer, while our microphone send m-line carries its own Opus
+/// parameters (`usedtx` before P40). The server keeps all of them under Opus
+/// payload type 111 in one BUNDLE, and libwebrtc rejects that mix
+/// (`Bundled payload type collision`); the following `resume` then fails with
+/// `Incompatible send direction`. With two connections the receive m-lines are
+/// not in the publisher bundle at all, which was measured at zero collisions
+/// for the microphone and the stream audio (P40 A0).
+///
+/// Timeouts and join retries come from [`MediaTuning`]: the default connection
+/// timeout is the SDK's own 5 s (`SIGNAL_CONNECT_TIMEOUT` in `livekit` 0.12.0),
+/// and a test shortens it to milliseconds.
+fn media_room_options(tuning: &MediaTuning) -> RoomOptions {
+    let mut options = RoomOptions::default();
+    // Only microphone tracks are relevant in stage 2.3; they are subscribed
+    // explicitly on `TrackPublished`, so screen-share audio is never pulled.
+    options.auto_subscribe = false;
+    options.single_peer_connection = false;
+    options.connect_timeout = tuning.connect_timeout;
+    options.join_retries = tuning.join_retries;
+    options
+}
+
 /// Options for the published source.
 ///
 /// APM runs in our own capture thread; WebRTC's built-in processing would
@@ -2515,24 +3089,74 @@ fn source_options() -> AudioSourceOptions {
     }
 }
 
-/// Publish options of the microphone track (ADR 0002, stage P17).
+/// Publish options of the microphone track (ADR 0002, stage P17, P40 A1).
 ///
 /// What the SDK lets us tune for voice, and what it does not: the Opus bitrate
 /// ceiling (`audio_encoding`), DTX and RED are set here; inband FEC and the
 /// frame length are libwebrtc's own policy and have no API in `livekit` 0.12.
 /// RED is requested for voice and allowed by the server, which lists
-/// `audio/red` in its default enabled codecs. DTX is off for music (stereo):
-/// discontinuous transmission would cut quiet passages.
-fn voice_publish_options(bitrate_bps: u64, stereo: bool) -> TrackPublishOptions {
+/// `audio/red` in its default enabled codecs.
+///
+/// DTX is off in every profile, mono voice and stereo music alike. The stream
+/// audio is published without DTX (ADR 0027), and both tracks are local send
+/// m-lines of the same publisher bundle: when they disagree on `usedtx`,
+/// libwebrtc reports a bundled payload-type collision (P40 A0). A microphone
+/// without DTX keeps sending through pauses, which costs uplink only and is
+/// not heard.
+fn voice_publish_options(bitrate_bps: u64) -> TrackPublishOptions {
     TrackPublishOptions {
         audio_encoding: Some(AudioEncoding {
             max_bitrate: bitrate_bps,
         }),
-        dtx: !stereo,
+        dtx: false,
         red: true,
         source: TrackSource::Microphone,
         ..Default::default()
     }
+}
+
+/// Publish options of the stream audio track (ADR 0027, P40 A1).
+///
+/// A quiet moment in a game is not a reason to cut the stream, so DTX stays
+/// off here; [`voice_publish_options`] follows it so that the two local send
+/// m-lines of the publisher bundle carry the same Opus parameters.
+fn stream_publish_options() -> TrackPublishOptions {
+    TrackPublishOptions {
+        audio_encoding: Some(AudioEncoding {
+            max_bitrate: STREAM_AUDIO_BITRATE,
+        }),
+        dtx: false,
+        red: true,
+        source: TrackSource::ScreenshareAudio,
+        ..Default::default()
+    }
+}
+
+/// Room options the engine ships, for the `sdp_probe` regression (P40 A1).
+///
+/// Test-only on purpose: the probe must measure the real configuration, not a
+/// copy of it that can drift back to the colliding one.
+#[cfg(feature = "test-audio")]
+#[doc(hidden)]
+#[must_use]
+pub fn probe_room_options() -> RoomOptions {
+    media_room_options(&MediaTuning::default())
+}
+
+/// Microphone publish options the engine ships, for `sdp_probe` (P40 A1).
+#[cfg(feature = "test-audio")]
+#[doc(hidden)]
+#[must_use]
+pub fn probe_voice_publish_options(bitrate_bps: u64) -> TrackPublishOptions {
+    voice_publish_options(bitrate_bps)
+}
+
+/// Stream-audio publish options the engine ships, for `sdp_probe` (P40 A1).
+#[cfg(feature = "test-audio")]
+#[doc(hidden)]
+#[must_use]
+pub fn probe_stream_publish_options() -> TrackPublishOptions {
+    stream_publish_options()
 }
 
 /// `TrackSource` numbers of the LiveKit protocol (`livekit-protocol` 0.9.0,
@@ -2742,6 +3366,85 @@ fn audio_retry_due(missing: bool, retry_at: Option<Instant>, now: Instant) -> bo
 /// track that is allowed but missing.
 fn publish_retry_due(retry_at: Option<Instant>, now: Instant) -> bool {
     retry_at.is_none_or(|at| now >= at)
+}
+
+/// Seconds since the Unix epoch, the anchor of the media log lines (P40 A2).
+///
+/// The client log runs on uptime; the anchor lets the gate logs and the server
+/// log (`docker logs --timestamps`) be lined up.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Stable name of a disconnect reason for the media log.
+fn disconnect_reason_name(reason: Option<DisconnectReason>) -> &'static str {
+    match reason {
+        Some(DisconnectReason::ClientInitiated) => "client initiated",
+        Some(DisconnectReason::DuplicateIdentity) => "duplicate identity",
+        Some(DisconnectReason::ServerShutdown) => "server shutdown",
+        Some(DisconnectReason::ParticipantRemoved) => "participant removed",
+        Some(DisconnectReason::RoomDeleted) => "room deleted",
+        Some(DisconnectReason::JoinFailure) => "join failure",
+        Some(_) => "server",
+        None => "transport",
+    }
+}
+
+/// What the loss of a room means for the scheduler (P40 A3).
+///
+/// A duplicate identity is the one case where retrying is harmful: two copies
+/// of the client would keep kicking each other out. A removal by the server (a
+/// move, a kick, a restart) is worth a retry, after the grace for the fresh
+/// credentials the core is about to send.
+fn lost_reason(reason: Option<DisconnectReason>) -> LostReason {
+    match reason {
+        Some(DisconnectReason::ClientInitiated) => LostReason::ClientInitiated,
+        Some(DisconnectReason::DuplicateIdentity) => LostReason::DuplicateIdentity,
+        _ => LostReason::Removed,
+    }
+}
+
+/// Log reason of a connect attempt: a reconnect after a loss, a channel move,
+/// a rejoin of the same channel, or a fresh join (P40 A3).
+#[must_use]
+fn connect_reason(connection_lost: bool, last_channel: u64, target_channel: u64) -> &'static str {
+    if connection_lost {
+        "rejoin"
+    } else if last_channel != 0 && last_channel != target_channel {
+        "move"
+    } else if last_channel == target_channel {
+        "rejoin"
+    } else {
+        "join"
+    }
+}
+
+/// Cue played when a room comes up: a restore after a loss, otherwise the
+/// self-join cue (P40 A3/B2).
+#[must_use]
+fn join_cue(connection_lost: bool) -> EventSound {
+    if connection_lost {
+        EventSound::ConnectionRestored
+    } else {
+        EventSound::SelfJoin
+    }
+}
+
+/// Replaces a stored publication sid with the one the server re-issued.
+///
+/// A full SDK restart republishes every local track with a new sid and reports
+/// it as `RoomEvent::LocalTrackRepublished`. The engine stores sids for
+/// `stop_publish` and for the stream release; both must move to the new value,
+/// or the unpublish targets a track that no longer exists (P40 A4). Returns
+/// whether the event belonged to the stored publication.
+fn replace_sid(stored: &mut TrackSid, previous_sid: &TrackSid, next_sid: &TrackSid) -> bool {
+    if stored != previous_sid {
+        return false;
+    }
+    *stored = next_sid.clone();
+    true
 }
 
 /// Stored per-participant settings to re-apply to a new track.
@@ -3004,13 +3707,47 @@ pub fn session_stats_snapshot(stats: &SessionStats) -> VoiceStats {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn voice_publishes_with_red_and_dtx_as_adr_0002_says() {
-        let options = voice_publish_options(64_000, false);
+    fn media_room_options_use_dual_peer_connections() {
+        let options = media_room_options(&MediaTuning::default());
+        assert!(
+            !options.single_peer_connection,
+            "P40 A1: single-PC mode keeps the receive m-lines and the microphone \
+             send m-line under one Opus payload type, which libwebrtc rejects and \
+             the following resume fails on (P40 A0)"
+        );
+        assert!(
+            !options.auto_subscribe,
+            "screen-share audio must never be pulled in; microphone tracks are \
+             subscribed explicitly on TrackPublished"
+        );
+        assert_eq!(
+            options.connect_timeout,
+            Duration::from_secs(5),
+            "the pinned signalling timeout must reach the room"
+        );
+        let tuned = media_room_options(&MediaTuning {
+            connect_timeout: Duration::from_millis(150),
+            join_retries: 0,
+            ..MediaTuning::default()
+        });
+        assert_eq!(tuned.connect_timeout, Duration::from_millis(150));
+        assert_eq!(tuned.join_retries, 0);
+    }
+
+    #[test]
+    fn voice_publishes_with_red_and_without_dtx_as_adr_0002_says() {
+        let options = voice_publish_options(64_000);
         assert!(
             options.red,
             "RED protects voice against single lost packets"
         );
-        assert!(options.dtx, "DTX saves bandwidth in the pauses of speech");
+        // Was DTX on until P40 A1. The microphone and the stream audio are two
+        // local send m-lines of one publisher bundle, and a different `usedtx`
+        // between them is a bundled payload-type collision (P40 A0).
+        assert!(
+            !options.dtx,
+            "the microphone must carry the same Opus parameters as the stream audio"
+        );
         assert_eq!(
             options.audio_encoding.map(|encoding| encoding.max_bitrate),
             Some(64_000)
@@ -3020,9 +3757,24 @@ mod tests {
 
     #[test]
     fn music_keeps_red_but_never_uses_dtx() {
-        let options = voice_publish_options(128_000, true);
+        // Stereo is a property of the source (`NativeAudioSource` channels),
+        // not of the publish options. Since P40 A1 the mono and the stereo
+        // profiles share their options, so the music requirement is checked on
+        // the same factory as the voice one.
+        let options = voice_publish_options(128_000);
         assert!(options.red);
         assert!(!options.dtx, "DTX would cut quiet music passages");
+    }
+
+    #[test]
+    fn stream_audio_keeps_dtx_off() {
+        let options = stream_publish_options();
+        assert!(options.red);
+        assert!(
+            !options.dtx,
+            "a quiet moment in a game is not a reason to cut the stream (ADR 0027)"
+        );
+        assert_eq!(options.source, TrackSource::ScreenshareAudio);
     }
 
     use super::*;
@@ -3188,14 +3940,20 @@ mod tests {
     /// mixer, the publisher and the cues are absent, so nothing leaves the
     /// process.
     fn engine_for_ptt_tests() -> Engine {
-        let config = VoiceConfig {
+        engine_for_tests(VoiceConfig {
             gate: GateMode::PushToTalk,
             ..VoiceConfig::default()
-        };
+        })
+    }
+
+    /// An engine with no devices and no room, for the media tests. The
+    /// configuration carries the shortened media tuning.
+    fn engine_for_tests(config: VoiceConfig) -> Engine {
         let shared = Arc::new(SharedAudio::for_test(&AudioConfig {
             gate: config.gate,
             ..AudioConfig::default()
         }));
+        let media = MediaSession::new(&config.media);
         let (_commands, commands) = mpsc::unbounded_channel();
         let (_devices, device_events) = mpsc::unbounded_channel();
         Engine {
@@ -3219,10 +3977,12 @@ mod tests {
             publisher: None,
             stats: StatsCollector::default(),
             last_counters: AudioCounters::default(),
-            reconnect_at: None,
             publish_retry_at: None,
             audio_retry_at: None,
             stream_error_policy: StreamErrorPolicy::default(),
+            media,
+            deferred: VecDeque::new(),
+            last_channel: 0,
             last_error: None,
             capture_source: CaptureSource::System,
             stream_audio: Arc::new(RwLock::new(StreamAudioState::default())),
@@ -3233,6 +3993,8 @@ mod tests {
             stream_gains: HashMap::new(),
             stream_tracks: HashMap::new(),
             connection_lost: false,
+            subscription_backoff: Backoff::new(),
+            last_subscription_sweep: None,
             last_ptt_down: false,
             ptt_request: PttRequest::default(),
             custom_sounds: std::array::from_fn(|_| None),
@@ -3610,6 +4372,120 @@ mod tests {
         );
     }
 
+    /// P40 A4: a `LocalTrackRepublished` after a full SDK restart must move the
+    /// stored sid, because `stop_publish` takes exactly that value. The stream
+    /// audio keeps its sid on the same path.
+    #[test]
+    fn a_republished_track_replaces_the_sid_stop_publish_uses() {
+        let old = TrackSid::try_from("TR_old".to_owned()).expect("track sid");
+        let new = TrackSid::try_from("TR_new".to_owned()).expect("track sid");
+        let foreign = TrackSid::try_from("TR_foreign".to_owned()).expect("track sid");
+
+        let mut publication = Some(old.clone());
+        let mut stream = old.clone();
+        let mut other = new.clone();
+
+        // A sid that belongs to another track changes nothing.
+        assert!(!replace_sid(&mut other, &old, &new));
+        assert_eq!(other, new);
+        assert!(!replace_sid(&mut stream, &foreign, &new));
+        assert_eq!(stream, old);
+
+        // The microphone publication of `Session`.
+        assert!(replace_sid(
+            publication.as_mut().expect("a published microphone"),
+            &old,
+            &new
+        ));
+        assert_eq!(
+            publication.take(),
+            Some(new.clone()),
+            "stop_publish must unpublish the sid the server re-issued"
+        );
+
+        // The stream publication.
+        assert!(replace_sid(&mut stream, &old, &new));
+        assert_eq!(stream, new);
+    }
+
+    /// P40 A4 regression: a full SDK restart drops every receive task and the
+    /// same participants subscribe again. The stored volume, the manual mute
+    /// and the channel mute-all overlay survive the restart and reach the fresh
+    /// tracks; a participant nobody configured comes at 100 % and unmuted.
+    ///
+    /// The test drives the production replay list (`Engine::replay_updates`)
+    /// through the playback thread's own update translation, so a change that
+    /// stops applying the settings cannot pass.
+    #[test]
+    fn a_resubscription_after_a_restart_replays_volume_mute_and_the_overlay() {
+        /// What a fresh subscription does for one track: create the mixer
+        /// track, replay the production settings list, then mix one frame.
+        fn replay_sample(engine: &Engine, identity: &str) -> i16 {
+            let mut mixer = Mixer::new();
+            let (mut track, _) = mixer.add_track(identity);
+            for update in engine.replay_updates(identity) {
+                assert!(
+                    crate::pipeline::apply_track_update(&mut mixer, update).is_ok(),
+                    "a replay update must be about a track"
+                );
+            }
+            played(&mut mixer, &mut [&mut track])
+        }
+
+        let mut engine = engine_for_ptt_tests();
+        engine.volumes.insert("alice".to_owned(), 0.5);
+        // A zero volume is a user choice and must not be confused with "no
+        // entry": it has to stay audible silence, not default to 100 %.
+        engine.volumes.insert("bob".to_owned(), 0.0);
+        engine.mutes.insert("carol".to_owned());
+        engine.channel_mute.insert("dave".to_owned());
+        let identities = ["alice", "bob", "carol", "dave", "erin"];
+
+        let before: Vec<(Option<f32>, bool)> = identities
+            .iter()
+            .map(|identity| {
+                replay_settings(
+                    &engine.volumes,
+                    &engine.mutes,
+                    &engine.channel_mute,
+                    identity,
+                )
+            })
+            .collect();
+        assert_eq!(replay_sample(&engine, "alice"), 5_000);
+        assert_eq!(replay_sample(&engine, "bob"), 0, "the stored zero mutes");
+        assert_eq!(replay_sample(&engine, "carol"), 0, "the manual mute");
+        assert_eq!(replay_sample(&engine, "dave"), 0, "the overlay");
+        assert_eq!(
+            replay_sample(&engine, "erin"),
+            10_000,
+            "a track with no stored setting is 100 % and unmuted"
+        );
+
+        // The SDK restarted: every remote participant is disconnected and the
+        // receive tasks are dropped, then the same tracks subscribe again.
+        for identity in identities {
+            engine.remove_track(identity);
+        }
+        let after: Vec<(Option<f32>, bool)> = identities
+            .iter()
+            .map(|identity| {
+                replay_settings(
+                    &engine.volumes,
+                    &engine.mutes,
+                    &engine.channel_mute,
+                    identity,
+                )
+            })
+            .collect();
+        assert_eq!(after, before, "the stored settings survive the restart");
+        assert_eq!(replay_sample(&engine, "alice"), 5_000);
+        assert_eq!(replay_sample(&engine, "bob"), 0);
+        assert_eq!(replay_sample(&engine, "carol"), 0);
+        assert_eq!(replay_sample(&engine, "dave"), 0);
+        assert_eq!(replay_sample(&engine, "erin"), 10_000);
+    }
+
     #[test]
     fn a_failed_audio_rebuild_is_retried_on_its_deadline() {
         let now = Instant::now();
@@ -3730,5 +4606,527 @@ mod tests {
         assert!(publish_retry_due(None, now));
         assert!(!publish_retry_due(Some(now + Duration::from_secs(1)), now));
         assert!(publish_retry_due(Some(now), now));
+    }
+
+    // ---------------------------------------------------------------------
+    // P40 A2: bounded media retry
+    // ---------------------------------------------------------------------
+
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    use tokio::net::TcpListener;
+
+    use crate::media_retry::{RetryTiming, MAX_ATTEMPTS};
+    use crate::media_session::SessionTiming;
+
+    /// The shipped policy with millisecond delays, so a whole give-up run takes
+    /// a fraction of a second.
+    fn millisecond_tuning() -> MediaTuning {
+        MediaTuning {
+            gateway_timeout: Duration::from_millis(20),
+            connect_timeout: Duration::from_millis(200),
+            join_retries: 0,
+            retry: RetryTiming {
+                first_delay: Duration::from_millis(2),
+                max_delay: Duration::from_millis(60),
+                max_attempts: 8,
+                stable_after: Duration::from_millis(100),
+            },
+            session: SessionTiming {
+                close_timeout: Duration::from_millis(100),
+                removed_grace: Duration::from_millis(20),
+            },
+        }
+    }
+
+    /// A gateway that accepts every TCP connection and never answers, so the
+    /// TLS handshake hangs until the proxy's own timeout. Every accepted
+    /// connection is one gateway attempt.
+    struct BlackHole {
+        port: u16,
+        accepted: Arc<AtomicUsize>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    async fn black_hole() -> BlackHole {
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("black hole listener");
+        let port = listener.local_addr().expect("address").port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counter = accepted.clone();
+        let task = tokio::spawn(async move {
+            // Hold the sockets, never read or write them.
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                counter.fetch_add(1, AtomicOrdering::SeqCst);
+                held.push(socket);
+            }
+        });
+        BlackHole {
+            port,
+            accepted,
+            task,
+        }
+    }
+
+    impl Drop for BlackHole {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    fn credentials_for(port: u16) -> MediaCredentials {
+        MediaCredentials {
+            url: format!("wss://127.0.0.1:{port}/rtc"),
+            room: "channel-7".to_owned(),
+            // Not a JWT: the engine must not log whatever this is.
+            token: "not-a-real-token".to_owned(),
+            participant_identity: "7:voice".to_owned(),
+            channel_id: 7,
+            expires_in_seconds: 600,
+            generation: 1,
+            bitrate_bps: 64_000,
+            stereo: false,
+            processing_enabled: false,
+            tls_fingerprint: "0".repeat(64),
+        }
+    }
+
+    /// P40 A2 acceptance: a gateway that accepts and never answers produces
+    /// exactly `MAX_ATTEMPTS` engine attempts with the policy delays, then
+    /// `Failed` with `retry_in_ms = None`; nothing retries after that until
+    /// fresh credentials arrive. The ordering and the policy now live in
+    /// `media_session` (P40 A3); the engine still drives them for real.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_black_hole_gateway_gives_up_after_the_attempt_limit() {
+        crate::test_log::install();
+        let gateway = black_hole().await;
+        let mut engine = engine_for_tests(VoiceConfig {
+            media: millisecond_tuning(),
+            ..VoiceConfig::default()
+        });
+        let credentials = credentials_for(gateway.port);
+        let token = credentials.token.clone();
+        engine
+            .apply_credentials(MediaUpdate::Available(credentials))
+            .await;
+
+        // Drive the heartbeat like the engine loop would: wait for the
+        // scheduled retry, then let it try again.
+        let mut delays = Vec::new();
+        for _ in 0..MAX_ATTEMPTS {
+            let state = engine.state();
+            let issue = state
+                .media_issue
+                .clone()
+                .expect("every failed attempt reports an issue");
+            assert_eq!(
+                usize::try_from(issue.attempt).expect("attempt"),
+                delays.len() + 1,
+                "the issue must count the attempts"
+            );
+            assert_eq!(issue.max_attempts, MAX_ATTEMPTS);
+            delays.push(issue.retry_in_ms);
+            let Some(at) = engine.media.reconnect_at() else {
+                break;
+            };
+            let wait = at.saturating_duration_since(Instant::now());
+            tokio::time::sleep(wait + Duration::from_millis(10)).await;
+            engine.heartbeat().await;
+        }
+        println!("media retry delays (ms): {delays:?}");
+        assert_eq!(
+            delays,
+            vec![
+                Some(2),
+                Some(4),
+                Some(8),
+                Some(16),
+                Some(32),
+                Some(60),
+                Some(60),
+                None
+            ],
+            "the engine must follow the policy and give up on the eighth failure"
+        );
+        assert_eq!(
+            gateway.accepted.load(AtomicOrdering::SeqCst),
+            usize::try_from(MAX_ATTEMPTS).expect("attempts"),
+            "one gateway connection per engine attempt"
+        );
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Failed);
+        let issue = state.media_issue.expect("the final issue is kept");
+        assert_eq!(
+            issue.kind,
+            MediaIssueKind::Timeout,
+            "the gateway went silent"
+        );
+        assert_eq!(issue.attempt, MAX_ATTEMPTS);
+        assert!(issue.retry_in_ms.is_none());
+
+        // Twice the cap later the engine still does nothing on its own.
+        let accepted = gateway.accepted.load(AtomicOrdering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(140)).await;
+        engine.heartbeat().await;
+        assert_eq!(
+            gateway.accepted.load(AtomicOrdering::SeqCst),
+            accepted,
+            "the engine retried after giving up"
+        );
+        assert_eq!(engine.state().media, MediaPhase::Failed);
+
+        // Fresh credentials (a manual "Connect" or a token renewal from the
+        // core) re-arm the policy.
+        let fresh = MediaCredentials {
+            generation: 2,
+            ..credentials_for(gateway.port)
+        };
+        engine
+            .apply_credentials(MediaUpdate::Available(fresh))
+            .await;
+        assert_eq!(
+            gateway.accepted.load(AtomicOrdering::SeqCst),
+            accepted + 1,
+            "fresh credentials must try again"
+        );
+        let issue = engine
+            .state()
+            .media_issue
+            .expect("the fresh attempt reports its issue");
+        assert_eq!(issue.attempt, 1, "fresh credentials restart the count");
+        assert_eq!(issue.retry_in_ms, Some(2));
+
+        // Every media line of the run is safe for the exported client log: no
+        // gateway URL, no host and no token.
+        let media_lines: Vec<String> = crate::test_log::lines()
+            .into_iter()
+            .filter(|line| line.contains("media ") || line.contains("signalling gateway"))
+            .collect();
+        assert!(
+            media_lines.len() >= MAX_ATTEMPTS as usize,
+            "the run must log its attempts: {media_lines:?}"
+        );
+        for line in &media_lines {
+            assert!(!line.contains("wss://"), "URL leaked: {line}");
+            assert!(!line.contains("ws://"), "URL leaked: {line}");
+            assert!(!line.contains("127.0.0.1"), "host leaked: {line}");
+            assert!(!line.contains(&token), "token leaked: {line}");
+            assert!(!line.contains("eyJ"), "token leaked: {line}");
+        }
+    }
+
+    /// P40 A2/A3: a changed certificate and a session opened elsewhere are not
+    /// retried; the issue says so and the phase is final. The scheduler decides
+    /// it from the classified cause; the engine shows it.
+    #[tokio::test]
+    async fn a_changed_certificate_stops_the_retries() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        engine
+            .pump(Input::ConnectFailed(MediaIssueKind::CertificateChanged))
+            .await;
+        assert!(
+            engine.media.reconnect_at().is_none(),
+            "a changed certificate must not be retried"
+        );
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Failed);
+        let issue = state.media_issue.expect("issue");
+        assert_eq!(issue.kind, MediaIssueKind::CertificateChanged);
+        assert_eq!(issue.attempt, 1);
+        assert_eq!(issue.retry_in_ms, None);
+        assert_eq!(
+            state.error.as_deref(),
+            Some("the voice server certificate changed")
+        );
+    }
+
+    /// A duplicate identity stops the room: two copies of the client must not
+    /// kick each other in a loop (P40, item 4).
+    #[tokio::test]
+    async fn a_duplicate_identity_is_not_retried() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        let _ = engine.media.handle(Input::ConnectOk);
+        engine
+            .pump(Input::RoomLost {
+                reason: lost_reason(Some(DisconnectReason::DuplicateIdentity)),
+                issue: classify_disconnect(DisconnectReason::DuplicateIdentity),
+            })
+            .await;
+        assert!(engine.media.reconnect_at().is_none());
+        assert_eq!(engine.media.target(), None);
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Failed);
+        assert_eq!(state.channel_id, 0);
+        let issue = state.media_issue.expect("issue");
+        assert_eq!(issue.kind, MediaIssueKind::SessionElsewhere);
+        assert_eq!(issue.retry_in_ms, None);
+    }
+
+    /// P40 M1: the audio rebuild takes the room down through the scheduler. A
+    /// token renewal while the tract is down must not reopen a room without
+    /// audio; `Rejoin` is the only way back.
+    #[tokio::test]
+    async fn a_token_renewal_during_an_audio_rebuild_does_not_reopen_the_room() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        let credentials = credentials_for(7443);
+        engine.credentials = Some(credentials.clone());
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        let _ = engine.media.handle(Input::ConnectOk);
+        assert!(engine.media.is_live(Target {
+            generation: 1,
+            channel_id: 7,
+        }));
+
+        engine.pump(Input::RoomClosed).await;
+        assert!(!engine.media.room_present(), "the engine holds no room");
+        assert_eq!(
+            engine.media.target().map(|target| target.channel_id),
+            Some(7),
+            "the target is kept for the rejoin"
+        );
+
+        engine
+            .apply_credentials(MediaUpdate::Available(credentials))
+            .await;
+        assert!(
+            !engine.media.room_present(),
+            "a renewal must not open a room while the audio tract is down"
+        );
+        assert!(engine.session.is_none());
+
+        // When the rebuild succeeds, the engine asks for the same target
+        // without a network attempt.
+        let actions = engine.media.event(Input::Rejoin, Instant::now());
+        assert_eq!(
+            actions,
+            vec![Action::Connect(Target {
+                generation: 1,
+                channel_id: 7,
+            })],
+            "the rejoin opens the same target"
+        );
+    }
+
+    /// P40 B1: the duplicate-session stop goes through `handle_room_lost`; the
+    /// failed phase, the cause and the channel must survive, otherwise the bar
+    /// shows an endless "Connecting" with no cause and no "Connect" button.
+    #[tokio::test]
+    async fn a_duplicate_identity_keeps_the_session_elsewhere_state_visible() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        // A live session that `adopt_room` would have recorded.
+        engine.last_channel = 7;
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        let _ = engine.media.handle(Input::ConnectOk);
+        assert!(engine.media.is_live(Target {
+            generation: 1,
+            channel_id: 7,
+        }));
+
+        engine
+            .handle_room_lost(Some(DisconnectReason::DuplicateIdentity))
+            .await;
+
+        let state = engine.state();
+        assert_eq!(
+            state.media,
+            MediaPhase::Failed,
+            "a stopped session is a failure, not Idle"
+        );
+        assert_eq!(
+            state.channel_id, 7,
+            "the channel to reconnect to must stay visible"
+        );
+        let issue = state
+            .media_issue
+            .expect("the session-elsewhere cause must not be wiped");
+        assert_eq!(issue.kind, MediaIssueKind::SessionElsewhere);
+        assert_eq!(issue.retry_in_ms, None, "the stop does not retry");
+        assert!(engine.media.reconnect_at().is_none());
+        assert_eq!(state.error.as_deref(), Some(issue.kind.message()));
+    }
+
+    /// P40 B2: a leave with nothing left to connect ends the media state. Every
+    /// stopped cause (a duplicate identity, a cause that must not retry) must
+    /// leave the same clean Idle state, and the next channel is a fresh join.
+    async fn assert_leave_clears_the_session(mut engine: Engine) {
+        engine
+            .apply_credentials(MediaUpdate::Unavailable { channel_id: 0 })
+            .await;
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Idle, "left, not failed");
+        assert_eq!(state.channel_id, 0, "no channel after the leave");
+        assert!(state.media_issue.is_none(), "no issue after the leave");
+        assert!(state.error.is_none(), "the media cause is cleared");
+        assert_eq!(engine.last_channel, 0);
+        assert!(engine.credentials.is_none());
+        assert!(engine.stream_wanted.is_none());
+        assert!(!engine.connection_lost);
+        assert!(!engine.media.stopped(), "a leave ends a stopped session");
+
+        // The next channel is a fresh join, not a rejoin of the old one, and it
+        // plays the self-join cue, not "connection restored".
+        assert_eq!(
+            connect_reason(engine.connection_lost, engine.last_channel, 9),
+            "join"
+        );
+        assert_eq!(join_cue(engine.connection_lost), EventSound::SelfJoin);
+        assert_eq!(
+            engine.media.event(
+                Input::Credentials {
+                    generation: 2,
+                    channel_id: 9,
+                },
+                Instant::now(),
+            ),
+            vec![Action::Connect(Target {
+                generation: 2,
+                channel_id: 9,
+            })],
+            "fresh credentials connect after the leave"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_leave_clears_a_duplicate_identity_stop() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        engine.last_channel = 7;
+        engine.stream_wanted = Some(7);
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        let _ = engine.media.handle(Input::ConnectOk);
+        engine
+            .handle_room_lost(Some(DisconnectReason::DuplicateIdentity))
+            .await;
+        assert!(engine.connection_lost);
+        assert!(engine.media.stopped());
+
+        assert_leave_clears_the_session(engine).await;
+    }
+
+    #[tokio::test]
+    async fn a_leave_clears_a_connect_failure_stop() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        engine.last_channel = 7;
+        engine.stream_wanted = Some(7);
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 7,
+        });
+        engine
+            .pump(Input::ConnectFailed(MediaIssueKind::CertificateChanged))
+            .await;
+        assert!(engine.media.stopped());
+
+        assert_leave_clears_the_session(engine).await;
+    }
+
+    /// P40 B2: the leave reset must not hide a microphone failure. With no
+    /// audio tract the device error is not a media cause and survives.
+    #[tokio::test]
+    async fn a_device_error_survives_a_leave_without_a_room() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        assert!(engine.audio.is_none(), "this engine has no audio tract");
+        engine.last_error = Some("the microphone did not open".to_owned());
+
+        engine
+            .apply_credentials(MediaUpdate::Unavailable { channel_id: 0 })
+            .await;
+
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Idle);
+        assert_eq!(
+            state.error.as_deref(),
+            Some("the microphone did not open"),
+            "the device error must not be wiped by a leave"
+        );
+    }
+
+    /// P40 A3 / ADR 0011: while the old room closes and the new one opens, the
+    /// state shows the **target** channel and `Connecting`, never `Idle`/0, and
+    /// never a stale `Connected` with the target (P40 L1).
+    #[tokio::test]
+    async fn a_switch_never_shows_idle_or_channel_zero() {
+        let mut engine = engine_for_tests(VoiceConfig::default());
+        engine.credentials = Some(credentials_for(7443));
+        let emitted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = emitted.clone();
+        engine.sink = Arc::new(move |event| {
+            if let VoiceEvent::State(state) = event {
+                sink.lock()
+                    .expect("emitted states")
+                    .push((state.media, state.channel_id));
+            }
+        });
+        // The scheduler owns the ordering; this stand-in for a live room keeps
+        // the test free of a real one.
+        let _ = engine.media.handle(Input::Credentials {
+            generation: 1,
+            channel_id: 2,
+        });
+        let _ = engine.media.handle(Input::ConnectOk);
+        let actions = engine.media.event(
+            Input::Credentials {
+                generation: 2,
+                channel_id: 1,
+            },
+            Instant::now(),
+        );
+        assert_eq!(
+            actions,
+            vec![Action::CloseCurrent],
+            "the old room closes first"
+        );
+        for action in actions {
+            let _ = engine.execute(action).await;
+        }
+        let state = engine.state();
+        assert_eq!(state.media, MediaPhase::Connecting);
+        assert_eq!(state.channel_id, 1, "the target channel, not 0");
+        assert!(state.media_issue.is_none());
+        let emitted = emitted.lock().expect("emitted states");
+        assert!(
+            emitted
+                .iter()
+                .all(|(media, channel)| !(*media == MediaPhase::Connected && *channel == 1)),
+            "a switch must not report Connected with the target channel: {emitted:?}"
+        );
+    }
+
+    #[test]
+    fn the_media_log_names_the_phase_without_credentials() {
+        // The names are what the INFO anchor lines print; none of them can
+        // carry a URL, a host or a token.
+        assert_eq!(disconnect_reason_name(None), "transport");
+        assert_eq!(
+            disconnect_reason_name(Some(DisconnectReason::DuplicateIdentity)),
+            "duplicate identity"
+        );
+        assert!(
+            unix_now() > 1_700_000_000,
+            "the log anchor must be a real time"
+        );
     }
 }

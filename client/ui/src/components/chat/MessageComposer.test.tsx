@@ -166,6 +166,68 @@ describe("MessageComposer", () => {
     ).toBeInTheDocument();
   });
 
+  it("swaps a broken preview for the fallback tile", () => {
+    const state = uploads({
+      pending: [
+        {
+          localId: 1,
+          id: null,
+          name: "photo.png",
+          size: 1200,
+          image: true,
+          progress: 1,
+          previewUrl: "blob:photo",
+          error: null,
+        },
+      ],
+    });
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={state}
+      />,
+    );
+
+    fireEvent.error(screen.getByAltText("photo.png"));
+
+    expect(screen.queryByAltText("photo.png")).not.toBeInTheDocument();
+    expect(screen.getByTestId("upload-thumb-fallback")).toBeInTheDocument();
+  });
+
+  it("removes an attachment from its close button", async () => {
+    const user = userEvent.setup();
+    const state = uploads({
+      pending: [
+        {
+          localId: 7,
+          id: 42,
+          name: "photo.png",
+          size: 712,
+          image: true,
+          progress: 1,
+          previewUrl: null,
+          error: null,
+        },
+      ],
+    });
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={state}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Отмена" }));
+
+    expect(state.remove).toHaveBeenCalledWith(7);
+  });
+
   it("offers people after @ and picks one with the keyboard without sending", async () => {
     const user = userEvent.setup();
     const state = uploads();

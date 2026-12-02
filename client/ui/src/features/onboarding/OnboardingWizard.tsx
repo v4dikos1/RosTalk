@@ -801,7 +801,7 @@ export function OnboardingWizard() {
                     {testing ? t("voice.testStop") : t("voice.testStart")}
                   </Button>
                 </div>
-                {voiceState?.error ? (
+                {voiceState?.error && !voiceState.mediaIssue ? (
                   <p className="mt-2 text-[11px] text-danger">
                     {t("voice.deviceError")}
                   </p>

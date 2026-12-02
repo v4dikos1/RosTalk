@@ -29,6 +29,16 @@ export interface LayoutDraft {
   placements: Placement[];
 }
 
+/** True when the draft repeats the saved layout: same background, same placements in the same order. */
+function sameLayout(draft: LayoutDraft, saved: Layout): boolean {
+  if (draft.background !== saved.background || draft.placements.length !== saved.placements.length) return false;
+  return draft.placements.every((placement, index) => {
+    const other = saved.placements[index];
+    return other !== undefined && placement.itemId === other.itemId && placement.x === other.x && placement.y === other.y &&
+      placement.scale === other.scale && placement.rotation === other.rotation;
+  });
+}
+
 export interface GameStoreState {
   loading: boolean;
   state: GameState | null;
@@ -279,7 +289,8 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
       },
 
       setDraft(draft) {
-        set({ draft });
+        const saved = get().state;
+        set({ draft: draft && saved && sameLayout(draft, saved.layout) ? null : draft });
       },
       reloadLayout() {
         set({ draft: null, conflict: false, error: null });

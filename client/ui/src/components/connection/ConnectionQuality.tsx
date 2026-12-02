@@ -68,6 +68,7 @@ export function ConnectionQuality({ compact = false }: { compact?: boolean }) {
 
   const phaseQuality = qualityFor({
     connection: state?.connection ?? null,
+    media: voice?.media ?? null,
     voiceChannelId: voice?.channelId ?? 0,
     stats,
     previous: previousStats,
@@ -75,13 +76,24 @@ export function ConnectionQuality({ compact = false }: { compact?: boolean }) {
   const quality =
     phaseQuality === "good" ? latencyQuality(latency) : phaseQuality;
   const connected = state?.connection === "connected";
-  const label = connected
-    ? t("quality.online")
-    : state?.connection === "reconnecting"
+  // `voice.error` also carries media failures (P40 A2); only a failure with no
+  // `mediaIssue` is about the microphone device (P40 L2).
+  const deviceFailed = Boolean(voice?.error) && !voice?.mediaIssue;
+  // The label follows the media phase too: "online" next to a red indicator
+  // would contradict the bar.
+  const label = !connected
+    ? state?.connection === "reconnecting"
       ? t("quality.reconnecting")
       : state?.connection === "connecting"
         ? t("quality.connecting")
-        : t("quality.offline");
+        : t("quality.offline")
+    : voice?.media === "failed"
+      ? t("quality.offline")
+      : voice?.media === "reconnecting"
+        ? t("quality.reconnecting")
+        : voice?.media === "connecting"
+          ? t("quality.connecting")
+          : t("quality.online");
   const activeServer = state?.servers.find(
     (server) => server.id === state?.activeServerId,
   );
@@ -166,8 +178,14 @@ export function ConnectionQuality({ compact = false }: { compact?: boolean }) {
             </>
           ) : null}
           <dt className="text-muted">{t("quality.microphone")}</dt>
-          <dd className={cn(voice?.error ? "text-danger" : "text-success")}>
-            {voice?.error
+          {/* `voice.error` also carries media failures; only a failure with no
+              `mediaIssue` is about the device (P40 L2). */}
+          <dd
+            className={cn(
+              deviceFailed ? "text-danger" : "text-success",
+            )}
+          >
+            {deviceFailed
               ? t("voice.deviceError")
               : voice
                 ? t("quality.capturing", { db: Math.round(levelDb) })

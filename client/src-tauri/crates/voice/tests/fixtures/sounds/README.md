@@ -19,3 +19,9 @@ Generated 2026-11-30 with FFmpeg 8.1.1 (libmp3lame, libvorbis, libopus):
 Every file is well under the 2 MiB import limit; the valid clips are under
 5 KB. To regenerate them, run the commands above from this directory with any
 recent FFmpeg build.
+
+`mention-p36-a.wav` is not an import fixture: it is the mention cue as shipped
+in stage P36, kept as the reference that the P40 "uh-oh" motif is compared
+against in `sounds.rs` (`the_mention_motif_no_longer_matches_the_p36_candidate`).
+It is a byte copy of that bank file and is CC0-1.0 like the rest of the built-in
+bank.

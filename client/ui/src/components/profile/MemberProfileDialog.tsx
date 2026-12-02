@@ -1,5 +1,4 @@
-import { LogIn, MessageCircle } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Avatar } from "@/components/ui/avatar";
@@ -18,7 +17,7 @@ import type {
   UserView,
 } from "@/core/api";
 import { avatarColors } from "@/lib/avatar";
-import { AVATAR_SIZE, avatarUrl } from "@/lib/avatars";
+import { avatarUrl } from "@/lib/avatars";
 import { joinVoiceChannel } from "@/lib/channels";
 import { roleName, roleNameStyle } from "@/lib/roles";
 import { formatClock, formatRelative } from "@/lib/time";
@@ -49,15 +48,18 @@ export interface MemberProfileDialogProps {
   onOpenTree?: (() => void) | undefined;
 }
 
+/** A profile taller than six roles would only repeat the same colour row. */
+const MAX_ROLE_CHIPS = 6;
+
 /**
  * Read-only profile of another member (stage P36).
  *
  * Presence comes from the live user list; a person who is not there is an
  * offline row of the directory with a last-seen time. An older server sends no
- * directory, so the last-seen block is simply absent instead of unknown. Only
- * actions that already exist elsewhere appear here: a direct message, a move
- * into the member's voice channel under the same conditions as the context
- * menu, and the tree when its plugin is running. Volume and the local mute stay
+ * directory, so the detail line is simply absent instead of unknown. A direct
+ * message is offered to everyone the directory knows, online or not; a move
+ * into the member's voice channel keeps the conditions of the context menu, and
+ * the tree appears when its plugin is running. Volume and the local mute stay
  * in the context menu.
  */
 export function MemberProfileDialog({
@@ -79,6 +81,7 @@ export function MemberProfileDialog({
   // The failure belongs to one URL and one opening: a new hash or a new
   // opening is a new attempt, so a temporary error does not stay forever.
   const [failure, setFailure] = useState<{ source: string; attempt: number } | null>(null);
+  const dmButton = useRef<HTMLButtonElement>(null);
 
   const profile = user ?? member;
   if (!profile) {
@@ -100,8 +103,25 @@ export function MemberProfileDialog({
   const memberRoles = roles
     .filter((role) => profile.roleIds.includes(role.id))
     .sort((a, b) => b.position - a.position || a.name.localeCompare(b.name));
+  const visibleRoles = memberRoles.slice(0, MAX_ROLE_CHIPS);
+  const hiddenRoles = memberRoles.length - visibleRoles.length;
 
   const flags = user ? userVoiceFlags(user) : null;
+  const away = online && flags?.away === true;
+  const presence = !online ? "offline" : away ? "away" : "online";
+  const presenceLabel =
+    presence === "offline"
+      ? t("users.offline")
+      : presence === "away"
+        ? t("users.away")
+        : t("users.online");
+  const dotClass =
+    presence === "offline"
+      ? "border border-border-strong"
+      : presence === "away"
+        ? "bg-warning"
+        : "bg-success";
+
   const voiceLabels = [
     flags?.micMuted ? t("users.micMuted") : null,
     flags?.soundMuted ? t("users.soundMuted") : null,
@@ -115,9 +135,11 @@ export function MemberProfileDialog({
   const friendChannel =
     online && user && canJoinUserChannel(user, state) ? channel : undefined;
 
-  const seenAt =
+  // The status already says "online"; the detail only repeats the clock, so a
+  // newcomer and a person who went away both keep one quiet line.
+  const detail =
     online && user.connectedAtUnixMs > 0
-      ? t("userMenu.connectedAt", {
+      ? t("memberProfile.since", {
           time: formatClock(user.connectedAtUnixMs, locale),
         })
       : !online && member && member.lastSeenAtUnixMs > 0
@@ -137,134 +159,169 @@ export function MemberProfileDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="w-[min(380px,92vw)]"
+        className="w-[min(420px,92vw)]"
         data-testid="member-profile"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          dmButton.current?.focus();
+        }}
       >
-        <div className="min-h-0 overflow-y-auto p-4">
-          <DialogTitle className="truncate text-[15px] font-semibold text-foreground">
-            {nickname}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            {t("memberProfile.title")}
-          </DialogDescription>
-
-          <div className="mt-3 flex justify-center">
-            {showPicture ? (
-              <img
-                src={source}
-                alt={t("avatar.viewer.imageAlt", { name: nickname })}
-                width={AVATAR_SIZE}
-                height={AVATAR_SIZE}
-                draggable={false}
-                data-testid="member-profile-avatar"
-                className="size-64 rounded-lg bg-background object-contain"
-                onError={() => setFailure({ source, attempt })}
-              />
-            ) : (
-              <Avatar
-                className="size-64 rounded-lg"
-                data-testid="member-profile-avatar-fallback"
-              >
-                <span
-                  className="flex size-full items-center justify-center rounded-[inherit] text-6xl font-semibold"
-                  style={{ backgroundColor: fill, color: ink }}
+        <div className="min-h-0 overflow-y-auto p-5">
+          <div className="flex items-start gap-4">
+            <div className="shrink-0">
+              {showPicture ? (
+                <img
+                  src={source}
+                  alt={t("avatar.viewer.imageAlt", { name: nickname })}
+                  width={88}
+                  height={88}
+                  draggable={false}
+                  data-testid="member-profile-avatar"
+                  className="size-22 rounded-sm object-cover"
+                  onError={() => setFailure({ source, attempt })}
+                />
+              ) : (
+                <Avatar
+                  className="size-22 rounded-sm"
+                  data-testid="member-profile-avatar-fallback"
                 >
-                  {initials(nickname)}
+                  <span
+                    className="flex size-full items-center justify-center rounded-[inherit] text-2xl font-semibold"
+                    style={{ backgroundColor: fill, color: ink }}
+                  >
+                    {initials(nickname)}
+                  </span>
+                </Avatar>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1 pt-0.5">
+              <DialogTitle className="truncate pr-8 text-[15px] font-semibold text-foreground">
+                {nickname}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                {t("memberProfile.title")}
+              </DialogDescription>
+
+              <p
+                className="mt-1 text-[12px] font-medium text-foreground"
+                data-testid="member-profile-status"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className={`size-2 shrink-0 rounded-full ${dotClass}`}
+                  />
+                  {presenceLabel}
                 </span>
-              </Avatar>
-            )}
-          </div>
+                {detail ? (
+                  <>
+                    {" "}
+                    <span className="font-normal text-faint">{detail}</span>
+                  </>
+                ) : null}
+              </p>
 
-          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
-            <dt className="text-faint">{t("memberProfile.presence")}</dt>
-            <dd className="min-w-0 text-muted" data-testid="member-profile-status">
-              {online ? (flags?.away ? t("users.away") : t("users.online")) : t("users.offline")}
-              {seenAt ? (
-                <span className="block text-[11px] text-faint">{seenAt}</span>
-              ) : null}
-            </dd>
-
-            <dt className="text-faint">{t("memberProfile.roles")}</dt>
-            <dd className="min-w-0">
               {memberRoles.length === 0 ? (
-                <span className="text-muted" data-testid="member-profile-no-roles">
+                <span
+                  className="mt-2 block text-[11px] text-faint"
+                  data-testid="member-profile-no-roles"
+                >
                   {t("memberProfile.noRoles")}
                 </span>
               ) : (
                 <span
-                  className="flex flex-wrap gap-1"
+                  className="mt-2 flex flex-wrap gap-1"
                   data-testid="member-profile-roles"
                 >
-                  {memberRoles.map((role) => (
+                  {visibleRoles.map((role) => (
                     <span
                       key={role.id}
                       data-testid={`member-profile-role-${role.id}`}
-                      className="rounded-sm bg-raised px-1.5 py-0.5 text-[11px]"
+                      className="inline-flex h-5 items-center rounded-sm bg-raised px-1.5 text-[11px]"
                       style={roleNameStyle(role.color)}
                     >
                       {roleName(role, t)}
                     </span>
                   ))}
+                  {hiddenRoles > 0 ? (
+                    <span
+                      data-testid="member-profile-roles-more"
+                      className="inline-flex h-5 items-center rounded-sm bg-raised px-1.5 text-[11px] text-faint"
+                    >
+                      +{hiddenRoles}
+                    </span>
+                  ) : null}
                 </span>
               )}
-            </dd>
-
-            {online ? (
-              <>
-                <dt className="text-faint">{t("memberProfile.channel")}</dt>
-                <dd className="min-w-0 truncate text-muted" data-testid="member-profile-channel">
-                  {channel ? channel.name : t("members.noChannel")}
-                </dd>
-              </>
-            ) : null}
-
-            {online && voiceLabels.length > 0 ? (
-              <>
-                <dt className="text-faint">{t("memberProfile.voice")}</dt>
-                <dd className="min-w-0 text-muted" data-testid="member-profile-voice">
-                  {voiceLabels.join(" · ")}
-                </dd>
-              </>
-            ) : null}
-          </dl>
+            </div>
+          </div>
 
           {online ? (
-            <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-3">
+            <dl className="mt-4 space-y-1 border-t border-border pt-3 text-[12px]">
+              <div className="flex items-start gap-3">
+                <dt className="w-22 shrink-0 text-[11px] leading-5 text-faint">
+                  {t("memberProfile.channel")}
+                </dt>
+                <dd
+                  className="min-w-0 flex-1 truncate text-muted"
+                  data-testid="member-profile-channel"
+                >
+                  {channel ? channel.name : t("members.noChannel")}
+                </dd>
+              </div>
+              {voiceLabels.length > 0 ? (
+                <div className="flex items-start gap-3">
+                  <dt className="w-22 shrink-0 text-[11px] leading-5 text-faint">
+                    {t("memberProfile.voice")}
+                  </dt>
+                  <dd
+                    className="min-w-0 flex-1 text-muted"
+                    data-testid="member-profile-voice"
+                  >
+                    {voiceLabels.join(" · ")}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+            <Button
+              ref={dmButton}
+              size="sm"
+              className="h-8"
+              onClick={() => {
+                onOpenChange(false);
+                openDm(profile.id);
+              }}
+              data-testid="member-profile-dm"
+            >
+              {t("chat.sendDirect")}
+            </Button>
+            {friendChannel ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-8"
+                onClick={() => void joinMemberChannel()}
+                data-testid="member-profile-join"
+              >
+                {t("tree.joinUser", { channel: friendChannel.name })}
+              </Button>
+            ) : null}
+            {onOpenTree ? (
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  onOpenChange(false);
-                  openDm(profile.id);
-                }}
-                data-testid="member-profile-dm"
+                className="ml-auto h-8"
+                onClick={onOpenTree}
+                data-testid="member-profile-tree"
               >
-                <MessageCircle className="size-3.5" aria-hidden />
-                {t("chat.sendDirect")}
+                {t("newYearShell.tree")}
               </Button>
-              {friendChannel ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void joinMemberChannel()}
-                  data-testid="member-profile-join"
-                >
-                  <LogIn className="size-3.5" aria-hidden />
-                  {t("tree.joinUser", { channel: friendChannel.name })}
-                </Button>
-              ) : null}
-              {onOpenTree ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={onOpenTree}
-                  data-testid="member-profile-tree"
-                >
-                  {t("newYearShell.tree")}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

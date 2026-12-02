@@ -11,6 +11,9 @@
 # For a local directory source (an offline/LAN share), use -Relative: the
 # manifest then names the installer by file name, and the client reads it from
 # the same directory.
+#
+# Add -Mandatory when the release must not be skipped: the client then shows a
+# modal on launch with only "Обновить" and "Выйти из RosTalk" (P40, ADR 0019).
 param(
     [Parameter(Mandatory = $true)]
     [string] $Version,
@@ -24,7 +27,9 @@ param(
 
     [string] $Notes = '',
 
-    [switch] $Relative
+    [switch] $Relative,
+
+    [switch] $Mandatory
 )
 
 Set-StrictMode -Version Latest
@@ -58,6 +63,9 @@ $manifest = [ordered]@{
     version   = $Version
     notes     = $Notes
     pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    # Only a JSON boolean true blocks the client (P40); a missing flag or false
+    # keeps the update optional.
+    mandatory = [bool]$Mandatory
     platforms = [ordered]@{
         'windows-x86_64' = [ordered]@{
             signature = $signature
@@ -71,4 +79,5 @@ $json = $manifest | ConvertTo-Json -Depth 5
 # and should not depend on that.
 $outPath = if ([System.IO.Path]::IsPathRooted($Out)) { $Out } else { Join-Path (Get-Location) $Out }
 [System.IO.File]::WriteAllText($outPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "wrote $Out ($Version, $url)"
+$mode = if ($Mandatory) { 'mandatory' } else { 'optional' }
+Write-Host "wrote $Out ($Version, $mode, $url)"

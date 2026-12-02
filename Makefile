@@ -130,7 +130,7 @@ UI_DEPS_STAMP := $(UI_DIR)/node_modules/.package-lock.json
 	release-server dev-server dev-client dev-server-docker test-server-docker check-media \
 	test-install-docker check-anticheat check-anticheat-imports precommit install-hooks \
 	server-bundle client-portable test-client-install-docker \
-	build-server-setup dev-server-setup release publish-release \
+	build-server-setup dev-server-setup release release-json-test publish-release \
 	mutants mutants-rust mutants-go mutants-ui mutants-report
 
 help:
@@ -302,7 +302,7 @@ check-anticheat-imports:
 
 check: proto-lint proto-format $(PROTO_BREAKING) go-lint go-fmt go-test \
 	rust-fmt rust-lint rust-test $(RUST_VOICE) $(RUST_BINDINGS) ui-typecheck ui-lint ui-test verify-generated \
-	check-anticheat
+	check-anticheat release-json-test
 
 # Fast subset for the pre-commit hook: no builds, no tests.
 precommit: proto-lint proto-format go-fmt rust-fmt
@@ -399,6 +399,11 @@ build-client: ui-deps
 build-server-setup: export TAURI_APP_PATH := $(SETUP_APP_PATH)
 build-server-setup: ui-deps
 	cd client && $(NPM) --prefix ui exec -- tauri build --no-bundle
+
+# The updater manifest written by `make release` (deploy/client/latest-json.sh):
+# valid JSON with the mandatory flag both ways (P40). Pure shell, no build.
+release-json-test:
+	"$(SH)" deploy/client/test-latest-json.sh
 
 # The whole release in dist/release-$(VERSION) (ADR 0026, docs/RELEASE.md):
 # client installer, portable client, server installer zip, Linux server

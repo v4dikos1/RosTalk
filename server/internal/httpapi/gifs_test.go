@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -63,13 +64,16 @@ func (b *syncBuffer) String() string {
 type gifProvider struct {
 	server *httptest.Server
 
-	mu          sync.Mutex
-	pageCalls   int
-	mediaCalls  int
-	pageStatus  int
-	mediaStatus int
-	retryAfter  string
-	lastPage    url.Values
+	mu           sync.Mutex
+	pageCalls    int
+	mediaCalls   int
+	pageStatus   int
+	mediaStatus  int
+	retryAfter   string
+	oversizeGIF  bool
+	oversizeTiny bool
+	oversizePage bool
+	lastPage     url.Values
 }
 
 func newGifProvider(t *testing.T) *gifProvider {
@@ -88,6 +92,7 @@ func (p *gifProvider) handle(w http.ResponseWriter, r *http.Request) {
 		p.lastPage = r.URL.Query()
 		status := p.pageStatus
 		retryAfter := p.retryAfter
+		oversize := p.oversizePage
 		p.mu.Unlock()
 		if retryAfter != "" {
 			w.Header().Set("Retry-After", retryAfter)
@@ -96,15 +101,28 @@ func (p *gifProvider) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 			return
 		}
+		if oversize {
+			// Declared only: the client rejects the page before reading it.
+			w.Header().Set("Content-Length", strconv.FormatInt(gifs.MaxAPIBytes+1, 10))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(p.pageJSON(r.Host))
 	case "/media/one.gif":
 		p.mu.Lock()
 		p.mediaCalls++
 		status := p.mediaStatus
+		oversize := p.oversizeGIF
 		p.mu.Unlock()
 		if status != 0 {
 			w.WriteHeader(status)
+			return
+		}
+		if oversize {
+			// Declared only: the client rejects it before reading the body.
+			w.Header().Set("Content-Length", strconv.FormatInt(gifs.MaxGIFBytes+1, 10))
+			w.WriteHeader(http.StatusOK)
 			return
 		}
 		_, _ = w.Write(gifBytes)
@@ -112,9 +130,15 @@ func (p *gifProvider) handle(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.mediaCalls++
 		status := p.mediaStatus
+		oversize := p.oversizeTiny
 		p.mu.Unlock()
 		if status != 0 {
 			w.WriteHeader(status)
+			return
+		}
+		if oversize {
+			w.Header().Set("Content-Length", strconv.FormatInt(gifs.MaxPreviewBytes+1, 10))
+			w.WriteHeader(http.StatusOK)
 			return
 		}
 		_, _ = w.Write(webpBytes)
@@ -124,9 +148,11 @@ func (p *gifProvider) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *gifProvider) pageJSON(host string) []byte {
+	// The provider query marker proves that no route, log or counter can carry
+	// the request itself: the media URLs are accepted, but nothing echoes them.
 	return []byte(`{"results":[{"id":"1","title":"One","media_formats":{` +
-		`"gif":{"url":"https://` + host + `/media/one.gif","dims":[50,40]},` +
-		`"tinygif":{"url":"https://` + host + `/media/one-tiny.gif","dims":[50,40]}}}]}`)
+		`"gif":{"url":"https://` + host + `/media/one.gif?pt=provider-secret","dims":[50,40]},` +
+		`"tinygif":{"url":"https://` + host + `/media/one-tiny.gif?pt=provider-secret","dims":[50,40]}}}]}`)
 }
 
 func (p *gifProvider) counts() (pages, media int) {
@@ -140,6 +166,25 @@ func (p *gifProvider) setPageStatus(status int, retryAfter string) {
 	defer p.mu.Unlock()
 	p.pageStatus = status
 	p.retryAfter = retryAfter
+}
+
+func (p *gifProvider) setOversize(gif, tiny bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.oversizeGIF = gif
+	p.oversizeTiny = tiny
+}
+
+func (p *gifProvider) setOversizePage(oversize bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.oversizePage = oversize
+}
+
+func (p *gifProvider) setMediaStatus(status int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.mediaStatus = status
 }
 
 func (p *gifProvider) lastQuery() url.Values {
@@ -865,20 +910,57 @@ func TestGifServerRateLimitAndProviderCooldown(t *testing.T) {
 
 	t.Run("provider cooldown", func(t *testing.T) {
 		fixture := newGifFixture(t)
-		fixture.provider.setPageStatus(http.StatusTooManyRequests, "1")
-		reply := fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/search?q=cat", token: fixture.memberSession})
+		// Mint the ids first so the cooldown can be observed on the media path
+		// as well as on the page path.
+		reply := fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/trending", token: fixture.memberSession})
+		requireGifStatus(t, reply, http.StatusOK)
+		var page struct {
+			Items []struct {
+				ID        string `json:"id"`
+				PreviewID string `json:"previewId"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(reply.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
+			t.Fatalf("decode page: %v", err)
+		}
+
+		fixture.provider.setMediaStatus(http.StatusTooManyRequests)
+		reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/media/" + page.Items[0].ID, token: fixture.memberSession})
 		requireGifStatus(t, reply, http.StatusTooManyRequests)
 		if code := errorCode(t, reply); code != "rate_limited" {
 			t.Fatalf("code = %q", code)
 		}
-		if reply.Header().Get("Retry-After") == "" {
+		header := reply.Header().Get("Retry-After")
+		if header == "" {
 			t.Fatal("429 has no Retry-After header")
 		}
-		// The service cools down: the next query does not reach KLIPY.
-		reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/search?q=dog", token: fixture.memberSession})
+		// The WebView cannot read Retry-After, so the seconds are in the body
+		// and must agree with the header.
+		var body struct {
+			Error struct {
+				Code       string `json:"code"`
+				RetryAfter int    `json:"retry_after"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(reply.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode 429 body: %v", err)
+		}
+		if body.Error.Code != "rate_limited" || strconv.Itoa(body.Error.RetryAfter) != header {
+			t.Fatalf("429 body = %s, header = %q", reply.Body.String(), header)
+		}
+		if got := fixture.settings(t).Failures["rate_limited"]; got != 1 {
+			t.Fatalf("failures[rate_limited] = %d, want 1", got)
+		}
+
+		// The service cools down: the other uncached target does not reach
+		// KLIPY and is counted as cooldown, not as a second rate_limited.
+		reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/media/" + page.Items[0].PreviewID, token: fixture.memberSession})
 		requireGifStatus(t, reply, http.StatusTooManyRequests)
-		if pages, _ := fixture.provider.counts(); pages != 1 {
-			t.Fatalf("provider requests during the cooldown = %d, want 1", pages)
+		if got := fixture.settings(t).Failures["cooldown"]; got != 1 {
+			t.Fatalf("failures[cooldown] = %d, want 1", got)
+		}
+		if pages, media := fixture.provider.counts(); pages != 1 || media != 1 {
+			t.Fatalf("provider requests during the cooldown = %d pages, %d media; want 1 and 1", pages, media)
 		}
 	})
 }
@@ -995,6 +1077,9 @@ func TestGifKeyNeverLeaks(t *testing.T) {
 		}
 		if strings.Contains(text, keyHash) {
 			t.Fatalf("a key hash leaked into %s: %s", where, text)
+		}
+		if strings.Contains(text, "https://") || strings.Contains(text, "?pt=") {
+			t.Fatalf("a provider URL leaked into %s: %s", where, text)
 		}
 	}
 	do := func(call gifCall, want int) *httptest.ResponseRecorder {
@@ -1176,10 +1261,10 @@ func TestGifSettingsResponseShape(t *testing.T) {
 	if err := json.Unmarshal(reply.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode settings: %v", err)
 	}
-	if len(raw) != 4 {
+	if len(raw) != 5 {
 		t.Fatalf("settings fields = %v", raw)
 	}
-	for _, field := range []string{"enabled", "configured", "source", "health"} {
+	for _, field := range []string{"enabled", "configured", "source", "health", "failures"} {
 		if _, ok := raw[field]; !ok {
 			t.Fatalf("settings is missing %q: %v", field, raw)
 		}
@@ -1187,7 +1272,128 @@ func TestGifSettingsResponseShape(t *testing.T) {
 	if raw["source"] != "file" || raw["health"] != "unknown" {
 		t.Fatalf("settings = %v", raw)
 	}
+	// The counter map is the closed reason set, all zeros before any request.
+	failures, ok := raw["failures"].(map[string]any)
+	if !ok {
+		t.Fatalf("failures = %v", raw["failures"])
+	}
+	for _, reason := range []string{
+		"no_gif", "bad_url", "host", "url_long", "id_invalid",
+		"id_unknown", "too_large", "bad_signature", "status_4xx", "status_5xx",
+		"timeout", "network", "rate_limited", "cooldown",
+	} {
+		if value, ok := failures[reason]; !ok || value != float64(0) {
+			t.Fatalf("failures[%q] = %v", reason, failures[reason])
+		}
+	}
 	if reply.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("Cache-Control = %q", reply.Header().Get("Cache-Control"))
+	}
+}
+
+func TestGifOversizedPageIsUnavailable(t *testing.T) {
+	// The 512 KiB page limit is a page failure: the client must not tell the
+	// user that the GIF they picked is too heavy to send (P40 L5).
+	fixture := newGifFixture(t)
+	fixture.provider.setOversizePage(true)
+
+	reply := fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/trending", token: fixture.memberSession})
+	requireGifStatus(t, reply, http.StatusBadGateway)
+	if code := errorCode(t, reply); code != "gif_unavailable" {
+		t.Fatalf("code = %q: %s", code, reply.Body.String())
+	}
+	if got := fixture.settings(t).Failures["too_large"]; got != 0 {
+		t.Fatalf("failures[too_large] = %d, want 0: a page is not a media size", got)
+	}
+}
+
+func TestGifTooLargeResponses(t *testing.T) {
+	cases := []struct {
+		name    string
+		gif     bool
+		preview bool
+	}{
+		{name: "full gif", gif: true},
+		{name: "preview", preview: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newGifFixture(t)
+			fixture.provider.setOversize(test.gif, test.preview)
+
+			reply := fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/trending", token: fixture.memberSession})
+			requireGifStatus(t, reply, http.StatusOK)
+			var page struct {
+				Items []struct {
+					ID        string `json:"id"`
+					PreviewID string `json:"previewId"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(reply.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
+				t.Fatalf("decode page: %v", err)
+			}
+			id := page.Items[0].ID
+			if test.preview {
+				id = page.Items[0].PreviewID
+			}
+			reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/media/" + id, token: fixture.memberSession})
+			requireGifStatus(t, reply, http.StatusBadGateway)
+			if code := errorCode(t, reply); code != "gif_too_large" {
+				t.Fatalf("code = %q: %s", code, reply.Body.String())
+			}
+			if got := fixture.settings(t).Failures["too_large"]; got != 1 {
+				t.Fatalf("failures[too_large] = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestGifFailuresOnlyForAdmins(t *testing.T) {
+	fixture := newGifFixture(t)
+	// A member never sees the administrator view, so it never sees counters.
+	reply := fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/settings", token: fixture.memberSession})
+	requireGifStatus(t, reply, http.StatusForbidden)
+	if strings.Contains(reply.Body.String(), "failures") {
+		t.Fatalf("a member saw the counters: %s", reply.Body.String())
+	}
+
+	// One unknown id and one provider failure move two counters and write one
+	// log line.
+	reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/media/" + strings.Repeat("b", 32), token: fixture.memberSession})
+	requireGifStatus(t, reply, http.StatusNotFound)
+	reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/trending", token: fixture.memberSession})
+	requireGifStatus(t, reply, http.StatusOK)
+	var page struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(reply.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
+		t.Fatalf("decode page: %v", err)
+	}
+	fixture.provider.setMediaStatus(http.StatusBadGateway)
+	reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/media/" + page.Items[0].ID, token: fixture.memberSession})
+	requireGifStatus(t, reply, http.StatusBadGateway)
+
+	settings := fixture.settings(t)
+	if settings.Failures["id_unknown"] != 1 || settings.Failures["status_5xx"] != 1 {
+		t.Fatalf("failures = %v", settings.Failures)
+	}
+	reply = fixture.call(t, gifCall{method: http.MethodGet, path: "/api/v1/gifs/settings", token: fixture.adminToken})
+	requireGifStatus(t, reply, http.StatusOK)
+	body := reply.Body.String()
+	if !strings.Contains(body, `"failures"`) {
+		t.Fatalf("settings has no failures: %s", body)
+	}
+	for _, fragment := range []string{"https://", "?pt=", "provider-secret", gifTestKey} {
+		if strings.Contains(body, fragment) {
+			t.Fatalf("settings leaked %q: %s", fragment, body)
+		}
+		if strings.Contains(fixture.logs.String(), fragment) {
+			t.Fatalf("logs leaked %q", fragment)
+		}
+	}
+	if !strings.Contains(fixture.logs.String(), "phase=media") || !strings.Contains(fixture.logs.String(), "reason=status_5xx") {
+		t.Fatalf("the media failure was not logged with phase and reason: %s", fixture.logs.String())
 	}
 }

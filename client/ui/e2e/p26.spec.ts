@@ -73,8 +73,9 @@ async function expectVoiceGroupOnce(page: Page) {
   await expect(voice).toBeVisible();
   await expect(voice.getByTestId("control-mic")).toBeVisible();
   await expect(voice.getByTestId("control-gate")).toBeVisible();
-  await expect(voice.getByTestId("control-mic-test")).toBeVisible();
   await expect(voice.getByTestId("control-sound")).toBeVisible();
+  await expect(voice.getByTestId("control-share")).toBeVisible();
+  await expect(voice.getByTestId("control-sound-settings")).toBeVisible();
   await expect(voice.getByTestId("control-leave")).toBeVisible();
   await expect(page.getByTestId("control-bar").getByTestId("control-mic")).toHaveCount(
     0,
@@ -266,8 +267,9 @@ test.describe("P26 keyboard and focus", () => {
     for (const id of [
       "control-mic",
       "control-gate",
-      "control-mic-test",
       "control-sound",
+      "control-share",
+      "control-sound-settings",
       "control-leave",
     ]) {
       const button = page.getByTestId(id);

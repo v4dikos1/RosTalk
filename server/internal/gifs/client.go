@@ -200,22 +200,6 @@ func (c *client) hostAllowed(host string) bool {
 	return false
 }
 
-func (c *client) validateURL(target *url.URL) error {
-	if target == nil || target.Scheme != "https" || target.User != nil {
-		return errHostNotAllowed
-	}
-	if target.Port() != "" && target.Port() != "443" && !c.allowNonStandardPort {
-		return errHostNotAllowed
-	}
-	if !c.hostAllowed(target.Hostname()) {
-		return errHostNotAllowed
-	}
-	if target.Fragment != "" {
-		return errHostNotAllowed
-	}
-	return nil
-}
-
 func (c *client) checkRedirect(req *http.Request, via []*http.Request) error {
 	// The provider key sits in the query string; Referer would leak it to the
 	// redirect target even when the target itself is allowed.
@@ -266,9 +250,58 @@ func blockedIP(ip net.IP) bool {
 	return false
 }
 
-func (c *client) mediaURLAllowed(raw string) bool {
+// urlRejection classifies why a provider URL may not be fetched. The
+// classification never keeps the URL, so callers can report a closed reason.
+type urlRejection int
+
+const (
+	urlAccepted urlRejection = iota
+	urlMalformed
+	urlHostNotAllowed
+)
+
+// rejectURL is the single place that decides whether a provider URL may be
+// fetched. validateURL turns the answer into the historical sentinel error and
+// mediaURLRejection into the closed counter reason.
+func (c *client) rejectURL(target *url.URL) urlRejection {
+	if target == nil || target.Scheme != "https" || target.User != nil {
+		return urlMalformed
+	}
+	if target.Port() != "" && target.Port() != "443" && !c.allowNonStandardPort {
+		return urlMalformed
+	}
+	if !c.hostAllowed(target.Hostname()) {
+		return urlHostNotAllowed
+	}
+	if target.Fragment != "" {
+		return urlMalformed
+	}
+	return urlAccepted
+}
+
+func (c *client) validateURL(target *url.URL) error {
+	if c.rejectURL(target) != urlAccepted {
+		return errHostNotAllowed
+	}
+	return nil
+}
+
+// mediaURLRejection reports whether the provider URL may be fetched and, when
+// it may not, the closed reason: an unparseable or malformed URL is bad_url, a
+// host outside the allowlist is host. The URL itself never leaves the check.
+func (c *client) mediaURLRejection(raw string) (string, bool) {
 	parsed, err := url.Parse(raw)
-	return err == nil && c.validateURL(parsed) == nil
+	if err != nil {
+		return reasonBadURL, false
+	}
+	switch c.rejectURL(parsed) {
+	case urlAccepted:
+		return "", true
+	case urlHostNotAllowed:
+		return reasonHost, false
+	default:
+		return reasonBadURL, false
+	}
 }
 
 func (c *client) page(ctx context.Context, key Key, kind pageKind, query, cursor string, locale Locale, customerID string) ([]byte, error) {
@@ -294,7 +327,9 @@ func (c *client) page(ctx context.Context, key Key, kind pageKind, query, cursor
 		pairs.Set("customer_id", customerID)
 	}
 	base.RawQuery = pairs.Encode()
-	return c.fetch(ctx, base, MaxAPIBytes, c.timeouts.APIBody, "application/json")
+	// An oversized page is not "the GIF is too heavy to send": the page cannot
+	// be read at all, so the client shows the page/unavailable reason (P40 L5).
+	return c.fetch(ctx, base, MaxAPIBytes, c.timeouts.APIBody, "application/json", Unavailable)
 }
 
 func (c *client) media(ctx context.Context, target mediaTarget) (Media, error) {
@@ -312,7 +347,7 @@ func (c *client) media(ctx context.Context, target mediaTarget) (Media, error) {
 	case <-ctx.Done():
 		return Media{}, Timeout
 	}
-	data, err := c.fetch(ctx, parsed, target.kind.maxBytes(), c.timeouts.MediaBody, "image/gif,image/webp;q=0.9,*/*;q=0.1")
+	data, err := c.fetch(ctx, parsed, target.kind.maxBytes(), c.timeouts.MediaBody, "image/gif,image/webp;q=0.9,*/*;q=0.1", TooLarge)
 	if err != nil {
 		return Media{}, err
 	}
@@ -323,7 +358,7 @@ func (c *client) media(ctx context.Context, target mediaTarget) (Media, error) {
 	return Media{Bytes: data, ContentType: contentType}, nil
 }
 
-func (c *client) fetch(ctx context.Context, target *url.URL, limit int64, bodyTimeout time.Duration, accept string) ([]byte, error) {
+func (c *client) fetch(ctx context.Context, target *url.URL, limit int64, bodyTimeout time.Duration, accept string, tooLarge error) ([]byte, error) {
 	if err := c.validateURL(target); err != nil {
 		return nil, Unavailable
 	}
@@ -361,13 +396,13 @@ func (c *client) fetch(ctx context.Context, target *url.URL, limit int64, bodyTi
 		return nil, KeyRejected
 	case http.StatusTooManyRequests:
 		c.startCooldown(response)
-		return nil, RateLimited
+		return nil, reasonError{err: RateLimited, reason: reasonRateLimited}
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, Unavailable
+		return nil, reasonError{err: Unavailable, reason: statusReason(response.StatusCode)}
 	}
 	if response.ContentLength > limit {
-		return nil, Unavailable
+		return nil, tooLarge
 	}
 	bodyTimer := time.AfterFunc(bodyTimeout, cancel)
 	defer bodyTimer.Stop()
@@ -379,9 +414,18 @@ func (c *client) fetch(ctx context.Context, target *url.URL, limit int64, bodyTi
 		return nil, Network
 	}
 	if int64(len(data)) > limit {
-		return nil, Unavailable
+		return nil, tooLarge
 	}
 	return data, nil
+}
+
+// statusReason classifies a non-2xx provider status without keeping the body
+// or the URL.
+func statusReason(status int) string {
+	if status >= 500 {
+		return reasonStatus5xx
+	}
+	return reasonStatus4xx
 }
 
 func (c *client) cooldown() error {
@@ -389,7 +433,7 @@ func (c *client) cooldown() error {
 	until := c.cooldownUntil
 	c.mu.Unlock()
 	if !until.IsZero() && c.now().Before(until) {
-		return RateLimited
+		return reasonError{err: RateLimited, reason: reasonCooldown}
 	}
 	return nil
 }

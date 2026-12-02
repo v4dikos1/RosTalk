@@ -66,6 +66,22 @@ fn voice_config(output: &Path) -> VoiceConfig {
     }
 }
 
+/// Voice channels whose occupants may publish the microphone.
+///
+/// The server's idle channel grants only `screen_share_audio`
+/// (`voiceMicrophoneAllowed`, ADR 0009), so a client there never publishes and
+/// a bot there never speaks. A switch that must prove audio needs two channels
+/// that are not the idle one.
+fn speakable_voice_channels(
+    channels: &[rostalk_core::ChannelView],
+) -> Vec<rostalk_core::ChannelView> {
+    channels
+        .iter()
+        .filter(|channel| channel.kind == rostalk_core::ChannelKindView::Voice && !channel.afk)
+        .cloned()
+        .collect()
+}
+
 fn read_wav(path: &Path) -> Vec<f32> {
     let mut reader = hound::WavReader::open(path).expect("open recording");
     let spec = reader.spec();
@@ -596,6 +612,11 @@ fn wait_for_publish(events: &std::sync::mpsc::Receiver<VoiceEvent>, timeout: Dur
 
 struct StderrLogger;
 
+/// How many rooms the client joined during the current live test. P40 A3
+/// proves the switch order with this counter: a rapid `ch2 -> ch1` must not
+/// join a room per click.
+static JOINED_ROOMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl log::Log for StderrLogger {
     fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
         true
@@ -603,7 +624,11 @@ impl log::Log for StderrLogger {
 
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            eprintln!("[{}] {}", record.level(), record.args());
+            let line = record.args().to_string();
+            if line.contains("joined media room") {
+                JOINED_ROOMS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            eprintln!("[{}] {line}", record.level());
         }
     }
 
@@ -714,6 +739,10 @@ async fn bot_tone_is_recorded_and_client_tone_reaches_the_bot() {
 }
 
 /// Switches channels and fails if the media session ever goes idle first.
+///
+/// The contract of ADR 0011 survives the close-then-connect order of P40 A3:
+/// the state shows the target channel and a media phase that is neither `Idle`
+/// nor channel 0 while the old room closes and the new one opens.
 async fn switch_channel_and_wait(
     core: &CoreHandle,
     events: &std::sync::mpsc::Receiver<VoiceEvent>,
@@ -730,18 +759,19 @@ async fn switch_channel_and_wait(
         for event in events.try_iter() {
             if let VoiceEvent::State(state) = event {
                 eprintln!(
-                    "switch state: media={:?} publishing={} channel={} error={:?}",
-                    state.media, state.publishing, state.channel_id, state.error
+                    "switch state: media={:?} publishing={} allowed={} channel={} error={:?}",
+                    state.media,
+                    state.publishing,
+                    state.publish_allowed,
+                    state.channel_id,
+                    state.error
                 );
                 assert_ne!(
                     state.media,
                     MediaPhase::Idle,
-                    "the old room was closed before the new one connected"
+                    "media went idle during the switch"
                 );
-                assert_ne!(
-                    state.channel_id, 0,
-                    "media was cleared before the new room connected"
-                );
+                assert_ne!(state.channel_id, 0, "media was cleared during the switch");
                 if state.channel_id == channel_id && state.publishing {
                     return;
                 }
@@ -752,21 +782,23 @@ async fn switch_channel_and_wait(
     panic!("did not publish in channel {channel_id} after the switch");
 }
 
-/// A channel switch connects to the new room before closing the old one.
+/// A channel switch closes the old room and then opens the new one.
 ///
 /// Joining another channel makes the server broadcast `UserMoved` before it
-/// sends the new `MediaCredentials`. The core must keep the old room alive for
-/// that window; otherwise the client goes idle, disconnects and only then
-/// connects again (stage 2.3, requirement 8).
+/// sends the new `MediaCredentials`, and the server removes the old media
+/// participant right away (ADR 0011). Since P40 A3 the engine therefore closes
+/// its room first and connects afterwards: two rooms of one identity never
+/// exist, and a fast second click can replace the target before the first room
+/// comes up.
 ///
 /// A bot sits in the new channel: the state assertions alone would not catch a
-/// switch that leaves the client unable to receive audio. The short gap itself
-/// is expected, because the server removes the old media participant as soon as
-/// it issues the new credentials (ADR 0009).
+/// switch that leaves the client unable to receive audio.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires ROSTALK_SERVER_BIN or ROSTALK_TEST_LINK and ROSTALK_HCTL_BIN"]
 async fn switching_channels_keeps_media_until_the_new_room_is_up() {
     init_logging();
+    // The room transitions are the evidence of this test (P40 A3).
+    log::set_max_level(log::LevelFilter::Info);
     let Some(server) = Server::from_env() else {
         eprintln!("skipping: no server");
         return;
@@ -794,18 +826,17 @@ async fn switching_channels_keeps_media_until_the_new_room_is_up() {
         })
         .await
         .expect("connect");
-    let channels: Vec<_> = state
-        .channels
-        .iter()
-        .filter(|channel| channel.kind == rostalk_core::ChannelKindView::Voice)
-        .take(2)
-        .cloned()
-        .collect();
-    assert!(
-        channels.len() >= 2,
-        "the server needs two voice channels, got {}",
-        channels.len()
-    );
+    let channels = speakable_voice_channels(&state.channels);
+    if channels.len() < 2 {
+        eprintln!(
+            "skipping: the stand has {} voice channel(s) that allow the microphone; a \
+             switch that proves audio needs two, because the idle channel mutes its \
+             occupants (ADR 0009)",
+            channels.len()
+        );
+        core.disconnect().await.ok();
+        return;
+    }
     let first = channels[0].id;
     let second = channels[1].id;
 
@@ -828,6 +859,138 @@ async fn switching_channels_keeps_media_until_the_new_room_is_up() {
     assert!(
         bot_tone > neighbours * 4.0,
         "the client receives no audio after the channel switch: {bot_tone} vs {neighbours}"
+    );
+    core.disconnect().await.ok();
+}
+
+/// P40 A3: a fast `ch2 -> ch1` ends in one room in `ch1`.
+///
+/// The old order joined `ch2` first, was removed by the server and only then
+/// joined `ch1`, so the log showed `joined -> ParticipantRemoved -> joined` and
+/// two sessions of one identity existed at once. Now the room is closed before
+/// the next one opens and the last credentials win: at most three `joined media
+/// room` lines (the initial room, the target of the first click and the final
+/// one), and the bot waiting in `ch1` is heard after the switch.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires ROSTALK_SERVER_BIN or ROSTALK_TEST_LINK and ROSTALK_HCTL_BIN"]
+async fn rapid_double_switch_ends_in_the_last_channel() {
+    init_logging();
+    log::set_max_level(log::LevelFilter::Info);
+    let Some(server) = Server::from_env() else {
+        eprintln!("skipping: no server");
+        return;
+    };
+    let hctl = std::env::var("ROSTALK_HCTL_BIN").expect("ROSTALK_HCTL_BIN");
+    let invite = server.new_invite().expect("second invite");
+    let (core, _dir) = make_core();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = dir.path().join("rapid-switch.wav");
+    let (events, events_rx) = std::sync::mpsc::channel();
+    let sink: Arc<dyn Fn(VoiceEvent) + Send + Sync> = Arc::new(move |event| {
+        let _ = events.send(event);
+    });
+    let voice = rostalk_voice::start(voice_config(&output), sink).expect("voice engine");
+    wire(&core, &voice);
+
+    let state = core
+        .connect(rostalk_core::ConnectRequest {
+            target: rostalk_core::ConnectTarget::Link {
+                link: server.link.clone(),
+            },
+            nickname: "alice".to_owned(),
+            password: None,
+            accept_new_certificate: false,
+        })
+        .await
+        .expect("connect");
+    // The final channel must allow the microphone; the intermediate one only
+    // has to exist (the idle channel is a valid hop, ADR 0009).
+    let speakable = speakable_voice_channels(&state.channels);
+    let Some(first_channel) = speakable.first().cloned() else {
+        eprintln!("skipping: the stand has no voice channel that allows the microphone");
+        core.disconnect().await.ok();
+        return;
+    };
+    let first = first_channel.id;
+    let Some(second) = state
+        .channels
+        .iter()
+        .filter(|channel| {
+            channel.kind == rostalk_core::ChannelKindView::Voice && channel.id != first
+        })
+        .min_by_key(|channel| channel.afk)
+        .map(|channel| channel.id)
+    else {
+        eprintln!("skipping: the stand has one voice channel only");
+        core.disconnect().await.ok();
+        return;
+    };
+
+    core.join_channel(first, None).await.expect("join first");
+    wait_for_publish(&events_rx, Duration::from_secs(30));
+
+    // The bot waits in the channel of the *final* click.
+    let _bot = BotProcess::spawn(&hctl, &invite, &first_channel.name, 880, "30s");
+
+    // Two clicks 120 ms apart: the second target arrives while the first room
+    // is still opening or closing.
+    while events_rx.try_recv().is_ok() {}
+    JOINED_ROOMS.store(0, std::sync::atomic::Ordering::SeqCst);
+    core.join_channel(second, None)
+        .await
+        .expect("switch to the second");
+    std::thread::sleep(Duration::from_millis(120));
+    core.join_channel(first, None)
+        .await
+        .expect("switch back to the first");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut connected_in_first = false;
+    while Instant::now() < deadline {
+        for event in events_rx.try_iter() {
+            if let VoiceEvent::State(state) = event {
+                eprintln!(
+                    "rapid switch state: media={:?} publishing={} channel={}",
+                    state.media, state.publishing, state.channel_id
+                );
+                assert_ne!(
+                    state.media,
+                    MediaPhase::Idle,
+                    "media went idle during the rapid switch"
+                );
+                assert_ne!(state.channel_id, 0, "media was cleared during the switch");
+                if state.channel_id == first && state.publishing {
+                    connected_in_first = true;
+                }
+            }
+        }
+        if connected_in_first {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        connected_in_first,
+        "the client did not end up publishing in channel {first}"
+    );
+    let joined = JOINED_ROOMS.load(std::sync::atomic::Ordering::SeqCst);
+    eprintln!("rapid double switch: {joined} joined media room lines");
+    assert!(
+        joined <= 3,
+        "a rapid double switch joined {joined} rooms; the old room must close first"
+    );
+
+    // The bot in the first channel is heard again after the switch.
+    std::thread::sleep(Duration::from_secs(6));
+    voice.shutdown();
+    std::thread::sleep(Duration::from_millis(300));
+    let samples = read_wav(&output);
+    let tail = &samples[samples.len().saturating_sub(4 * 48_000)..];
+    let bot_tone = tone_power(tail, 880.0);
+    let neighbours = (tone_power(tail, 820.0) + tone_power(tail, 940.0)) / 2.0;
+    assert!(
+        bot_tone > neighbours * 4.0,
+        "the client does not hear the bot after the rapid switch: {bot_tone} vs {neighbours}"
     );
     core.disconnect().await.ok();
 }

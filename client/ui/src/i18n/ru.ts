@@ -107,12 +107,11 @@ export const ru = {
   },
   memberProfile: {
     title: "Профиль участника",
-    presence: "Статус",
-    roles: "Роли",
     noRoles: "Без ролей",
     channel: "Канал",
     voice: "Голос",
-    lastSeen: "Был в сети {{time}}",
+    since: "с {{time}}",
+    lastSeen: "{{time}}",
   },
   tree: {
     label: "Каналы",
@@ -512,9 +511,22 @@ export const ru = {
     },
     stages: {
       echoCancellation: "Эхоподавление",
-      noiseSuppression: "Подавление шума WebRTC",
+      noiseSuppression: "Шумоподавление",
       gainControl: "Автоматическая громкость",
-      highPassFilter: "Фильтр низких частот",
+      highPassFilter: "Срез низких частот",
+    },
+    help: {
+      label: "Пояснение: {{name}}",
+      noiseModel:
+        "RNNoise убирает фоновый шум сильнее встроенной модели, но больше нагружает процессор",
+      echoCancellation:
+        "Убирает из микрофона звук колонок, чтобы собеседники не слышали себя",
+      noiseSuppression:
+        "Если выключить, ни одна модель не подавляет шум",
+      gainControl:
+        "Выравнивает громкость голоса, но поднимает фоновый шум в паузах",
+      highPassFilter:
+        "Срезает низкий гул и стук: стол, кондиционер, ветер",
     },
     outputVolume: "Громкость звука",
     levelVoices: "Выравнивать громкость собеседников",
@@ -1206,14 +1218,15 @@ export const ru = {
       "Дальше откроется системный выбор: окно или экран. Отмена не запускает захват.",
     nativeCursorHidden:
       "Системный курсор скрыт; курсор, нарисованный игрой, остаётся в кадре.",
-    nativeBorderStays: "На этой сборке Windows рамка захвата останется видимой.",
+    nativeBorderStays:
+      "На этой версии Windows вокруг окна остаётся жёлтая рамка. Её видите только вы, в стриме её нет.",
     nativeBorderHint:
-      "Приложение попросило ОС убрать рамку; в этой сборке такого API нет. Системный курсор всё равно скрыт.",
+      "Рамку рисует сама Windows, отключить её нельзя. Системный курсор в стриме скрыт.",
     nativeParticipantNote:
       "Нативный захват занимает ваш stream-участник: просмотр других стримов приостановится до его остановки.",
     nativeCancelled: "Выбор источника отменён; захват не начался.",
     nativeBorderNotice:
-      "Windows оставляет рамку захвата на этой сборке; системный курсор скрыт.",
+      "Жёлтую рамку рисует Windows, и видите её только вы. На этой версии её нельзя отключить.",
     nativeTile: "Нативный захват — системный курсор скрыт",
     nativeReconnecting: "Нативный захват — переподключение…",
     nativeSourceClosed: "Выбранное окно закрылось; стрим завершён.",
@@ -1272,8 +1285,6 @@ export const ru = {
     soundOff: "Включить звук",
     soundHint:
       "Выключает входящий звук. Микрофон продолжает работать.",
-    micTestOn: "Прослушать себя",
-    micTestOff: "Остановить прослушивание",
     gate: {
       continuous: "Передача всегда",
       pushToTalk: "По клавише",
@@ -1287,12 +1298,28 @@ export const ru = {
     screen: "Экран",
     screenOn: "Остановить показ экрана",
     screenOff: "Показать экран",
+    soundSettings: "Настройки звука",
     settings: "Настройки",
     connected: "Голосовой канал",
     notConnected: "Не в канале",
     voiceGroup: "Голосовые действия",
     leaveHint: "Покинуть голосовой канал «{{channel}}»",
     transmitting: "Передаю голос",
+    voiceDown: "Голос недоступен",
+    voiceIssueTitle: "Нет связи с голосовым сервером",
+    voiceIssueGaveUp: "Не удалось подключиться к голосу",
+    voiceIssueRetryIn: "Повтор через {{seconds}} с",
+    voiceIssueRetrying: "Подключаемся…",
+    voiceConnect: "Подключиться",
+    voiceIssueKind: {
+      unreachable: "Сервер недоступен",
+      timeout: "Сервер не отвечает",
+      certificateChanged: "Сертификат сервера изменился",
+      rejected: "Сервер отклонил вход",
+      removed: "Сервер завершил голосовую сессию",
+      sessionElsewhere: "Сессия открыта на другом устройстве",
+      unknown: "Голосовой сервер недоступен",
+    },
   },
   gif: {
     button: "GIF",
@@ -1301,10 +1328,14 @@ export const ru = {
     loading: "Загружаем GIF…",
     attribution: "Powered by KLIPY",
     selectFailed: "GIF не загрузился. Попробуйте ещё раз",
+    previewFailed: "Превью недоступно",
     errors: {
       notConfigured: "Каталог выключен",
       keyRejected: "Ключ не принят",
       rateLimited: "Лимит запросов исчерпан. Попробуйте позже",
+      rateLimitedWait: "Слишком много запросов. Подождите {{seconds}} с",
+      tooLarge: "GIF слишком тяжёлый для отправки",
+      expired: "Список устарел, откройте GIF заново",
       network: "Каталог недоступен",
       timeout: "Каталог не отвечает. Проверьте соединение и повторите",
       unavailable: "Каталог недоступен",
@@ -1489,6 +1520,15 @@ export const ru = {
     available: "Доступна v{{version}}",
     update: "Обновить",
     later: "Позже",
+    mandatoryTitle: "Требуется обновление до v{{version}}",
+    mandatoryBody:
+      "Эта версия RosTalk больше не поддерживается. Обновите её, чтобы продолжить.",
+    quit: "Выйти из RosTalk",
+    checkFailedTitle: "Не удалось проверить обновление",
+    checkFailedBody:
+      "Требуется версия v{{version}}, но источник обновлений сейчас недоступен. Проверьте подключение и повторите.",
+    retry: "Повторить",
+    continue: "Продолжить",
   },
   gallery: {
     title: "Галерея компонентов",

@@ -1,4 +1,4 @@
-import type { ConnectionPhase, VoiceStats } from "@/core/api";
+import type { ConnectionPhase, MediaPhase, VoiceStats } from "@/core/api";
 
 /**
  * Connection quality bucket shown by the indicator.
@@ -18,6 +18,8 @@ export type ConnectionQuality =
 export interface QualitySnapshot {
   /** Control-plane connection phase, `null` before the first snapshot. */
   connection: ConnectionPhase | null;
+  /** Media (voice room) phase, `null` before the first voice snapshot. */
+  media: MediaPhase | null;
   /** Media channel id, 0 outside a voice channel. */
   voiceChannelId: number;
   /** Latest media statistics snapshot. */
@@ -45,12 +47,18 @@ export function counterDelta(previous: number, current: number): number {
 }
 
 /**
- * Maps the connection phase and media statistics to one bucket.
+ * Maps the connection phase, the media phase and media statistics to one bucket.
  *
- * - no connection -> `offline`;
- * - connecting or reconnecting -> `fair`;
+ * - no control connection -> `offline`;
+ * - control connecting or reconnecting -> `fair`;
+ * - media failed -> `offline`; media connecting, reconnecting, or no room yet
+ *   while the mirror already has a channel -> `fair`;
  * - connected but not in a voice channel -> `online`;
  * - in a voice channel -> `excellent` / `good` / `fair` by real metrics.
+ *
+ * The media phase comes second only because a control-plane outage already
+ * explains a dead voice path. A failed room is reported as offline even while
+ * the control plane says "connected": the bars must not claim a working call.
  *
  * `mixer_underruns` is deliberately not scored: a remote participant on voice
  * activation sends nothing between phrases, so its track starves the mixer by
@@ -58,6 +66,7 @@ export function counterDelta(previous: number, current: number): number {
  */
 export function qualityFor({
   connection,
+  media,
   voiceChannelId,
   stats,
   previous,
@@ -66,6 +75,18 @@ export function qualityFor({
     return "offline";
   }
   if (connection === "connecting" || connection === "reconnecting") {
+    return "fair";
+  }
+  if (media === "failed") {
+    return "offline";
+  }
+  if (
+    media === "connecting" ||
+    media === "reconnecting" ||
+    // The mirror can show the user inside a channel while the engine holds no
+    // room yet; the media path is not usable at that moment.
+    (media === "idle" && voiceChannelId !== 0)
+  ) {
     return "fair";
   }
   if (voiceChannelId === 0) {

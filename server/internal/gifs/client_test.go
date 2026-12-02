@@ -85,17 +85,17 @@ func TestClientFeaturedRequest(t *testing.T) {
 
 func TestClientRejectsBadBaseURLs(t *testing.T) {
 	tests := map[string]bool{
-		"http://api.klipy.com":            false,
-		"https://api.klipy.com":           true,
-		"https://static.klipy.com":        true,
-		"https://deep.static.klipy.com":   true,
-		"https://klipy.com":               false,
-		"https://evilklipy.com":           false,
-		"https://klipy.com.evil.example":  false,
-		"https://api.klipy.com:8443":      false,
-		"https://api.klipy.com:443":       true,
+		"http://api.klipy.com":                      false,
+		"https://api.klipy.com":                     true,
+		"https://static.klipy.com":                  true,
+		"https://deep.static.klipy.com":             true,
+		"https://klipy.com":                         false,
+		"https://evilklipy.com":                     false,
+		"https://klipy.com.evil.example":            false,
+		"https://api.klipy.com:8443":                false,
+		"https://api.klipy.com:443":                 true,
 		"https://" + "user:pass" + "@api.klipy.com": false,
-		"https://api.klipy.com/?x=1":      false,
+		"https://api.klipy.com/?x=1":                false,
 	}
 	for raw, ok := range tests {
 		_, err := newClient(Config{BaseURL: raw, Logger: discardLogger()})
@@ -215,6 +215,8 @@ func TestClientRedirects(t *testing.T) {
 }
 
 func TestClientOversizedResponses(t *testing.T) {
+	// An oversized page is a page failure, not a media size failure: the client
+	// must not say "the GIF is too heavy to send" (P40 L5).
 	t.Run("declared content length", func(t *testing.T) {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			writer.Header().Set("Content-Length", strconv.FormatInt(MaxAPIBytes+1, 10))

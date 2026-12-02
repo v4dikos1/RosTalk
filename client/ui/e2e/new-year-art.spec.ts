@@ -21,9 +21,9 @@ test("scene stages, backgrounds, overlap, narrow layout and unknown item", async
       await page.locator(".ny-scene img").evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
       if (days === 31) {
         const glyph = await page.locator(".ny-placement").nth(1).evaluate((el) => ({ box: (el as HTMLElement).offsetWidth / (el.closest(".ny-crown") as HTMLElement).offsetWidth, rotated: el.getBoundingClientRect().width / el.closest(".ny-crown")!.getBoundingClientRect().width }));
-        expect(glyph.box).toBeGreaterThan(0.03);
-        expect(glyph.box).toBeLessThan(0.034);
-        expect(glyph.rotated).toBeLessThanOrEqual(0.046);
+        expect(glyph.box).toBeGreaterThan(0.06);
+        expect(glyph.box).toBeLessThan(0.068);
+        expect(glyph.rotated).toBeLessThanOrEqual(0.092);
       }
       await page.locator(".ny-scene").screenshot({ path: testInfo.outputPath(`${background}-${days}.png`), animations: "disabled" });
     }

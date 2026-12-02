@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Generates the RosTalk event-sound bank (stage P34: one set of 17 motifs;
-// stage P36 adds the mention cue as the 18th).
+// stage P36 adds the mention cue as the 18th; stage P40 replaces that motif
+// with a new "uh-oh" voice).
 //
 // The assets are synthesised offline by this script rather than taken from a
 // sample library: the whole bank is a handful of short cues, and a
@@ -16,9 +17,11 @@
 // transpositions are kept apart by the motif table, not by that test (OCR L2).
 //
 // Stage P36: a mention is its own cue and its own settings group, played by the
-// core like every other cue. Three mention candidates are written next to the
-// bank (A, B and C); A is the one embedded in the client, and the owner can
-// replace it with B or C without a code change.
+// core like every other cue. Stage P40 gives it the "uh-oh" motif: two short
+// syllables, the second longer, both gliding down in the new wooden `bloop`
+// voice. Three mention candidates are written next to the bank (A, B and C); A
+// is the one embedded in the client, and the owner can replace it with B or C
+// without a code change.
 //
 // Usage: node tools/sounds/generate.mjs
 //
@@ -49,7 +52,7 @@ const CANDIDATE_ROOT = join(
   "..",
   "docs",
   "assets",
-  "p36",
+  "p40",
   "mention-candidates",
 );
 
@@ -163,21 +166,28 @@ function chirp(startHz, durationMs, { level = 1, toFrequency } = {}) {
 }
 
 /**
- * A soft bell: the fundamental plus its octave and a long exponential tail.
- * Used only by the mention cue, so the cue is recognisable by its voice as well
- * as by its two-note motif.
+ * A soft wooden "bloop": a sine with a light second harmonic, a fast attack,
+ * a short downward glide inside the syllable and a quick decay. A knuckle on a
+ * wooden box rather than a struck tone or a pure sweep, so the mention cue is
+ * told apart from the other events by its voice as well as by its rhythm.
  */
-function bell(frequency, durationMs, { level = 1, decayRatio = 0.4 } = {}) {
+function bloop(frequency, durationMs, { level = 1, toFrequency, glide = 0.1 } = {}) {
+  const startHz = frequency;
+  const endHz = toFrequency ?? frequency * (1 - glide);
   const length = Math.round((durationMs * RATE) / 1000);
   const samples = new Float32Array(length);
-  // A 10 ms attack: the cue must never start with a click.
-  const env = envelope(length, 10, durationMs * decayRatio);
+  // A 4 ms attack: fast enough to sound struck, slow enough not to click.
+  const env = envelope(length, 4, durationMs * 0.32);
+  let phase = 0;
   for (let index = 0; index < length; index += 1) {
-    const phase = TAU * frequency * (index / RATE);
+    const position = length <= 1 ? 1 : index / (length - 1);
+    const current = startHz + (endHz - startHz) * position;
+    phase += (TAU * current) / RATE;
     samples[index] =
-      (Math.sin(phase) + 0.35 * Math.sin(2 * phase)) * env[index] * level;
+      (Math.sin(phase) + 0.18 * Math.sin(2 * phase)) * env[index] * level;
   }
-  lowPass(samples, 5_000);
+  // Cut the upper partials so the wooden body stays soft, not bright.
+  lowPass(samples, 2_400);
   return samples;
 }
 
@@ -192,7 +202,7 @@ function place(target, source, offsetMs) {
   }
 }
 
-const VOICES = { tone, knock, tick, chirp, bell };
+const VOICES = { tone, knock, tick, chirp, bloop };
 /** Builds one cue from layered notes; every cue is capped at 400 ms. */
 function render(spec) {
   const length = Math.min(
@@ -261,38 +271,40 @@ function wav(pcm) {
 //                connection_restored (3 slow rising knocks, 400 ms);
 //   ptt        — ptt_down (single flat tick, 40 ms)
 //                ptt_up (single rising glide, 55 ms);
-//   mention    — mention (two rising bell tones on a fifth, 300 ms).
+//   mention    — mention (two short falling bloops, short then long, 370 ms).
 //
-// The mention cue is the 18th event (stage P36). Its three candidates share the
-// bell voice; A is embedded in the bank, B and C are for the owner's listening
-// test. A candidate can become the shipped cue by copying its file over
+// The mention cue is the 18th event (stage P36). Stage P40 replaces its rising
+// bell pair with the ICQ-style "uh-oh": two short wooden bloops that each glide
+// down, the second longer than the first. Three candidates share the bloop
+// voice; A is embedded in the bank, B and C are for the owner's listening test.
+// A candidate can become the shipped cue by copying its file over
 // `mention.wav`: no code changes are needed.
 const MENTION_CANDIDATES = {
   A: {
-    voice: "bell",
-    durationMs: 300,
-    motif: "two rising bell tones on a fifth, short gap",
+    voice: "bloop",
+    durationMs: 370,
+    motif: "two falling bloops, short then long",
     notes: [
-      { frequency: 783.99, durationMs: 150, atMs: 0 },
-      { frequency: 1174.66, durationMs: 180, atMs: 100, level: 0.9 },
+      { frequency: 740.0, toFrequency: 666.0, durationMs: 120, atMs: 0, level: 0.95 },
+      { frequency: 587.33, toFrequency: 528.6, durationMs: 240, atMs: 130, level: 0.85 },
     ],
   },
   B: {
-    voice: "bell",
-    durationMs: 340,
-    motif: "two rising bell tones, wider gap",
+    voice: "bloop",
+    durationMs: 380,
+    motif: "two falling bloops, short then long, lower pair",
     notes: [
-      { frequency: 880.0, durationMs: 160, atMs: 0 },
-      { frequency: 1318.51, durationMs: 190, atMs: 120, level: 0.9 },
+      { frequency: 659.25, toFrequency: 580.14, durationMs: 110, atMs: 0, level: 0.9 },
+      { frequency: 523.25, toFrequency: 470.93, durationMs: 260, atMs: 120, level: 0.85 },
     ],
   },
   C: {
-    voice: "bell",
-    durationMs: 350,
-    motif: "two rising bell tones, lower and longer",
+    voice: "bloop",
+    durationMs: 360,
+    motif: "two falling bloops, short then long, brighter pair",
     notes: [
-      { frequency: 659.25, durationMs: 170, atMs: 0 },
-      { frequency: 987.77, durationMs: 200, atMs: 110, level: 0.85 },
+      { frequency: 830.61, toFrequency: 764.16, durationMs: 130, atMs: 0, level: 0.95 },
+      { frequency: 659.25, toFrequency: 593.33, durationMs: 220, atMs: 140, level: 0.8 },
     ],
   },
 };
@@ -480,7 +492,8 @@ writeFileSync(
   `# Event sound bank
 
 Generated by \`tools/sounds/generate.mjs\`. One set of ${Object.keys(CUES).length} distinct
-motifs (stage P34): every event differs from the others in at least two of
+motifs (stage P34; the mention motif was replaced with its P40 "uh-oh" version):
+every event differs from the others in at least two of
 voice, rhythm, pitch contour and length. The voice crate's pairwise correlation
 catches copies and rhythm-preserving inversions; transpositions are kept apart
 by this motif table, not by that test. Voices: ${voices.join(", ")} (glides are

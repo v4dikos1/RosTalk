@@ -1,13 +1,15 @@
 import {
   AudioLines,
-  Ear,
   HeadphoneOff,
   Headphones,
   Keyboard,
   LogOut,
   Mic,
   MicOff,
+  MonitorOff,
+  MonitorUp,
   Radio,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
@@ -31,8 +33,10 @@ import type { GateMode } from "@/core/api";
 import { leaveVoiceChannel } from "@/lib/channels";
 import { formatAccelerator } from "@/lib/settings";
 import { cn } from "@/lib/utils";
+import { useAppStore } from "@/store/appStore";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { useStreamStore } from "@/store/streamStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
 interface ControlButtonProps {
@@ -47,6 +51,7 @@ interface ControlButtonProps {
   destructive?: boolean;
   onClick: () => void;
   testId?: string;
+  className?: string;
 }
 
 function ControlButton({
@@ -59,6 +64,7 @@ function ControlButton({
   destructive = false,
   onClick,
   testId,
+  className,
 }: ControlButtonProps) {
   return (
     <Tooltip>
@@ -82,6 +88,7 @@ function ControlButton({
               : destructive
                 ? "border-transparent text-danger hover:bg-danger/15 hover:text-danger"
                 : "border-transparent text-muted hover:bg-hover hover:text-foreground",
+            className,
           )}
         >
           <Icon className="size-4" aria-hidden />
@@ -97,12 +104,12 @@ function ControlButton({
 /**
  * The single voice group of stage P26 (ADR 0038).
  *
- * Microphone, transmission mode, self-monitoring, sound and leaving the
- * channel live together in the sidebar footer. Since P33 leaving is the fifth
- * control of the same row: the same size, tooltip and spacing as the others,
- * with the destructive accent at rest. Leaving asks the core, which knows the
- * voice channel the user is actually connected to — not the channel currently
- * open in the centre pane (playtest-2, complaints 14–15).
+ * Microphone, transmission mode, sound, screen sharing and sound settings
+ * live together in the sidebar footer. Since P33 leaving is the last control
+ * of the same row: the same size, tooltip and spacing as the others, with the
+ * destructive accent at rest. Leaving asks the core, which knows the voice
+ * channel the user is actually connected to — not the channel currently open
+ * in the centre pane (playtest-2, complaints 14–15).
  */
 export function VoiceControls({ className }: { className?: string }) {
   const { t } = useTranslation();
@@ -111,6 +118,9 @@ export function VoiceControls({ className }: { className?: string }) {
   const activationThreshold = useSettingsStore(
     (store) => store.settings?.voice.activationThresholdDb ?? -45,
   );
+  const openStreamDialog = useAppStore((app) => app.openStreamDialog);
+  const openSettings = useAppStore((app) => app.openSettings);
+  const streaming = useStreamStore((stream) => stream.local.streaming);
   const [gateOpen, setGateOpen] = useState(false);
 
   const connected = state?.connection === "connected";
@@ -280,23 +290,6 @@ export function VoiceControls({ className }: { className?: string }) {
         </DropdownMenu>
 
         <ControlButton
-          icon={Ear}
-          label={
-            voiceState?.micTest
-              ? t("controls.micTestOff")
-              : t("controls.micTestOn")
-          }
-          hint={t("voice.testHint")}
-          active={voiceState?.micTest === true}
-          tone="accent"
-          onClick={() =>
-            void runCoreAction(() =>
-              coreApi.setVoiceMicTest(!(voiceState?.micTest ?? false)),
-            )
-          }
-          testId="control-mic-test"
-        />
-        <ControlButton
           icon={soundMuted ? HeadphoneOff : Headphones}
           label={soundMuted ? t("controls.soundOff") : t("controls.soundOn")}
           hint={t("controls.soundHint")}
@@ -310,12 +303,43 @@ export function VoiceControls({ className }: { className?: string }) {
           }
           testId="control-sound"
         />
+        <ControlButton
+          icon={streaming ? MonitorOff : MonitorUp}
+          label={
+            streaming ? t("controls.screenOn") : t("controls.screenOff")
+          }
+          active={streaming}
+          disabled={!connected || !inVoice}
+          tone="accent"
+          onClick={() => {
+            if (streaming) {
+              void useStreamStore.getState().stop();
+            } else {
+              openStreamDialog();
+            }
+          }}
+          testId="control-share"
+        />
+        <ControlButton
+          icon={SlidersHorizontal}
+          label={t("controls.soundSettings")}
+          onClick={() => openSettings("voice")}
+          testId="control-sound-settings"
+        />
 
+        {inVoice ? (
+          <span
+            aria-hidden
+            data-testid="voice-divider"
+            className="mx-1 h-6 w-px shrink-0 bg-border"
+          />
+        ) : null}
         {inVoice ? (
           <ControlButton
             icon={LogOut}
             label={leaveLabel}
             destructive
+            className="ml-auto"
             onClick={() => void leaveVoiceChannel()}
             testId="control-leave"
           />

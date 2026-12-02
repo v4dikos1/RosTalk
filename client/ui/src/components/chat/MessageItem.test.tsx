@@ -490,6 +490,51 @@ describe("MessageItem author menu", () => {
   });
 });
 
+describe("MessageItem action panel", () => {
+  beforeEach(() => {
+    void i18n.changeLanguage("ru");
+    useCoreStore.setState({
+      state: structuredClone(fixtureState),
+      hydrated: true,
+      pending: [],
+    });
+  });
+
+  it("stays flat and reveals only for hover or keyboard focus", () => {
+    // Own message: the edit and delete actions exist.
+    render(messageItem([], 1));
+    const panel = screen.getByRole("toolbar");
+
+    expect(panel.className).not.toContain("shadow-panel");
+    expect(panel.className).not.toContain("group-focus-within");
+    expect(panel.className).toContain("group-hover:opacity-100");
+    expect(panel.className).toContain(
+      "group-has-[:focus-visible]:pointer-events-auto",
+    );
+    expect(panel.className).toContain(
+      "group-has-[:focus-visible]:opacity-100",
+    );
+    expect(screen.getByTestId("message")).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("pins the panel while the delete confirmation is open", () => {
+    render(messageItem([], 1));
+    const panel = screen.getByRole("toolbar");
+    expect(panel).not.toHaveClass("opacity-100");
+
+    fireEvent.click(screen.getByTestId("message-delete"));
+    expect(screen.getByTestId("message-delete-confirm")).toBeVisible();
+    expect(panel).toHaveClass("opacity-100");
+    expect(panel).toHaveClass("pointer-events-auto");
+    expect(panel).not.toHaveClass("opacity-0");
+    expect(panel).not.toHaveClass("pointer-events-none");
+
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("common.cancel") }));
+    expect(screen.queryByTestId("message-delete-confirm")).not.toBeInTheDocument();
+    expect(panel).not.toHaveClass("opacity-100");
+  });
+});
+
 describe("MessageItem body mentions", () => {
   beforeEach(() => {
     void i18n.changeLanguage("ru");

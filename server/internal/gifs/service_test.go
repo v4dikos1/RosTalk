@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -515,6 +517,148 @@ func TestServiceSkipsUntrustedMediaURLs(t *testing.T) {
 	}
 }
 
+func TestServicePrefersMediumGIF(t *testing.T) {
+	const foreign = "https://evil.example"
+	cases := []struct {
+		name      string
+		medium    string
+		full      string
+		want      string
+		forbidden string
+	}{
+		{
+			name:      "both formats use mediumgif",
+			medium:    "{base}/media/medium.gif",
+			full:      "{base}/media/full.gif",
+			want:      "/media/medium.gif",
+			forbidden: "/media/full.gif",
+		},
+		{
+			name:      "only gif falls back to gif",
+			full:      "{base}/media/full.gif",
+			want:      "/media/full.gif",
+			forbidden: "/media/medium.gif",
+		},
+		{
+			name:      "only mediumgif is enough",
+			medium:    "{base}/media/medium.gif",
+			want:      "/media/medium.gif",
+			forbidden: "/media/full.gif",
+		},
+		{name: "neither format is skipped"},
+		{
+			name:   "foreign mediumgif keeps the valid gif",
+			medium: foreign + "/medium.gif",
+			full:   "{base}/media/full.gif",
+			want:   "/media/full.gif",
+		},
+		{
+			name:      "foreign gif keeps the valid mediumgif",
+			medium:    "{base}/media/medium.gif",
+			full:      foreign + "/full.gif",
+			want:      "/media/medium.gif",
+			forbidden: "/media/full.gif",
+		},
+		{
+			name:   "both formats on a foreign host are skipped",
+			medium: foreign + "/medium.gif",
+			full:   foreign + "/full.gif",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			record := &recorder{}
+			var base, formats string
+			server := recordedServer(t, record, func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == "/v2/search" || request.URL.Path == "/v2/featured" {
+					serveJSON(writer)
+					writeBody(t, writer, []byte(fmt.Sprintf(
+						`{"results":[{"id":"one","content_description":"One","media_formats":{%s}}]}`,
+						formats,
+					)))
+					return
+				}
+				writeBody(t, writer, gifBytes)
+			})
+			base = server.URL
+			defer server.Close()
+			formats = providerFormats(test.medium, test.full, base)
+			service := newTestService(t, server, nil)
+
+			page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if test.want == "" {
+				if len(page.Items) != 0 {
+					t.Fatalf("items = %d, want the item skipped", len(page.Items))
+				}
+				if got := len(record.paths); got != 1 {
+					t.Fatalf("requests = %d, want only the page request", got)
+				}
+				return
+			}
+			if len(page.Items) != 1 {
+				t.Fatalf("items = %d, want 1", len(page.Items))
+			}
+			item := page.Items[0]
+			// No small format in these fixtures, so the shared file doubles as
+			// the preview and both ids address the same target.
+			if item.PreviewID != item.ID {
+				t.Fatalf("preview id %q does not fall back to the shared file %q", item.PreviewID, item.ID)
+			}
+			media, err := service.Media(t.Context(), item.ID)
+			if err != nil {
+				t.Fatalf("Media: %v", err)
+			}
+			if media.ContentType != "image/gif" {
+				t.Fatalf("content type = %q", media.ContentType)
+			}
+			if got := record.count(test.want); got != 1 {
+				t.Fatalf("requests to %s = %d, want 1", test.want, got)
+			}
+			if test.forbidden != "" {
+				if got := record.count(test.forbidden); got != 0 {
+					t.Fatalf("requests to %s = %d, want 0", test.forbidden, got)
+				}
+			}
+		})
+	}
+}
+
+// providerFormats renders media_formats for the preference test. An empty
+// template omits the format; {base} is replaced with the test server URL.
+func providerFormats(medium, full, base string) string {
+	resolve := func(template string) string {
+		return strings.ReplaceAll(template, "{base}", base)
+	}
+	parts := make([]string, 0, 2)
+	if medium != "" {
+		parts = append(parts, fmt.Sprintf(`"mediumgif":{"url":%q,"dims":[40,30]}`, resolve(medium)))
+	}
+	if full != "" {
+		parts = append(parts, fmt.Sprintf(`"gif":{"url":%q,"dims":[100,80]}`, resolve(full)))
+	}
+	return strings.Join(parts, ",")
+}
+
+func TestMediaCacheKeyFollowsTarget(t *testing.T) {
+	target := mediaTarget{url: "https://static.klipy.com/one.gif", kind: mediaGIF}
+	key := mediaCacheKey(target)
+	if same := mediaCacheKey(target); same != key {
+		t.Fatal("cache key is not stable")
+	}
+	differences := []mediaTarget{
+		{url: "https://static.klipy.com/two.gif", kind: mediaGIF},
+		{url: "https://static.klipy.com/one.gif", kind: mediaPreview},
+	}
+	for _, candidate := range differences {
+		if mediaCacheKey(candidate) == key {
+			t.Fatalf("cache key did not change for %+v", candidate)
+		}
+	}
+}
+
 func TestServiceUnknownAndExpiredMedia(t *testing.T) {
 	record := &recorder{}
 	server := defaultProvider(t, record, "")
@@ -752,4 +896,284 @@ func TestServiceErrUnknownMediaForMalformedID(t *testing.T) {
 			t.Fatalf("Media(%q) = %v, want ErrUnknownMedia", id, err)
 		}
 	}
+}
+
+func TestServiceMediaTooLarge(t *testing.T) {
+	bigGIF := make([]byte, MaxGIFBytes+1)
+	copy(bigGIF, "GIF89a")
+	bigPreview := make([]byte, MaxPreviewBytes+1)
+	copy(bigPreview, "GIF89a")
+	cases := []struct {
+		name     string
+		declared bool
+		limit    int64
+		body     []byte
+		preview  bool
+	}{
+		{name: "full gif by content length", declared: true, limit: MaxGIFBytes},
+		{name: "full gif by body", body: bigGIF},
+		{name: "preview by content length", declared: true, limit: MaxPreviewBytes, preview: true},
+		{name: "preview by body", body: bigPreview, preview: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			record := &recorder{}
+			var base string
+			server := recordedServer(t, record, func(writer http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case "/v2/search":
+					serveJSON(writer)
+					writeBody(t, writer, []byte(fmt.Sprintf(
+						`{"results":[{"id":"big","media_formats":{"gif":{"url":%q,"dims":[100,80]},"tinygif":{"url":%q,"dims":[50,40]}}}]}`,
+						base+"/media/big.gif?pt=provider-secret", base+"/media/big-tiny.gif?pt=provider-secret",
+					)))
+				case "/media/big.gif", "/media/big-tiny.gif":
+					oversized := (request.URL.Path == "/media/big-tiny.gif") == test.preview
+					if !oversized {
+						writeBody(t, writer, gifBytes)
+						return
+					}
+					if test.declared {
+						writer.Header().Set("Content-Length", strconv.FormatInt(test.limit+1, 10))
+						writer.WriteHeader(http.StatusOK)
+						return
+					}
+					writeBody(t, writer, test.body)
+				default:
+					http.NotFound(writer, request)
+				}
+			})
+			base = server.URL
+			defer server.Close()
+			service := newTestService(t, server, nil)
+
+			page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if len(page.Items) != 1 {
+				t.Fatalf("items = %d", len(page.Items))
+			}
+			id := page.Items[0].ID
+			if test.preview {
+				id = page.Items[0].PreviewID
+			}
+			if _, err := service.Media(t.Context(), id); !errors.Is(err, TooLarge) {
+				t.Fatalf("Media = %v, want TooLarge", err)
+			}
+			if got := service.Failures()[reasonTooLarge]; got != 1 {
+				t.Fatalf("failures[too_large] = %d, want 1: %v", got, service.Failures())
+			}
+		})
+	}
+}
+
+func TestServiceMediaFailureReasons(t *testing.T) {
+	shortTimeouts := func(cfg *Config) {
+		cfg.Timeouts = Timeouts{
+			Headers:   50 * time.Millisecond,
+			APIBody:   50 * time.Millisecond,
+			MediaBody: 50 * time.Millisecond,
+		}
+	}
+	cases := []struct {
+		name        string
+		media       http.HandlerFunc
+		mutate      func(*Config)
+		closeServer bool
+		want        error
+		reason      string
+	}{
+		{
+			name:   "bad signature",
+			media:  func(writer http.ResponseWriter, _ *http.Request) { writeBody(t, writer, []byte("<html>nope</html>")) },
+			want:   BadMedia,
+			reason: reasonBadSignature,
+		},
+		{
+			name:   "status 4xx",
+			media:  func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNotFound) },
+			want:   Unavailable,
+			reason: reasonStatus4xx,
+		},
+		{
+			name:   "status 5xx",
+			media:  func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusInternalServerError) },
+			want:   Unavailable,
+			reason: reasonStatus5xx,
+		},
+		{
+			name: "timeout",
+			media: func(writer http.ResponseWriter, _ *http.Request) {
+				time.Sleep(200 * time.Millisecond)
+				writeBody(t, writer, gifBytes)
+			},
+			mutate: shortTimeouts,
+			want:   Timeout,
+			reason: reasonTimeout,
+		},
+		{
+			name:        "network",
+			media:       func(http.ResponseWriter, *http.Request) {},
+			closeServer: true,
+			want:        Network,
+			reason:      reasonNetwork,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			record := &recorder{}
+			var base string
+			server := recordedServer(t, record, func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == "/v2/search" {
+					serveJSON(writer)
+					writeBody(t, writer, []byte(fmt.Sprintf(
+						`{"results":[{"id":"one","media_formats":{"gif":{"url":%q}}}]}`,
+						base+"/media/one.gif?pt=provider-secret",
+					)))
+					return
+				}
+				test.media(writer, request)
+			})
+			base = server.URL
+			t.Cleanup(server.Close)
+			service := newTestService(t, server, test.mutate)
+			page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if test.closeServer {
+				server.Close()
+			}
+			if _, err := service.Media(t.Context(), page.Items[0].ID); !errors.Is(err, test.want) {
+				t.Fatalf("Media = %v, want %v", err, test.want)
+			}
+			if got := service.Failures()[test.reason]; got != 1 {
+				t.Fatalf("failures[%s] = %d, want 1: %v", test.reason, got, service.Failures())
+			}
+		})
+	}
+}
+
+func TestServiceMediaRateLimitThenCooldown(t *testing.T) {
+	record := &recorder{}
+	var base string
+	server := recordedServer(t, record, func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v2/search":
+			serveJSON(writer)
+			writeBody(t, writer, []byte(fmt.Sprintf(
+				`{"results":[{"id":"one","media_formats":{"gif":{"url":%q}}},{"id":"two","media_formats":{"gif":{"url":%q}}}]}`,
+				base+"/media/one.gif", base+"/media/two.gif",
+			)))
+		case "/media/two.gif":
+			writer.Header().Set("Retry-After", "30")
+			writer.WriteHeader(http.StatusTooManyRequests)
+		case "/media/one.gif":
+			writeBody(t, writer, gifBytes)
+		default:
+			http.NotFound(writer, request)
+		}
+	})
+	base = server.URL
+	defer server.Close()
+	service := newTestService(t, server, nil)
+	page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("Search = (%d items, %v)", len(page.Items), err)
+	}
+	// The provider answers 429: that is the rate_limited counter.
+	if _, err := service.Media(t.Context(), page.Items[1].ID); !errors.Is(err, RateLimited) {
+		t.Fatalf("media during the trigger = %v, want RateLimited", err)
+	}
+	if got := service.Failures()[reasonRateLimited]; got != 1 {
+		t.Fatalf("failures[rate_limited] = %d, want 1", got)
+	}
+	// Uncached media during the cooldown is rejected before the provider.
+	if _, err := service.Media(t.Context(), page.Items[0].ID); !errors.Is(err, RateLimited) {
+		t.Fatalf("media during cooldown = %v, want RateLimited", err)
+	}
+	if got := service.Failures()[reasonCooldown]; got != 1 {
+		t.Fatalf("failures[cooldown] = %d, want 1: %v", got, service.Failures())
+	}
+	if got := record.count("/media/one.gif"); got != 0 {
+		t.Fatalf("media requests during cooldown = %d, want 0", got)
+	}
+}
+
+func TestServiceMediaUnknownIDCounter(t *testing.T) {
+	record := &recorder{}
+	server := defaultProvider(t, record, "")
+	defer server.Close()
+	service := newTestService(t, server, nil)
+	if _, err := service.Media(t.Context(), strings.Repeat("b", 32)); !errors.Is(err, ErrUnknownMedia) {
+		t.Fatalf("Media = %v, want ErrUnknownMedia", err)
+	}
+	if got := service.Failures()[reasonIDUnknown]; got != 1 {
+		t.Fatalf("failures[id_unknown] = %d, want 1", got)
+	}
+}
+
+func TestServicePageSkipCounters(t *testing.T) {
+	record := &recorder{}
+	var base string
+	server := recordedServer(t, record, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v2/search" {
+			http.NotFound(writer, request)
+			return
+		}
+		serveJSON(writer)
+		writeBody(t, writer, []byte(fmt.Sprintf(`{"results":[
+			{"id":"","media_formats":{"gif":{"url":%q}}},
+			{"id":"long","media_formats":{"gif":{"url":%q}}},
+			{"id":"nogif","media_formats":{"webp":{"url":%q}}},
+			{"id":"foreign","media_formats":{"gif":{"url":"https://evil.example/four.gif?pt=provider-secret"}}},
+			{"id":"scheme","media_formats":{"gif":{"url":"http://evil.example/five.gif"}}},
+			{"id":"preview","media_formats":{"mediumgif":{"url":%q},"tinygif":{"url":"https://evil.example/six-tiny.gif"}}},
+			{"id":"good","media_formats":{"gif":{"url":%q}}}
+		]}`,
+			base+"/media/no-id.gif",
+			base+"/media/"+strings.Repeat("a", MaxMediaURLLength),
+			base+"/media/three.webp",
+			base+"/media/six.gif",
+			base+"/media/seven.gif",
+		)))
+	})
+	base = server.URL
+	defer server.Close()
+	service := newTestService(t, server, nil)
+
+	page, err := service.Search(t.Context(), "cat", "", LocaleEn, "")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("items = %d, want only the valid result", len(page.Items))
+	}
+	want := map[string]int64{
+		reasonIDInvalid: 1,
+		reasonURLLong:   1,
+		reasonNoGIF:     2,
+		reasonHost:      2,
+		reasonBadURL:    1,
+	}
+	failures := service.Failures()
+	for reason, count := range want {
+		if failures[reason] != count {
+			t.Fatalf("failures[%s] = %d, want %d: %v", reason, failures[reason], count, failures)
+		}
+	}
+	for _, reason := range []string{reasonIDUnknown, reasonTooLarge, reasonBadSignature, reasonStatus4xx, reasonStatus5xx, reasonTimeout, reasonNetwork, reasonRateLimited, reasonCooldown} {
+		if failures[reason] != 0 {
+			t.Fatalf("media counter %s moved on a page read: %v", reason, failures)
+		}
+	}
+	// A cached page read must not inflate the counters.
+	if _, err := service.Search(t.Context(), "cat", "", LocaleEn, ""); err != nil {
+		t.Fatalf("cached Search: %v", err)
+	}
+	if after := service.Failures(); !maps.Equal(after, failures) {
+		t.Fatalf("counters changed on a cached read: %v -> %v", failures, after)
+	}
+	assertNoRequestDetail(t, "failures", failures, testKey(t))
 }

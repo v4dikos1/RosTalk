@@ -68,6 +68,8 @@ interface AppState {
   /** Invite dialog opened from the server menu. */
   inviteOpen: boolean;
   channelPasswordId: number | null;
+  /** Screen-share start dialog; one owner for the header and the voice bar. */
+  streamDialogOpen: boolean;
 
   setView: (view: MainView) => void;
   selectChannel: (channelId: number | null) => void;
@@ -96,6 +98,8 @@ interface AppState {
   closeInvite: () => void;
   openChannelPassword: (channelId: number) => void;
   closeChannelPassword: () => void;
+  openStreamDialog: () => void;
+  closeStreamDialog: () => void;
 }
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -125,6 +129,7 @@ export const useAppStore = create<AppState>()((set) => ({
   serverListOpen: false,
   inviteOpen: false,
   channelPasswordId: null,
+  streamDialogOpen: false,
 
   setView: (view) => set({ view }),
   selectChannel: (selectedChannelId) =>
@@ -178,4 +183,6 @@ export const useAppStore = create<AppState>()((set) => ({
   closeInvite: () => set({ inviteOpen: false }),
   openChannelPassword: (channelPasswordId) => set({ channelPasswordId }),
   closeChannelPassword: () => set({ channelPasswordId: null }),
+  openStreamDialog: () => set({ streamDialogOpen: true }),
+  closeStreamDialog: () => set({ streamDialogOpen: false }),
 }));

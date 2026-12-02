@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MemberProfileDialog } from "@/components/profile/MemberProfileDialog";
-import type { MemberView } from "@/core/api";
+import type { MemberView, RoleView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
+import { useAppStore } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
@@ -65,6 +66,7 @@ describe("MemberProfileDialog", () => {
       proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
     });
     useCoreStore.setState({ state: structuredClone(fixtureState), hydrated: true, pending: [] });
+    useAppStore.setState({ dmPeerId: null });
   });
 
   it("lists the roles by position with their colour", () => {
@@ -96,10 +98,12 @@ describe("MemberProfileDialog", () => {
   it("shows presence, channel and voice limits of an online member", () => {
     renderProfile();
 
-    expect(screen.getByTestId("member-profile-status")).toHaveTextContent("В сети");
-    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
-      "В сети с",
-    );
+    const status = screen.getByTestId("member-profile-status");
+    expect(status).toHaveTextContent("В сети");
+    // The status already says where the person is; the detail adds only the
+    // clock, so the word "В сети" appears once.
+    expect(status.textContent?.match(/В сети/g)).toHaveLength(1);
+    expect(status).toHaveTextContent(/с \d{2}:\d{2}/);
     expect(screen.getByTestId("member-profile-channel")).toHaveTextContent(
       "Общий",
     );
@@ -120,7 +124,7 @@ describe("MemberProfileDialog", () => {
     );
   });
 
-  it("shows the last-seen time of an offline member and no actions", () => {
+  it("shows the last-seen time of an offline member and keeps the message", () => {
     const now = Date.now();
     const member: MemberView = {
       id: 11,
@@ -132,15 +136,32 @@ describe("MemberProfileDialog", () => {
     };
     renderProfile({ user: null, member });
 
-    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
-      "Не в сети",
-    );
-    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
-      "Был в сети 2 часа назад",
-    );
-    expect(screen.queryByTestId("member-profile-dm")).toBeNull();
+    const status = screen.getByTestId("member-profile-status");
+    expect(status).toHaveTextContent("Не в сети");
+    expect(status).toHaveTextContent("2 часа назад");
+    // Nobody is in a channel while offline: the administrative rows go away.
+    expect(screen.queryByTestId("member-profile-channel")).toBeNull();
+    expect(screen.queryByTestId("member-profile-voice")).toBeNull();
+    // A direct message reaches an offline member too.
+    expect(screen.getByTestId("member-profile-dm")).toHaveTextContent("Написать");
     expect(screen.queryByTestId("member-profile-join")).toBeNull();
     expect(screen.queryByTestId("member-profile-tree")).toBeNull();
+  });
+
+  it("opens a direct conversation with an offline member", async () => {
+    const member: MemberView = {
+      id: 11,
+      nickname: "Марина",
+      roleIds: [],
+      color: null,
+      avatarHash: "",
+      lastSeenAtUnixMs: Date.now() - HOUR,
+    };
+    renderProfile({ user: null, member });
+
+    await userEvent.click(screen.getByTestId("member-profile-dm"));
+
+    expect(useAppStore.getState().dmPeerId).toBe(11);
   });
 
   it("has no last-seen line on a server without a member directory", () => {
@@ -148,8 +169,49 @@ describe("MemberProfileDialog", () => {
     renderProfile({ member: null });
 
     expect(screen.getByTestId("member-profile-status")).toHaveTextContent("В сети");
-    expect(screen.queryByText(/Был в сети/)).toBeNull();
+    expect(screen.queryByText(/назад/)).toBeNull();
     expect(screen.queryByText(/неизвестно/)).toBeNull();
+  });
+
+  it("fills the row with six role chips and counts the rest", () => {
+    const many: RoleView[] = Array.from({ length: 8 }, (_, index) => ({
+      id: 10 + index,
+      name: `Role ${index}`,
+      color: "",
+      position: 100 - index,
+      permissions: [],
+      builtin: true,
+    }));
+    const anya = structuredClone(fixtureState.users.find((user) => user.id === 2)!);
+    anya.roleIds = many.map((role) => role.id);
+    renderProfile({ user: anya, roles: many });
+
+    const row = screen.getByTestId("member-profile-roles");
+    expect(within(row).getAllByTestId(/member-profile-role-/)).toHaveLength(6);
+    expect(screen.getByTestId("member-profile-roles-more")).toHaveTextContent(
+      "+2",
+    );
+  });
+
+  it("keeps a long nickname away from the close cross", () => {
+    const anya = structuredClone(fixtureState.users.find((user) => user.id === 2)!);
+    anya.nickname = "ОченьДлинныйНикнеймКоторогоНеБываетВЖизни";
+    renderProfile({ user: anya });
+
+    const title = screen.getByText(anya.nickname);
+    expect(title.className).toContain("truncate");
+    expect(title.className).toContain("pr-8");
+  });
+
+  it("crops a picture instead of stretching it", () => {
+    const anya = structuredClone(fixtureState.users.find((user) => user.id === 2)!);
+    anya.avatarHash = "a".repeat(64);
+    renderProfile({ user: anya });
+
+    const picture = screen.getByTestId("member-profile-avatar");
+    expect(picture.className).toContain("object-cover");
+    expect(picture.className).not.toContain("object-contain");
+    expect(picture.className).not.toContain("bg-background");
   });
 });
 
@@ -182,10 +244,15 @@ describe("MembersPane member profile", () => {
     await userEvent.click(row);
 
     expect(screen.getByTestId("member-profile")).toHaveTextContent("Марина");
-    expect(screen.getByTestId("member-profile-status")).toHaveTextContent(
-      "Был в сети",
+    const status = screen.getByTestId("member-profile-status");
+    expect(status).toHaveTextContent(/Не в сети/);
+    // The detail is a bare relative time, so any unit the fixture lands in.
+    expect(status).toHaveTextContent(
+      /(назад|вчера|позавчера|на прошлой неделе|в прошлом (месяце|году))/,
     );
-    expect(screen.queryByTestId("member-profile-dm")).toBeNull();
+    // An offline directory row still gets the message action; moving does not.
+    expect(screen.getByTestId("member-profile-dm")).toHaveTextContent("Написать");
+    expect(screen.queryByTestId("member-profile-join")).toBeNull();
 
     await userEvent.keyboard("{Escape}");
     expect(row).toHaveFocus();

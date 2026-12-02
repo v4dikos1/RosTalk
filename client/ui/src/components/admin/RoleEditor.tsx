@@ -159,11 +159,14 @@ export function RoleEditor({
   }
 
   return (
-    <div className="grid min-h-0 grid-cols-[240px_1fr] gap-3" data-testid="role-editor">
+    <div
+      className="grid min-h-0 grid-cols-[240px_1fr] items-start gap-3"
+      data-testid="role-editor"
+    >
       <AdminCard
         title={t("admin.roles.title")}
         hint={t("admin.roles.dragHint")}
-        className="min-h-0"
+        className="min-h-0 self-start"
         actions={<AdminPending pending={rolesAction.pending} />}
       >
         <div className="space-y-1">

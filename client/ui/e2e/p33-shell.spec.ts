@@ -206,17 +206,20 @@ test.describe("P33 leave in the voice row", () => {
         return null;
       }
       const groupBox = group.getBoundingClientRect();
+      const rowBox = rowNode.getBoundingClientRect();
       const leaveRect = leaveNode.getBoundingClientRect();
       return {
         scrollWidth: rowNode.scrollWidth,
         clientWidth: rowNode.clientWidth,
         leaveRight: leaveRect.right,
+        rowRight: rowBox.right,
         groupRight: groupBox.right,
       };
     });
     expect(fit).not.toBeNull();
     if (fit) {
       expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth + 1);
+      expect(Math.abs(fit.leaveRight - fit.rowRight)).toBeLessThanOrEqual(1);
       expect(fit.leaveRight).toBeLessThanOrEqual(fit.groupRight + 0.5);
     }
   });

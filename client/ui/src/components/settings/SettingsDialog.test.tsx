@@ -8,9 +8,11 @@ import type {
   CustomSound,
   GlobalInputStatus,
   HotkeyBinding,
+  MediaIssue,
   PttStatus,
   UserHotkey,
 } from "@/core/api";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
@@ -19,6 +21,15 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
 import { SettingsDialog } from "./SettingsDialog";
+
+/** The app mounts one tooltip provider; help buttons need it in isolation. */
+function renderDialog() {
+  return render(
+    <TooltipProvider delayDuration={0}>
+      <SettingsDialog />
+    </TooltipProvider>,
+  );
+}
 
 /** All three scoped actions bound to chords, as in the shipped toggle defaults. */
 const CHORD_HOTKEYS: HotkeyBinding[] = [  { action: "pushToTalk", accelerator: "Ctrl+Shift+P" },
@@ -39,6 +50,9 @@ interface PrepareOptions {
   pushToTalk?: PttStatus;
   /** Simulate the first render before the core's voice snapshot arrives. */
   withoutVoiceState?: boolean;
+  /** Legacy `voice.error` text, shown as a device failure unless a media issue exists. */
+  voiceError?: string | null;
+  mediaIssue?: MediaIssue | null;
 }
 
 function prepare(
@@ -50,6 +64,7 @@ function prepare(
     | "hotkeys"
     | "identity"
     | "diagnostics"
+    | "updates"
     | "about",
   options: PrepareOptions = {},
 ) {
@@ -130,7 +145,8 @@ function prepare(
           channelMute: [],
           inputDevice: null,
           outputDevice: null,
-          error: null,
+          error: options.voiceError ?? null,
+          mediaIssue: options.mediaIssue ?? null,
         },
     levels: { selfLevelDb: -22, selfSpeaking: true, participants: [] },
     stats: null,
@@ -152,7 +168,7 @@ describe("SettingsDialog", () => {
 
   it("gives the dialog one fixed outer height with an inner scroller", () => {
     prepare("profile");
-    render(<SettingsDialog />);
+    renderDialog();
 
     const dialog = screen.getByTestId("settings-dialog");
     expect(dialog.className).toContain(
@@ -167,7 +183,7 @@ describe("SettingsDialog", () => {
 
   it("opens the avatar editor from the profile section", async () => {
     prepare("profile");
-    render(<SettingsDialog />);
+    renderDialog();
 
     expect(screen.queryByTestId("avatar-dialog")).toBeNull();
     await userEvent.click(screen.getByTestId("settings-avatar-change"));
@@ -179,7 +195,7 @@ describe("SettingsDialog", () => {
 
   it("turns background keyboard capture off through the master switch", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     const master = screen.getByTestId("settings-background-keyboard");
     // Capture is on by default, so "do not capture" starts unchecked.
@@ -221,7 +237,7 @@ describe("SettingsDialog", () => {
       useSettingsStore.getState(),
       "updateVoice",
     );
-    render(<SettingsDialog />);
+    renderDialog();
 
     // Push-to-talk has no window fallback: without background capture the key
     // is unavailable, never "window only".
@@ -261,7 +277,7 @@ describe("SettingsDialog", () => {
     // deafen were not delivered, which is what the core reports when the
     // master switch is off or the binding was rejected.
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     const ptt = screen.getByTestId("hotkey-scope-pushToTalk");
     expect(ptt).toHaveAttribute("data-scope", "global");
@@ -275,12 +291,49 @@ describe("SettingsDialog", () => {
     expect(screen.queryByTestId("hotkeys-enable-background")).toBeNull();
   });
 
+  it("does not blame the microphone for a media failure", async () => {
+    // A legacy error with no media issue is still a device problem...
+    prepare("voice", { voiceError: "the microphone did not open" });
+    const state = useVoiceStore.getState().state!;
+    // The section refreshes the snapshot on mount; keep the prepared state.
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(state);
+    renderDialog();
+    expect(
+      await screen.findByText(
+        "Устройство не открылось. Возможно, его заняло другое приложение.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names a media failure instead of the microphone device error", async () => {
+    // ...but a media issue carries the real cause, so the device text is a lie.
+    prepare("voice", {
+      voiceError: "the voice server is unreachable",
+      mediaIssue: {
+        kind: "unreachable",
+        attempt: 1,
+        maxAttempts: 8,
+        retryInMs: 8_000,
+      },
+    });
+    const state = useVoiceStore.getState().state!;
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(state);
+    renderDialog();
+    await screen.findByTestId("settings-dialog");
+    await waitFor(() => expect(coreApi.getVoiceState).toHaveBeenCalled());
+    expect(
+      screen.queryByText(
+        "Устройство не открылось. Возможно, его заняло другое приложение.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps a PTT chord unavailable while the voice snapshot is missing", () => {
     prepare("hotkeys", {
       hotkeys: CHORD_HOTKEYS,
       withoutVoiceState: true,
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     const ptt = screen.getByTestId("hotkey-scope-pushToTalk");
     expect(ptt).toHaveAttribute("data-scope", "unavailable");
@@ -307,7 +360,7 @@ describe("SettingsDialog", () => {
         muteChannel: false,
       },
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     for (const action of ["pushToTalk", "toggleMute", "toggleDeafen"]) {
       const badge = screen.getByTestId(`hotkey-scope-${action}`);
@@ -338,7 +391,7 @@ describe("SettingsDialog", () => {
       },
       pushToTalk: { hook: "unknown", binding: "", error: null },
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     const unset = screen.getByTestId("hotkey-scope-pushToTalk");
     expect(unset).toHaveAttribute("data-scope", "unset");
@@ -377,7 +430,7 @@ describe("SettingsDialog", () => {
         error: reason,
       },
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     // Push-to-talk has no window fallback: the badge must not claim it still
     // works while the window is focused.
@@ -402,7 +455,7 @@ describe("SettingsDialog", () => {
       },
       pushToTalk: { hook: "unknown", binding: "Ctrl+Shift+P", error: null },
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     // One note for all three actions, not the old separate PTT-only alert.
     const warnings = screen.getAllByTestId("hotkeys-window-only-warning");
@@ -422,7 +475,7 @@ describe("SettingsDialog", () => {
       useSettingsStore.getState(),
       "updateVoice",
     );
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Вернуть по умолчанию" }),
@@ -443,7 +496,7 @@ describe("SettingsDialog", () => {
   it("changes the preset, accent and density through the core", async () => {
     prepare("appearance");
     const update = vi.spyOn(coreApi, "updateSettings");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("appearance-preset-paper"));
     await waitFor(() =>
@@ -486,7 +539,7 @@ describe("SettingsDialog", () => {
   it("offers the P36 presets with their derived theme and pressed state", async () => {
     prepare("appearance");
     const update = vi.spyOn(coreApi, "updateSettings");
-    render(<SettingsDialog />);
+    renderDialog();
 
     for (const [preset, theme, label] of [
       ["midnight", "dark", "Полночь"],
@@ -522,14 +575,14 @@ describe("SettingsDialog", () => {
 
   it("keeps the server out of the client settings and offers a profile tab", () => {
     prepare("general");
-    render(<SettingsDialog />);
+    renderDialog();
     expect(screen.getByTestId("settings-tab-profile")).toBeInTheDocument();
     expect(screen.queryByTestId("settings-tab-server")).toBeNull();
   });
 
   it("stores the close-to-tray behaviour", async () => {
     prepare("general");
-    render(<SettingsDialog />);
+    renderDialog();
 
     const traySwitch = screen.getByRole("switch", {
       name: "Закрывать в трей",
@@ -544,7 +597,7 @@ describe("SettingsDialog", () => {
     prepare("voice");
     const update = vi.spyOn(coreApi, "updateSettings");
     const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("settings-input-device"));
     await userEvent.click(
@@ -572,10 +625,88 @@ describe("SettingsDialog", () => {
     });
   });
 
+  it("explains every voice processing row from a help button", () => {
+    prepare("voice");
+    renderDialog();
+
+    for (const name of [
+      "Модель шумоподавления",
+      "Эхоподавление",
+      "Шумоподавление",
+      "Автоматическая громкость",
+      "Срез низких частот",
+    ]) {
+      expect(
+        screen.getByRole("button", { name: `Пояснение: ${name}` }),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("opens the processing hint when the help button takes keyboard focus", async () => {
+    prepare("voice");
+    render(
+      <TooltipProvider delayDuration={0}>
+        <SettingsDialog />
+      </TooltipProvider>,
+    );
+
+    const help = screen.getByRole("button", {
+      name: "Пояснение: Модель шумоподавления",
+    });
+    for (let step = 0; step < 40; step += 1) {
+      if (document.activeElement === help) {
+        break;
+      }
+      await userEvent.tab();
+    }
+    expect(document.activeElement).toBe(help);
+
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /RNNoise убирает фоновый шум/,
+      ),
+    );
+
+    // The button is the accessible name; the open hint is its description.
+    const tooltip = screen.getByRole("tooltip");
+    const describedBy = help.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(describedBy?.split(/\s+/)).toContain(tooltip.id);
+  });
+
+  it("stops the microphone loopback once when the voice tab is left", async () => {
+    prepare("voice");
+    const running = {
+      ...useVoiceStore.getState().state!,
+      micTest: true,
+    };
+    useVoiceStore.setState({ state: running });
+    // The section refreshes the snapshot on mount; keep the loopback running
+    // through that refresh so the unmount sees the real state.
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(running);
+    const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
+    renderDialog();
+
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+
+    await waitFor(() => expect(micTest).toHaveBeenCalledWith(false));
+    expect(micTest).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the microphone alone when the loopback is already stopped", async () => {
+    prepare("voice");
+    const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
+    renderDialog();
+
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+
+    expect(micTest).not.toHaveBeenCalled();
+  });
+
   it("previews every cue and stores the sound group switches", async () => {
     prepare("voice");
     const preview = vi.spyOn(coreApi, "previewVoiceSound").mockResolvedValue();
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("settings-sound-preview-micOn"));
     expect(preview).toHaveBeenCalledWith("micOn");
@@ -591,7 +722,7 @@ describe("SettingsDialog", () => {
   it("previews the tag cue and keeps its switch independent of direct messages", async () => {
     prepare("voice");
     const preview = vi.spyOn(coreApi, "previewVoiceSound").mockResolvedValue();
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("settings-sound-preview-mention"));
     expect(preview).toHaveBeenCalledWith("mention");
@@ -625,7 +756,7 @@ describe("SettingsDialog", () => {
       ],
     });
     const clear = vi.spyOn(coreApi, "clearCustomSound").mockResolvedValue([]);
-    render(<SettingsDialog />);
+    renderDialog();
 
     expect(screen.getByText("my clip.wav · 1.2 с")).toBeInTheDocument();
     await userEvent.click(
@@ -642,7 +773,7 @@ describe("SettingsDialog", () => {
   it("shows an import error under the event and keeps the built-in cue", async () => {
     prepare("voice");
     vi.spyOn(coreApi, "pickCustomSound").mockRejectedValue("tooLong");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(
       screen.getByTestId("settings-custom-choose-userJoin"),
@@ -663,7 +794,7 @@ describe("SettingsDialog", () => {
           finish = resolve;
         }),
     );
-    render(<SettingsDialog />);
+    renderDialog();
 
     const choose = screen.getByTestId("settings-custom-choose-userJoin");
     await userEvent.click(choose);
@@ -691,7 +822,7 @@ describe("SettingsDialog", () => {
     const clearAll = vi
       .spyOn(coreApi, "clearAllCustomSounds")
       .mockResolvedValue([]);
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(
       screen.getByTestId("settings-custom-sounds-reset-all"),
@@ -706,7 +837,7 @@ describe("SettingsDialog", () => {
 
   it("captures a new push-to-talk key and resets the defaults", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("hotkey-pushToTalk"));
     fireEvent.keyDown(window, { key: "F8" });
@@ -728,7 +859,7 @@ describe("SettingsDialog", () => {
   });
 
   it("records Ctrl+K from a Russian-layout key press", async () => {    prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("hotkey-toggleMute"));
     fireEvent.keyDown(window, { key: "л", code: "KeyK", ctrlKey: true });
@@ -746,7 +877,7 @@ describe("SettingsDialog", () => {
 
   it("shows mute-all unbound and resolves its conflict by the last edit", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     // The action exists, starts unbound and reports its scope.
     expect(screen.getByTestId("hotkey-muteChannel")).toHaveTextContent(
@@ -775,7 +906,7 @@ describe("SettingsDialog", () => {
 
   it("lists participant keys with a background badge and removes one", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     const scope = screen.getByTestId("user-hotkeys-scope");
     // Capture is on by default: the keys ride the same registration as the
@@ -814,7 +945,7 @@ describe("SettingsDialog", () => {
         },
       });
     }
-    render(<SettingsDialog />);
+    renderDialog();
 
     const scope = screen.getByTestId("user-hotkeys-scope");
     expect(scope).toHaveAttribute("data-scope", "window");
@@ -823,7 +954,7 @@ describe("SettingsDialog", () => {
 
   it("shows an empty participant-key list", () => {
     prepare("hotkeys", { userHotkeys: [] });
-    render(<SettingsDialog />);
+    renderDialog();
 
     expect(screen.getByTestId("user-hotkeys-empty")).toHaveTextContent(
       "Нет назначенных клавиш",
@@ -833,7 +964,7 @@ describe("SettingsDialog", () => {
 
   it("gives a participant key the input of a fixed action edited later", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("user-hotkey-fixture-server:3"));
     fireEvent.keyDown(window, {
@@ -859,7 +990,7 @@ describe("SettingsDialog", () => {
 
   it("clears a participant key when a fixed action is edited later", async () => {
     prepare("hotkeys");
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByTestId("hotkey-toggleMute"));
     fireEvent.keyDown(window, {
@@ -889,7 +1020,7 @@ describe("SettingsDialog", () => {
     const exportIdentity = vi
       .spyOn(coreApi, "exportIdentity")
       .mockResolvedValue();
-    render(<SettingsDialog />);
+    renderDialog();
 
     await userEvent.click(screen.getByRole("button", { name: /Выбрать файл/ }));
     await waitFor(() =>
@@ -914,7 +1045,7 @@ describe("SettingsDialog", () => {
     const clearDiagnostics = vi
       .spyOn(coreApi, "clearDiagnostics")
       .mockResolvedValue();
-    render(<SettingsDialog />);
+    renderDialog();
 
     const toggle = screen.getByRole("switch", { name: "Вести журнал" });
     expect(toggle).toBeChecked();
@@ -949,10 +1080,114 @@ describe("SettingsDialog", () => {
       protocolVersion: 1,
       clientVersion: "9.9.9",
     });
-    render(<SettingsDialog />);
+    renderDialog();
 
     await waitFor(() =>
       expect(screen.getByTestId("about-version")).toHaveTextContent("v9.9.9"),
     );
   });
+
+  it("keeps Save disabled until the nickname really changes", async () => {
+    prepare("profile");
+    renderDialog();
+
+    const field = screen.getByTestId("settings-nickname");
+    const save = screen.getByRole("button", { name: "Сохранить" });
+    expect(field).toHaveValue("Alex");
+    expect(save).toBeDisabled();
+
+    // One character is below the server's minimum.
+    await userEvent.clear(field);
+    await userEvent.type(field, "A");
+    expect(save).toBeDisabled();
+
+    await userEvent.type(field, "lexa");
+    expect(save).toBeEnabled();
+
+    // Whitespace around the saved value is not a change.
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Alex  ");
+    expect(save).toBeDisabled();
+  });
+
+  it("saves the trimmed nickname and disables Save again", async () => {
+    prepare("profile");
+    renderDialog();
+
+    const field = screen.getByTestId("settings-nickname");
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Sasha ");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.nickname).toBe("Sasha"),
+    );
+    expect(screen.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+  });
+
+  it("shows the signed-in member with the top role chip", () => {
+    prepare("profile");
+    renderDialog();
+
+    expect(screen.getByTestId("settings-avatar-name")).toHaveTextContent("Alex");
+    const roles = screen.getByTestId("settings-avatar-roles");
+    expect(roles).toBeInTheDocument();
+    expect(screen.getByTestId("settings-avatar-role-1")).toHaveTextContent(
+      "Администратор",
+    );
+  });
+
+  it("shows no role chips without a role or without a connection", () => {
+    prepare("profile");
+    const state = structuredClone(fixtureState);
+    state.users = state.users.map((user) =>
+      user.id === state.selfUserId ? { ...user, roleIds: [] } : user,
+    );
+    useCoreStore.setState({
+      state,
+      hydrated: true,
+      pending: [],
+      actionError: null,
+    });
+    const { unmount } = renderDialog();
+    expect(screen.queryByTestId("settings-avatar-roles")).toBeNull();
+    unmount();
+
+    prepare("profile");
+    useCoreStore.setState({
+      state: null,
+      hydrated: true,
+      pending: [],
+      actionError: null,
+    });
+    renderDialog();
+    expect(screen.queryByTestId("settings-avatar-roles")).toBeNull();
+  });
+
+  for (const section of [
+    "profile",
+    "general",
+    "voice",
+    "identity",
+    "updates",
+    "about",
+  ] as const) {
+    it(`puts the ${section} section in the 620 px form column`, () => {
+      prepare(section);
+      renderDialog();
+      expect(
+        screen.getByTestId("settings-content").firstElementChild,
+      ).toHaveClass("max-w-[620px]");
+    });
+  }
+
+  for (const section of ["appearance", "hotkeys", "diagnostics"] as const) {
+    it(`keeps the ${section} section full width`, () => {
+      prepare(section);
+      renderDialog();
+      expect(
+        screen.getByTestId("settings-content").firstElementChild,
+      ).not.toHaveClass("max-w-[620px]");
+    });
+  }
 });

@@ -30,22 +30,30 @@ const gifBodyLimit = 1024
 const gifProviderRetryAfter = 60 * time.Second
 
 type gifSettingsJSON struct {
-	Enabled    bool   `json:"enabled"`
-	Configured bool   `json:"configured"`
-	Source     string `json:"source"`
-	Health     string `json:"health"`
+	Enabled    bool             `json:"enabled"`
+	Configured bool             `json:"configured"`
+	Source     string           `json:"source"`
+	Health     string           `json:"health"`
+	Failures   map[string]int64 `json:"failures"`
 }
 
 // gifSettings is the administrator view: the stored switch, whether a usable
-// key exists, where it comes from and the last provider state. No key.
+// key exists, where it comes from, the last provider state and the failure
+// counters since start. No key, no URL, no query.
 func (s *Server) gifSettings() gifSettingsJSON {
-	out := gifSettingsJSON{Enabled: s.plane.Settings().GifEnabled, Source: string(gifs.SourceNone), Health: string(gifs.HealthUnknown)}
+	out := gifSettingsJSON{
+		Enabled:  s.plane.Settings().GifEnabled,
+		Source:   string(gifs.SourceNone),
+		Health:   string(gifs.HealthUnknown),
+		Failures: gifs.ZeroFailures(),
+	}
 	if s.gifs == nil {
 		return out
 	}
 	out.Configured = s.gifs.Configured()
 	out.Source = string(s.gifs.Source())
 	out.Health = string(s.gifs.Health())
+	out.Failures = s.gifs.Failures()
 	return out
 }
 
@@ -332,6 +340,8 @@ func (s *Server) writeGifError(w http.ResponseWriter, err error, participant boo
 		writeGifErrorJSON(w, http.StatusGatewayTimeout, "gif_timeout", "the GIF catalogue did not answer in time")
 	case errors.Is(err, gifs.BadMedia):
 		writeGifErrorJSON(w, http.StatusBadGateway, "gif_bad_media", "the GIF catalogue returned invalid media")
+	case errors.Is(err, gifs.TooLarge):
+		writeGifErrorJSON(w, http.StatusBadGateway, "gif_too_large", "the GIF is larger than the server accepts")
 	case errors.Is(err, gifs.Network), errors.Is(err, gifs.Unavailable):
 		writeGifErrorJSON(w, http.StatusBadGateway, "gif_unavailable", "the GIF catalogue is unavailable")
 	default:
@@ -341,8 +351,18 @@ func (s *Server) writeGifError(w http.ResponseWriter, err error, participant boo
 }
 
 func writeGifRateLimited(w http.ResponseWriter, wait time.Duration) {
-	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
-	writeGifErrorJSON(w, http.StatusTooManyRequests, "rate_limited", "too many GIF catalogue requests")
+	seconds := retryAfterSeconds(wait)
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	w.Header().Set("Cache-Control", "no-store")
+	// The desktop WebView cannot read Retry-After (the core proxy does not
+	// expose it), so the integer seconds travel in the JSON body as well.
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error": map[string]any{
+			"code":        "rate_limited",
+			"message":     "too many GIF catalogue requests",
+			"retry_after": seconds,
+		},
+	})
 }
 
 func writeGifJSON(w http.ResponseWriter, value any) {

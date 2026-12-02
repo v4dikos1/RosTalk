@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { Moon, Waves } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { itemName, MAX_PLACEMENTS, type Background, type GameState, type Placement } from "./api";
-import { Scene } from "./art/Scene";
+import { isWithinCrown, Scene } from "./art/Scene";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
 import { GAME_NS } from "./locales/game";
@@ -14,9 +15,22 @@ import "./editor.css";
 
 /**
  * The scene layer: the tree itself, the ornament shelf under it, the panel for
- * the selected ornament and the layout controls.
+ * the selected ornament and the layout dock at the right end of the shelf.
  */
-export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraft, onSave, onReload, onReapply, children }: { state: GameState; draft: LayoutDraft | null; busy: boolean; conflict: boolean; error: string; locale: ArtLocale; onDraft: (draft: LayoutDraft) => void; onSave: () => void; onReload: () => void; onReapply: () => void; children?: ReactNode }) {
+export function TreeEditor({ state, draft, busy, conflict, error, locale, sceneActions, onDraft, onSave, onReload, onReapply }: {
+  state: GameState;
+  draft: LayoutDraft | null;
+  busy: boolean;
+  conflict: boolean;
+  error: string;
+  locale: ArtLocale;
+  /** Actions of the scene itself, at the foot of the tree. */
+  sceneActions?: ReactNode;
+  onDraft: (draft: LayoutDraft) => void;
+  onSave: () => void;
+  onReload: () => void;
+  onReapply: () => void;
+}) {
   const { t } = useTranslation(GAME_NS, { lng: locale });
   const editable = state.phase === "active";
   const current = (editable ? draft : null) ?? { baseVersion: state.layout.version, background: state.layout.background, placements: state.layout.placements };
@@ -34,10 +48,11 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
   }, [draft]);
   const update = (placements: Placement[]) => onDraft({ ...current, placements });
   const move = (index: number, x: number, y: number) => update(current.placements.map((p, i) => i === index ? { ...p, ...clampCrown(x, y) } : p));
-  const point = (event: PointerEvent) => {
+  const point = (event: { clientX: number; clientY: number }) => {
     const box = crown.current?.getBoundingClientRect();
     return box ? clampCrown((event.clientX - box.left) / box.width * 1000, (event.clientY - box.top) / box.height * 1000) : null;
   };
+  /** A press places an ornament only when it lands on the crown itself. */
   const add = (x = 500, y = 600) => {
     if (!item || !editable || current.placements.length >= MAX_PLACEMENTS) return;
     const owned = state.inventory.find((entry) => entry.itemId === item)?.qty ?? 0;
@@ -45,12 +60,24 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
     update([...current.placements, { itemId: item, ...clampCrown(x, y), scale: 100, rotation: 0 }]);
     setSelected(current.placements.length);
   };
+  const place = (event: { clientX: number; clientY: number }) => {
+    const box = crown.current?.getBoundingClientRect();
+    if (!box || box.width === 0 || box.height === 0) return;
+    const x = Math.round((event.clientX - box.left) / box.width * 1000);
+    const y = Math.round((event.clientY - box.top) / box.height * 1000);
+    if (!isWithinCrown(x, y)) return;
+    const next = clampCrown(x, y);
+    add(next.x, next.y);
+  };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!editable || !crown.current?.contains(event.target as Node)) return;
+    if (!editable) return;
     const button = (event.target as HTMLElement).closest("button.ny-placement");
-    const index = button ? Array.from(crown.current.children).indexOf(button) : -1;
-    if (index >= 0) { setSelected(index); dragging.current = index; event.currentTarget.setPointerCapture(event.pointerId); }
-    else { const p = point(event); if (p) add(p.x, p.y); }
+    if (!button || !crown.current?.contains(button)) return;
+    const index = Array.from(crown.current.children).indexOf(button);
+    if (index < 0) return;
+    setSelected(index);
+    dragging.current = index;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const remove = (index: number) => { update(current.placements.filter((_, i) => i !== index)); setSelected(null); };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -66,48 +93,50 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
     if (event.key === "Delete") { event.preventDefault(); remove(index); }
   };
   const edit = (change: Partial<Placement>) => { if (selected !== null) update(current.placements.map((p, i) => i === selected ? { ...p, ...change } : p)); };
-  const reset = () => { onDraft({ ...current, background: "dusk", placements: [] }); setSelected(null); };
+  const backgrounds = state.unlockedBackgrounds.length >= 2 && <div className="ny-bg" role="group" aria-label={t("editor.background")}>
+    {state.unlockedBackgrounds.map((background) => <Button variant="secondary" size="icon" key={background} className="ny-bg-sw" data-bg={background} disabled={busy || !editable}
+      aria-pressed={current.background === background} aria-label={t(`editor.${background}`)} title={t(`editor.${background}`)}
+      onClick={() => onDraft({ ...current, background: background as Background })}>
+      {background === "dusk" ? <Moon size={16} aria-hidden="true" /> : <Waves size={16} aria-hidden="true" />}
+    </Button>)}
+  </div>;
 
-  return <div className="ny-board"
-    onPointerDown={pointerDown}
-    onPointerMove={(event) => { if (editable && dragging.current !== null) { const p = point(event); if (p) move(dragging.current, p.x, p.y); } }}
-    onPointerUp={() => { dragging.current = null; }}
-    onPointerCancel={() => { dragging.current = null; }}
-    onKeyDown={key}>
-    <Scene growthDays={state.growthDays} background={current.background} placements={current.placements} locale={locale} crownRef={crown} {...(editable ? { onSelect: setSelected } : {})} />
+  return <div className="ny-stage">
+    <div className="ny-board"
+      onPointerDown={pointerDown}
+      onPointerMove={(event) => { if (editable && dragging.current !== null) { const p = point(event); if (p) move(dragging.current, p.x, p.y); } }}
+      onPointerUp={() => { dragging.current = null; }}
+      onPointerCancel={() => { dragging.current = null; }}
+      onKeyDown={key}>
+      <Scene growthDays={state.growthDays} background={current.background} placements={current.placements} locale={locale} crownRef={crown} selected={selected}
+        {...(editable ? { onSelect: setSelected, onPress: place } : {})}>
+        {backgrounds}
+      </Scene>
 
-    {active && editable && <div className="ny-inspect">
-      <div className="ny-inspect-row">
-        <label htmlFor="ny-scale">{t("editor.scale")}</label>
-        <Input id="ny-scale" type="number" min="60" max="140" step="1" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} />
-      </div>
-      <Slider aria-label={t("editor.scale")} min="60" max="140" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} />
-      <div className="ny-inspect-row">
-        <label htmlFor="ny-rotation">{t("editor.rotation")}</label>
-        <Input id="ny-rotation" type="number" min="-45" max="45" step="1" value={active.rotation} onChange={(e) => edit({ rotation: Math.max(-45, Math.min(45, Math.round(Number(e.target.value)))) })} />
-      </div>
-      <Slider aria-label={t("editor.rotation")} min="-45" max="45" value={active.rotation} onChange={(e) => edit({ rotation: Number(e.target.value) })} />
-      <div className="ny-inspect-actions">
-        <span className="ny-hint">{t("editor.place")}</span>
-        <Button variant="ghost" size="xs" className="ny-remove" onClick={() => { if (selected !== null) remove(selected); }}>{t("editor.remove")}</Button>
-      </div>
-    </div>}
+      {sceneActions && <div className="ny-scene-actions">{sceneActions}</div>}
 
-    {editable && (draft || current.placements.length > 0 || current.background !== "dusk") && <div className="ny-save">
-      {draft && <p>{t("editor.unsaved")}</p>}
-      <Button variant="ghost" size="xs" disabled={busy} onClick={reset}>{t("editor.reset")}</Button>
-      {draft && <Button size="xs" disabled={busy || conflict} onClick={(event) => {
-        saveHadFocus.current = document.activeElement === event.currentTarget;
-        onSave();
-      }}>{t("editor.save")}</Button>}
-    </div>}
+      {active && editable && <div className="ny-inspect">
+        <div className="ny-inspect-row">
+          <label htmlFor="ny-scale">{t("editor.scale")}</label>
+          <Input id="ny-scale" type="number" min="60" max="140" step="1" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} />
+        </div>
+        <Slider aria-label={t("editor.scale")} min="60" max="140" value={active.scale} onChange={(e) => edit({ scale: clampScale(Number(e.target.value)) })} />
+        <div className="ny-inspect-row">
+          <label htmlFor="ny-rotation">{t("editor.rotation")}</label>
+          <Input id="ny-rotation" type="number" min="-45" max="45" step="1" value={active.rotation} onChange={(e) => edit({ rotation: Math.max(-45, Math.min(45, Math.round(Number(e.target.value)))) })} />
+        </div>
+        <Slider aria-label={t("editor.rotation")} min="-45" max="45" value={active.rotation} onChange={(e) => edit({ rotation: Number(e.target.value) })} />
+        <div className="ny-inspect-actions">
+          <Button variant="ghost" size="xs" className="ny-remove" onClick={() => { if (selected !== null) remove(selected); }}>{t("editor.remove")}</Button>
+        </div>
+      </div>}
 
-    {editable && (conflict || error) && <div className="ny-board-error" role="alert">
-      <p>{conflict ? t("editor.conflict") : error}</p>
-      {conflict && <div><Button size="xs" onClick={onReload}>{t("editor.reload")}</Button><Button size="xs" onClick={onReapply}>{t("editor.reapply")}</Button></div>}
-    </div>}
+      {editable && (conflict || error) && <div className="ny-board-error" role="alert">
+        <p>{conflict ? t("editor.conflict") : error}</p>
+        {conflict && <div><Button size="xs" onClick={onReload}>{t("editor.reload")}</Button><Button size="xs" onClick={onReapply}>{t("editor.reapply")}</Button></div>}
+      </div>}
+    </div>
 
-    {children}
     <div className="ny-shelf" ref={shelf} tabIndex={-1} role="group" aria-label={t("editor.inventory")}>
       <span className="ny-shelf-label">{t("editor.inventory")}</span>
       {state.inventory.length === 0
@@ -124,15 +153,14 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
             </Button>;
           })}
         </div>}
-      <div className="ny-bg" role="group" aria-label={t("editor.background")}>
-        {state.unlockedBackgrounds.map((background) => <Button variant="ghost" key={background} className="ny-bg-sw" data-bg={background} disabled={busy || !editable}
-          aria-pressed={current.background === background} aria-label={t(`editor.${background}`)}
-          onClick={() => onDraft({ ...current, background: background as Background })}>
-          {background === "dusk"
-            ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></svg>
-            : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 8c2.5-3 4.5 3 7 0s4.5 3 7 0 4.5 3 6 0M2 15c2.5-3 4.5 3 7 0s4.5 3 7 0 4.5 3 6 0" /></svg>}
-        </Button>)}
-      </div>
+      {editable && draft && <div className="ny-save">
+        <p>{t("editor.unsaved")}</p>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onReload}>{t("editor.cancel")}</Button>
+        <Button size="sm" disabled={busy || conflict} onClick={(event) => {
+          saveHadFocus.current = document.activeElement === event.currentTarget;
+          onSave();
+        }}>{t("editor.save")}</Button>
+      </div>}
     </div>
   </div>;
 }

@@ -17,6 +17,8 @@ export interface ChatPanelProps {
   target: ChatTarget;
   channel?: ChannelView | undefined;
   peer?: UserView | undefined;
+  /** Nickname of a direct-message peer who is offline and has no live row. */
+  peerNickname?: string | undefined;
   /** False while the panel is mounted but hidden behind the streams tab. */
   active?: boolean;
 }
@@ -29,6 +31,7 @@ export function ChatPanel({
   target,
   channel,
   peer,
+  peerNickname = "",
   active = true,
 }: ChatPanelProps) {
   const { t } = useTranslation();
@@ -101,16 +104,19 @@ export function ChatPanel({
       ? t("chat.dmPlaceholder", {
           name:
             peer?.nickname ||
+            peerNickname ||
             state?.unread.find(
               (counter) => counter.peerUserId === target.peerId,
             )?.peerNickname ||
             "",
         })
       : t("chat.placeholder", { channel: channel?.name ?? "" });
+  const title =
+    channel?.name ?? (peer?.nickname || peerNickname || t("chat.title"));
 
   return (
     <section
-      aria-label={channel?.name ?? peer?.nickname ?? t("chat.title")}
+      aria-label={title}
       className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-testid="chat-panel"
       onDragEnter={(event) => {

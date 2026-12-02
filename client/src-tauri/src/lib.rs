@@ -144,6 +144,7 @@ fn specta_builder() -> SpectaBuilder<tauri::Wry> {
             diagnostics::clear_diagnostics,
             ipc::check_for_update,
             ipc::maybe_check_for_update,
+            ipc::pending_mandatory_update,
             ipc::install_update,
         ])
         .events(collect_events![

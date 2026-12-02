@@ -277,6 +277,35 @@ describe("game store", () => {
     expect(server.state.layout.placements).toHaveLength(1);
   });
 
+  it("drops a draft that repeats the saved layout and keeps a changed one", async () => {
+    const saved = { itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 };
+    server.state = makeState({ inventory: [{ itemId: "ball-red", qty: 2 }], layout: { version: 3, background: "dusk", placements: [saved] } });
+    const store = open();
+    await store.getState().load();
+    store.getState().setDraft({ baseVersion: 3, background: "dusk", placements: [saved] });
+    expect(store.getState().draft).toBeNull();
+    store.getState().setDraft({ baseVersion: 3, background: "dusk", placements: [{ ...saved, x: 480 }] });
+    expect(store.getState().draft?.placements[0]?.x).toBe(480);
+    store.getState().setDraft({ baseVersion: 3, background: "dusk", placements: [saved] });
+    expect(store.getState().draft).toBeNull();
+  });
+
+  it("keeps a draft that differs only in background or in placement order", async () => {
+    const first = { itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 };
+    const second = { itemId: "ball-gold", x: 400, y: 700, scale: 90, rotation: 10 };
+    server.state = makeState({
+      inventory: [{ itemId: "ball-red", qty: 1 }, { itemId: "ball-gold", qty: 1 }],
+      layout: { version: 1, background: "dusk", placements: [first, second] },
+      unlockedBackgrounds: ["dusk", "aurora"],
+    });
+    const store = open();
+    await store.getState().load();
+    store.getState().setDraft({ baseVersion: 1, background: "aurora", placements: [first, second] });
+    expect(store.getState().draft?.background).toBe("aurora");
+    store.getState().setDraft({ baseVersion: 1, background: "dusk", placements: [second, first] });
+    expect(store.getState().draft?.placements[0]?.itemId).toBe("ball-gold");
+  });
+
   it("sends only contract fields in a layout save", async () => {
     const store = open();
     await store.getState().load();

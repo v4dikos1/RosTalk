@@ -239,10 +239,16 @@ never provider URLs; an unknown, expired or evicted id returns
 at most 2048 characters; `locale` is `ru` or `en`, and any other value falls
 back to `en`. Extra query parameters are ignored.
 
-The administrator sees `{"enabled":bool,"configured":bool,"source":"none|file|env","health":"unknown|ok|key_rejected|unavailable"}`
+The administrator sees
+`{"enabled":bool,"configured":bool,"source":"none|file|env","health":"unknown|ok|key_rejected|unavailable","failures":{reason:count}}`
 from `GET` and after a successful `PUT`. `enabled` is the stored switch,
-`configured` says a usable key exists, `source` says where it came from, and
-`health` is the last observed provider state. `PUT /gifs/settings` takes
+`configured` says a usable key exists, `source` says where it came from,
+`health` is the last observed provider state, and `failures` counts closed
+reasons since start (page skips `no_gif`, `bad_url`, `host`, `url_long`,
+`id_invalid`; media failures `id_unknown`, `too_large`, `bad_signature`,
+`status_4xx`, `status_5xx`, `timeout`, `network`, `rate_limited`, `cooldown`).
+The counters never contain a URL, a query or the key, and only `manage_server`
+can read them. `PUT /gifs/settings` takes
 `{"enabled":true}`. `PUT /gifs/key` takes `{"key":"..."}`: the key must be 8–512
 visible ASCII characters, the server checks it with one provider request, and
 only then stores it; a rejected key is not saved. Bodies must be
@@ -275,9 +281,10 @@ Error codes:
 | 404 | `not_found` | unknown media id, or the route does not exist |
 | 409 | `gif_not_configured` | the catalogue is switched off or has no key |
 | 409 | `key_managed_by_environment` | `PUT` or `DELETE /gifs/key` while the key comes from the environment |
-| 429 | `rate_limited` | a user, actor, server or provider limit; `Retry-After` says when to retry |
-| 502 | `gif_unavailable` | any provider failure, including a rejected key seen by a member |
+| 429 | `rate_limited` | a user, actor, server or provider limit; `Retry-After` says when to retry and the JSON body carries the same integer as `retry_after` |
+| 502 | `gif_unavailable` | any provider failure, including a rejected key seen by a member and an API page above 512 KiB |
 | 502 | `gif_bad_media` | the bytes are not a GIF (or a WebP preview) by signature |
+| 502 | `gif_too_large` | the full GIF exceeded 8 MiB or the preview 1 MiB |
 | 504 | `gif_timeout` | a provider phase exceeded its time budget |
 
 Limits are enforced per user and per server: trending and search allow a burst

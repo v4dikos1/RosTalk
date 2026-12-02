@@ -4,10 +4,12 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n";
 import GameRoot from "./GameRoot";
+import { GAME_NS } from "./locales/game";
 import { FakeServer, makeState, PROXY } from "./server.fixture";
 
 let server: FakeServer;
 const onClose = vi.fn();
+const game = (key: string, options: Record<string, unknown> = {}) => i18n.t(key, { ns: GAME_NS, ...options });
 
 function mount(extra: Partial<Parameters<typeof GameRoot>[0]> = {}, strict = false) {
   const ui = <GameRoot proxy={PROXY} serverId="srv" selfId={7} target={{ kind: "self" }} onClose={onClose} {...extra} />;
@@ -25,19 +27,26 @@ afterEach(() => {
 });
 
 describe("GameRoot calendar", () => {
+  it("opens the window on the dark event preset whatever the app theme", async () => {
+    mount();
+    await screen.findByTestId("ny-today");
+    expect(screen.getByTestId("new-year-game")).toHaveAttribute("data-preset", "rostalk");
+  });
+
   it("sends the proxy header and shows the 31 day calendar with keyboard access", async () => {
     mount();
-    expect(await screen.findByTestId("ny-day-detail")).toBeInTheDocument();
+    expect(await screen.findByTestId("ny-today")).toBeInTheDocument();
     expect(server.calls[0]).toMatchObject({ method: "GET", path: "/me", token: "tok" });
     const grid = screen.getByRole("group", { name: "Calendar" });
-    expect(within(grid).getAllByRole("button")).toHaveLength(31);
-    const user = userEvent.setup();
-    const day = screen.getByRole("button", { name: /^December 5,/ });
+    expect(within(grid).getAllByRole("button")).toHaveLength(1);
+    expect(within(grid).queryByRole("button", { name: /^December 5,/ })).toBeNull();
+    expect(within(grid).getByText("December 5, upcoming")).toBeInTheDocument();
+    const day = screen.getByRole("button", { name: "December 3, today" });
     day.focus();
-    await user.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
     expect(day).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("ny-day-detail")).toHaveTextContent("not yet open");
-    expect(screen.getByRole("button", { name: /^December 3,/ })).toHaveAttribute("aria-current", "date");
+    expect(day).toHaveAttribute("aria-current", "date");
+    expect(screen.getByRole("button", { name: "Claim ornament" })).toBeEnabled();
   });
 
   it("enrolls once on the first active open, also under StrictMode", async () => {
@@ -45,66 +54,80 @@ describe("GameRoot calendar", () => {
     vi.stubGlobal("fetch", server.fetch);
     mount({}, true);
     await waitFor(() => expect(server.state.enrolled).toBe(true));
-    await screen.findByTestId("ny-day-detail");
+    await screen.findByTestId("ny-today");
     expect(server.count("PUT", "/me/enrollment")).toBe(1);
   });
 
-  it("sends one claim POST for a double click and shows the reward", async () => {
+  it("sends one claim POST for a double click, shows the item and offers water", async () => {
     server.rolls = ["bell-gold"];
     const release = server.hold(/POST \/me\/claim/);
     mount();
-    const claim = await screen.findByRole("button", { name: "Claim reward" });
+    const claim = await screen.findByRole("button", { name: "Claim ornament" });
     claim.click();
     claim.click();
     release();
     await screen.findByText("You received: Golden bell");
     expect(server.count("POST", "/me/claim")).toBe(1);
     expect(server.calls.find((call) => call.path === "/me/claim")?.body).toEqual({ day: "2026-12-03" });
-    expect(screen.queryByRole("button", { name: "Claim reward" })).toBeNull();
-    expect(screen.getByTestId("ny-water")).toHaveTextContent("1");
+    expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull();
+    expect(screen.getByTestId("ny-today")).toHaveTextContent("Golden bell · Rare");
+    expect(screen.getByRole("button", { name: "Water the tree" })).toBeEnabled();
+    expect(server.count("POST", "/me/water")).toBe(0);
   });
 
   it("re-reads after an already_claimed conflict and keeps the water unchanged", async () => {
     mount();
-    const claim = await screen.findByRole("button", { name: "Claim reward" });
+    const claim = await screen.findByRole("button", { name: "Claim ornament" });
     server.state.claims.push({ day: "2026-12-03", itemId: "ball-red" });
     await userEvent.click(claim);
     expect(await screen.findByTestId("ny-error")).toHaveTextContent("already claimed");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Claim reward" })).toBeNull());
-    expect(screen.getByTestId("ny-water")).toHaveTextContent("0");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull());
+    expect(screen.getByTestId("ny-today")).toHaveTextContent("Red bauble · Common");
+    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
+    expect(server.count("POST", "/me/water")).toBe(0);
   });
 
-  it("rejected watering leaves the water, and day_changed refreshes the day", async () => {
-    server.state.water = 2;
+  it("waters the tree once and removes the button", async () => {
+    server.state = makeState({ claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 1 });
+    mount();
+    const water = await screen.findByRole("button", { name: "Water the tree" });
+    await userEvent.click(water);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull());
+    expect(server.count("POST", "/me/water")).toBe(1);
+    expect(server.calls.find((call) => call.path === "/me/water")?.body).toEqual({ day: "2026-12-03" });
+    expect(screen.getByTestId("ny-today")).toHaveTextContent("Red bauble · Common");
+  });
+
+  it("never offers water without a supply", async () => {
+    mount();
+    await screen.findByTestId("ny-today");
+    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
+    expect(server.count("POST", "/me/water")).toBe(0);
+  });
+
+  it("refreshes the day after a rejected watering", async () => {
+    server.state = makeState({ claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 2 });
     mount();
     const user = userEvent.setup();
-    await screen.findByTestId("ny-day-detail");
+    const water = await screen.findByRole("button", { name: "Water the tree" });
     server.state.day = "2026-12-04";
-    await user.click(screen.getByRole("button", { name: "Water the tree" }));
+    await user.click(water);
     expect(await screen.findByTestId("ny-error")).toHaveTextContent("new day");
-    await waitFor(() => expect(screen.getByRole("button", { name: /^December 4,/ })).toHaveAttribute("aria-current", "date"));
-    expect(screen.getByTestId("ny-water")).toHaveTextContent("2");
-    await user.click(screen.getByRole("button", { name: "Water the tree" }));
-    await waitFor(() => expect(screen.getByTestId("ny-water")).toHaveTextContent("1"));
-    expect(screen.getByRole("button", { name: "Water the tree" })).toBeDisabled();
-    expect(screen.getByText("The tree is already watered today.")).toBeInTheDocument();
-  });
-
-  it("disables water without a supply and never sends it", async () => {
-    mount();
-    await screen.findByTestId("ny-day-detail");
-    expect(screen.getByRole("button", { name: "Water the tree" })).toBeDisabled();
-    expect(server.count("POST", "/me/water")).toBe(0);
+    await waitFor(() => expect(screen.getByRole("button", { name: "December 4, today" })).toHaveAttribute("aria-current", "date"));
+    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
+    expect(server.count("POST", "/me/water")).toBe(1);
   });
 
   it("is read only in the gallery and a preview before December", async () => {
     server.state = makeState({ phase: "gallery", day: "2027-01-02", claims: [{ day: "2026-12-01", itemId: "ball-red" }] });
     const view = mount();
-    await screen.findByTestId("ny-day-detail");
-    expect(screen.queryByRole("button", { name: "Claim reward" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Water the tree" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^December 2,.*missed/ })).toBeInTheDocument();
+    await screen.findByTestId("ny-today");
+    expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^December 2,/ })).toBeNull();
+    expect(screen.getByText("December 2, missed")).toBeInTheDocument();
     expect(server.count("PUT", "/me/enrollment")).toBe(0);
+    expect(server.count("POST", "/me/water")).toBe(0);
     view.unmount();
     server = new FakeServer(makeState({ phase: "upcoming", day: "", enrolled: false }));
     vi.stubGlobal("fetch", server.fetch);
@@ -114,20 +137,37 @@ describe("GameRoot calendar", () => {
     expect(server.count("PUT", "/me/enrollment")).toBe(0);
   });
 
-  it("resets a saved tree as a draft, then restores the saved tree when gallery opens", async () => {
+  it("shows the layout dock only for a real change and cancels it without saving", async () => {
     const saved = { itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 };
-    server.state = makeState({ inventory: [{ itemId: saved.itemId, qty: 1 }], layout: { version: 3, background: "dusk", placements: [saved] } });
+    server.state = makeState({
+      inventory: [{ itemId: saved.itemId, qty: 1 }],
+      layout: { version: 3, background: "dusk", placements: [saved] },
+      unlockedBackgrounds: ["dusk", "aurora"],
+    });
     mount();
-    const reset = await screen.findByRole("button", { name: "Reset" });
+    const scene = await screen.findByRole("group", { name: "New Year tree" });
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    await userEvent.click(reset);
-    expect(screen.queryByRole("button", { name: /^Red bauble$/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Dusk" }));
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Aurora" }));
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(scene).toHaveAttribute("data-background", "aurora");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(scene).toHaveAttribute("data-background", "dusk");
+    expect(screen.getByRole("button", { name: "Dusk" })).toHaveAttribute("aria-pressed", "true");
     expect(server.count("PUT", "/me/layout")).toBe(0);
 
     server.state.phase = "gallery";
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(within(screen.getByRole("group", { name: "New Year tree" })).getByRole("img", { name: "Red bauble" })).toBeVisible();
     expect(screen.getByRole("button", { name: /Red bauble.*0.*1/ })).toBeDisabled();
@@ -137,24 +177,52 @@ describe("GameRoot calendar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByTestId("ny-fatal")).toHaveTextContent("The event is over.");
     expect(screen.queryByRole("img", { name: "Red bauble" })).toBeNull();
-    expect(screen.queryByTestId("ny-day-detail")).toBeNull();
+    expect(screen.queryByTestId("ny-today")).toBeNull();
   });
 
-  it("shows the current day and no history for an empty calendar", async () => {
+  it("shows the claim slot for an empty calendar and no journal", async () => {
     mount();
-    await screen.findByTestId("ny-day-detail");
-    expect(screen.getByText("December 3 · today, reward waiting")).toBeInTheDocument();
-    expect(screen.getByText("No changes yet.")).toBeInTheDocument();
+    await screen.findByTestId("ny-today");
+    expect(screen.getByTestId("ny-today")).toHaveTextContent("Claim ornament");
+    expect(screen.queryByTestId("ny-history")).toBeNull();
+    expect(screen.queryByText("No changes yet.")).toBeNull();
   });
 
-  it("lists the history with signed amounts in the server zone", async () => {
-    server.state = makeState({ zone: "Europe/Moscow", history: [{ kind: "voice", delta: 2, at: "2026-12-03T12:05:00Z" }, { kind: "spin", delta: -6, at: "2026-12-03T10:00:00Z" }] });
+  it("names the source in one phrase and hides the journal while nothing was credited", async () => {
     mount();
+    await screen.findByTestId("ny-today");
+    const counter = screen.getByRole("button", { name: game("flakes.label", { count: 0 }) });
+    expect(counter).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(counter);
+    expect(counter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(game("reel.source"))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: game("reel.open") })).toBeDisabled();
+    expect(screen.queryByTestId("ny-history")).toBeNull();
+    expect(screen.queryByRole("heading", { name: game("history.title") })).toBeNull();
+  });
+
+  it("lists the accruals in the snowflake panel with signed amounts in the server zone", async () => {
+    server.state = makeState({
+      flakes: 12,
+      zone: "Europe/Moscow",
+      history: [
+        { kind: "voice", delta: 2, at: "2026-12-03T12:05:00Z" },
+        { kind: "spin", delta: -6, at: "2026-12-03T10:00:00Z" },
+        { kind: "duplicate", delta: 2, at: "2026-12-03T10:00:00Z" },
+      ],
+    });
+    mount();
+    await screen.findByTestId("ny-today");
+    await userEvent.click(screen.getByRole("button", { name: game("flakes.label", { count: 12 }) }));
     const list = await screen.findByTestId("ny-history");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(list).toHaveTextContent("+2");
     expect(list).toHaveTextContent("-6");
     expect(list).toHaveTextContent("3:05");
+    expect(list).toHaveTextContent(game("history.kind.voice"));
+    const refund = within(list).getAllByRole("listitem")[2]!;
+    expect(refund).toHaveTextContent(game("history.kind.duplicate"));
+    expect(refund).toHaveTextContent("+2");
   });
 });
 
@@ -166,7 +234,7 @@ describe("GameRoot failures and lifecycle", () => {
     expect(fatal).toHaveTextContent("unreachable");
     server.offline = false;
     await userEvent.click(within(fatal).getByRole("button", { name: "Retry" }));
-    await screen.findByTestId("ny-day-detail");
+    await screen.findByTestId("ny-today");
     expect(screen.queryByTestId("ny-fatal")).toBeNull();
   });
 
@@ -191,13 +259,13 @@ describe("GameRoot failures and lifecycle", () => {
     const release = server.hold(/GET \/me/);
     const view = mount();
     await waitFor(() => expect(server.calls).toHaveLength(1));
-    const second = new FakeServer(makeState({ water: 5 }));
+    const second = new FakeServer(makeState({ flakes: 5 }));
     vi.stubGlobal("fetch", second.fetch);
     view.rerender(<GameRoot proxy={PROXY} serverId="other" selfId={7} target={{ kind: "self" }} onClose={onClose} />);
-    await screen.findByTestId("ny-day-detail");
-    expect(screen.getByTestId("ny-water")).toHaveTextContent("5");
+    await screen.findByTestId("ny-today");
+    expect(screen.getByRole("button", { name: /^Snowflakes: \d+$/ })).toHaveTextContent("5");
     await act(async () => { release(); });
-    expect(screen.getByTestId("ny-water")).toHaveTextContent("5");
+    expect(screen.getByRole("button", { name: /^Snowflakes: \d+$/ })).toHaveTextContent("5");
   });
 
   it("does not apply a response after unmount", async () => {
@@ -212,19 +280,19 @@ describe("GameRoot failures and lifecycle", () => {
 
   it("closes through the dialog close button", async () => {
     mount();
-    await screen.findByTestId("ny-day-detail");
+    await screen.findByTestId("ny-today");
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("re-reads on window focus and by the Refresh button", async () => {
     mount();
-    await screen.findByTestId("ny-day-detail");
+    await screen.findByTestId("ny-today");
     server.state.flakes = 9;
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.getByTestId("ny-flakes")).toHaveTextContent("9"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Snowflakes: \d+$/ })).toHaveTextContent("9"));
     server.state.flakes = 11;
     act(() => { window.dispatchEvent(new Event("focus")); });
-    await waitFor(() => expect(screen.getByTestId("ny-flakes")).toHaveTextContent("11"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Snowflakes: \d+$/ })).toHaveTextContent("11"));
   });
 });

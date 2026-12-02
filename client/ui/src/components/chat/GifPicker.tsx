@@ -17,6 +17,7 @@ import {
   gifErrorKey,
   gifErrorRetryable,
   gifMediaUrl,
+  gifRetryAfter,
   gifSearch,
   gifTrending,
   type GifLocale,
@@ -31,6 +32,48 @@ const GRID_COLUMNS = 3;
 const LOAD_MORE_GAP = 48;
 
 type Phase = "loading" | "ready" | "empty" | "error";
+
+/** A failed request: the closed category plus the wait the server asked for. */
+interface GifFailure {
+  code: GifError;
+  retryAfter: number | null;
+}
+
+const UNAVAILABLE: GifFailure = { code: "unavailable", retryAfter: null };
+
+function failureOf(error: unknown): GifFailure {
+  return { code: gifErrorCode(error), retryAfter: gifRetryAfter(error) };
+}
+
+/**
+ * A preview that cannot load becomes a labelled tile. The broken image is
+ * dropped, so nothing asks for it again on the next render.
+ */
+function GifPreview({ url }: { url: string | undefined }) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  if (!url || failed) {
+    return (
+      <div
+        data-testid="gif-preview-failed"
+        className="flex aspect-square w-full items-center justify-center bg-hover p-1 text-center text-[10px] leading-tight text-faint"
+      >
+        {t("gif.previewFailed")}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailed(true)}
+      data-testid="gif-preview"
+      className="aspect-square w-full object-cover"
+    />
+  );
+}
 
 export interface GifPickerProps {
   /** Adds the chosen GIF to the composer's attachment queue. */
@@ -60,10 +103,10 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
   const [items, setItems] = useState<GifItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
-  const [failure, setFailure] = useState<GifError | null>(null);
+  const [failure, setFailure] = useState<GifFailure | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [selectFailed, setSelectFailed] = useState(false);
+  const [selectFailure, setSelectFailure] = useState<GifFailure | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   // Retry keeps the request in the effect instead of duplicating it here.
   const [reloadToken, setReloadToken] = useState(0);
@@ -84,7 +127,7 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
       setItems([]);
       setCursor(null);
       setFailure(null);
-      setSelectFailed(false);
+      setSelectFailure(null);
       setActiveIndex(0);
       setApplied(text);
     }, GIF_DEBOUNCE_MS);
@@ -116,7 +159,7 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
         if (cancelled) {
           return;
         }
-        setFailure(gifErrorCode(error));
+        setFailure(failureOf(error));
         setPhase("error");
       }
     };
@@ -139,7 +182,7 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
       setItems((current) => [...current, ...page.items]);
       setCursor(page.next ?? null);
     } catch (error) {
-      setFailure(gifErrorCode(error));
+      setFailure(failureOf(error));
       setPhase("error");
     } finally {
       setLoadingMore(false);
@@ -201,9 +244,33 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
     setCursor(null);
     setPhase("loading");
     setFailure(null);
-    setSelectFailed(false);
+    setSelectFailure(null);
     setBusyId(null);
     setLoadingMore(false);
+  }
+
+  /** One failure line; a rate limit with a known wait names the seconds. */
+  function failureText(failed: GifFailure): string {
+    if (failed.code === "rateLimited" && failed.retryAfter !== null) {
+      return t("gif.errors.rateLimitedWait", { seconds: failed.retryAfter });
+    }
+    return t(gifErrorKey(failed.code));
+  }
+
+  /**
+   * A pick uses the shared line unless the server named a reason the user can
+   * act on: too heavy, expired, a spent limit or a silent provider.
+   */
+  function selectText(failed: GifFailure): string {
+    switch (failed.code) {
+      case "tooLarge":
+      case "expired":
+      case "rateLimited":
+      case "timeout":
+        return failureText(failed);
+      default:
+        return t("gif.selectFailed");
+    }
   }
 
   async function choose(item: GifItem) {
@@ -213,19 +280,19 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
     if (!proxy) {
       // The core has not published the loopback proxy yet; the item cannot be
       // fetched and the row explains why instead of doing nothing.
-      setSelectFailed(true);
+      setSelectFailure(UNAVAILABLE);
       return;
     }
     setBusyId(item.id);
-    setSelectFailed(false);
+    setSelectFailure(null);
     try {
       onSelect(await fetchGifFile(proxy, item));
       setOpen(false);
       // Closing through state alone skips `onOpenChange`; run the same reset so
       // the next open starts from a clean trending page.
       resetPicker();
-    } catch {
-      setSelectFailed(true);
+    } catch (error) {
+      setSelectFailure(failureOf(error));
     } finally {
       setBusyId(null);
     }
@@ -299,9 +366,9 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
         ) : phase === "error" ? (
           <div className="px-1 py-2 text-center" data-testid="gif-error">
             <p role="alert" className="text-[11px] text-danger">
-              {t(gifErrorKey(failure ?? "unavailable"))}
+              {failureText(failure ?? UNAVAILABLE)}
             </p>
-            {gifErrorRetryable(failure ?? "unavailable") ? (
+            {gifErrorRetryable((failure ?? UNAVAILABLE).code) ? (
               <Button
                 type="button"
                 size="sm"
@@ -352,14 +419,8 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
                   )}
                   data-testid={`gif-item-${index}`}
                 >
-                  <img
-                    src={
-                      proxy ? gifMediaUrl(proxy, item.previewId) : undefined
-                    }
-                    alt=""
-                    loading="lazy"
-                    draggable={false}
-                    className="aspect-square w-full object-cover"
+                  <GifPreview
+                    url={proxy ? gifMediaUrl(proxy, item.previewId) : undefined}
                   />
                 </button>
               ))}
@@ -372,13 +433,13 @@ export function GifPicker({ onSelect, onReturnFocus }: GifPickerProps) {
           </div>
         )}
 
-        {selectFailed ? (
+        {selectFailure ? (
           <p
             role="alert"
             className="mt-1 px-1 text-center text-[11px] text-danger"
             data-testid="gif-select-error"
           >
-            {t("gif.selectFailed")}
+            {selectText(selectFailure)}
           </p>
         ) : null}
 

@@ -281,14 +281,23 @@ export const commands = {
 	 */
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheck_Serialize>("check_for_update", undefined, options),
 	/**
-	 *  The automatic update check (P34).
+	 *  The automatic update check (P34, P40).
 	 * 
-	 *  At most once per 24 hours: the attempt is stamped in the settings before the
-	 *  request, so an offline start does not retry. Returns the newer release, if
-	 *  any; the startup path swallows errors and the UI stays silent. The manual
-	 *  [`check_for_update`] command below is not throttled.
+	 *  At most once per 24 hours, except while a mandatory release is remembered:
+	 *  then every launch asks again. The attempt is stamped in the settings before
+	 *  the request, so an offline start does not retry. Returns the newer release,
+	 *  if any; the startup path swallows errors and the UI stays silent. The
+	 *  manual [`check_for_update`] command above is not throttled.
 	 */
 	maybeCheckForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateInfo_Serialize | null>("maybe_check_for_update", undefined, options),
+	/**
+	 *  The mandatory release already seen and not installed yet (P40).
+	 * 
+	 *  `null` once seven days have passed or after a successful install. The startup
+	 *  window uses it when the source cannot be read: it then offers "Повторить"
+	 *  and "Продолжить" instead of letting the user in without a word.
+	 */
+	pendingMandatoryUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<PendingMandatory | null>("pending_mandatory_update", undefined, options),
 	/**
 	 *  Downloads, verifies and installs the announced update (stage 6.2).
 	 * 
@@ -618,6 +627,12 @@ export type ClientSettings_Deserialize = {
 	 */
 	lastUpdateCheck?: number | null,
 	/**
+	 *  A mandatory release that was already announced and not installed yet
+	 *  (P40). While a fresh record exists, the daily check runs on every launch
+	 *  and an unreachable source shows the fail-open window.
+	 */
+	pendingMandatory?: PendingMandatory | null,
+	/**
 	 *  Start the client at Windows logon, minimized to the tray (stage 6.2).
 	 *  Off by default. The justification lives outside the file: HKCU Run.
 	 */
@@ -679,6 +694,12 @@ export type ClientSettings_Serialize = {
 	 *  The manual check in the settings window does not touch it.
 	 */
 	lastUpdateCheck: number | null,
+	/**
+	 *  A mandatory release that was already announced and not installed yet
+	 *  (P40). While a fresh record exists, the daily check runs on every launch
+	 *  and an unreachable source shows the fail-open window.
+	 */
+	pendingMandatory: PendingMandatory | null,
 	/**
 	 *  Start the client at Windows logon, minimized to the tray (stage 6.2).
 	 *  Off by default. The justification lives outside the file: HKCU Run.
@@ -1340,6 +1361,53 @@ export type LocalePreference = "ru" | "en";
 /**  How the server admits new users. */
 export type LoginModeView = "invite" | "password" | "open";
 
+/**  One media problem reported to the UI. */
+export type MediaIssue = MediaIssue_Serialize | MediaIssue_Deserialize;
+
+/**  Closed cause of a media problem, shown by the UI next to the phase. */
+export type MediaIssueKind = 
+/**  Nothing listens on the gateway address. */
+"unreachable" | 
+/**  The gateway accepts the connection and never answers. */
+"timeout" | 
+/**  The pinned certificate of the gateway changed. */
+"certificateChanged" | 
+/**  The gateway or the server refused the connection. */
+"rejected" | 
+/**
+ *  The server ended the room itself: the participant was removed (a kick,
+ *  a move, a moderator action) or the room was deleted (P40 L3).
+ */
+"removed" | 
+/**  Another device opened the same voice session. */
+"sessionElsewhere" | 
+/**  Everything else. */
+"unknown";
+
+/**  One media problem reported to the UI. */
+export type MediaIssue_Deserialize = {
+	/**  Closed cause. */
+	kind: MediaIssueKind,
+	/**  Consecutive failed attempt that produced this issue, starting at 1. */
+	attempt: number,
+	/**  Attempts after which the engine stops retrying. */
+	maxAttempts: number,
+	/**  Milliseconds until the next attempt, `None` when the engine gave up. */
+	retryInMs?: number | null,
+};
+
+/**  One media problem reported to the UI. */
+export type MediaIssue_Serialize = {
+	/**  Closed cause. */
+	kind: MediaIssueKind,
+	/**  Consecutive failed attempt that produced this issue, starting at 1. */
+	attempt: number,
+	/**  Attempts after which the engine stops retrying. */
+	maxAttempts: number,
+	/**  Milliseconds until the next attempt, `None` when the engine gave up. */
+	retryInMs: number | null,
+};
+
 /**  Phase of the media connection, shown next to the connection indicator. */
 export type MediaPhase = 
 /**  Not in a voice channel. */
@@ -1581,6 +1649,20 @@ export type ParticipantSettings = {
 	volume: number,
 	/**  Locally muted for this user. */
 	muted: boolean,
+};
+
+/**
+ *  A mandatory release the client has seen but not installed yet (P40).
+ * 
+ *  The record is the fail-open half of the mandatory update (ADR 0019): while
+ *  the source cannot be read, the client still knows which version it must
+ *  reach and asks the user instead of silently letting them in.
+ */
+export type PendingMandatory = {
+	/**  Version the manifest marked as mandatory. */
+	version: string,
+	/**  Unix seconds when the release was first seen as mandatory. */
+	seenAt: number,
 };
 
 /**  Effective permissions of the caller. Advisory: the server checks again. */
@@ -2232,6 +2314,11 @@ export type UpdateInfo_Deserialize = {
 	notes?: string | null,
 	/**  RFC 3339 publish date, if any. */
 	date?: string | null,
+	/**
+	 *  True when the manifest requires this release (P40, ADR 0019). The
+	 *  client then blocks the main window until the install starts.
+	 */
+	mandatory?: boolean,
 	/**  Source description without credentials or query strings. */
 	source: string,
 };
@@ -2246,6 +2333,11 @@ export type UpdateInfo_Serialize = {
 	notes: string | null,
 	/**  RFC 3339 publish date, if any. */
 	date: string | null,
+	/**
+	 *  True when the manifest requires this release (P40, ADR 0019). The
+	 *  client then blocks the main window until the install starts.
+	 */
+	mandatory: boolean,
 	/**  Source description without credentials or query strings. */
 	source: string,
 };
@@ -2590,6 +2682,11 @@ export type VoiceState_Deserialize = {
 	inputDevice?: string | null,
 	/**  Opened output device id. */
 	outputDevice?: string | null,
+	/**
+	 *  Why the media connection is down (P40 A2): closed kind, attempt number
+	 *  and the time to the next try. `None` while connecting or connected.
+	 */
+	mediaIssue?: MediaIssue_Deserialize | null,
 	/**  Token-free error text. */
 	error?: string | null,
 };
@@ -2625,6 +2722,11 @@ export type VoiceState_Serialize = {
 	inputDevice: string | null,
 	/**  Opened output device id. */
 	outputDevice: string | null,
+	/**
+	 *  Why the media connection is down (P40 A2): closed kind, attempt number
+	 *  and the time to the next try. `None` while connecting or connected.
+	 */
+	mediaIssue: MediaIssue_Serialize | null,
 	/**  Token-free error text. */
 	error: string | null,
 };

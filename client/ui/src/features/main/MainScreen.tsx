@@ -25,6 +25,7 @@ import { CoreErrorNotice } from "@/components/common/CoreErrorNotice";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ControlBar } from "@/components/controls/ControlBar";
 import { ChannelHeader } from "@/components/layout/ChannelHeader";
+import { SeasonFrame } from "@/components/layout/SeasonFrame";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { StreamStartDialog } from "@/components/streams/StreamStartDialog";
 import { StreamsPanel } from "@/components/streams/StreamsPanel";
@@ -376,6 +377,9 @@ export function MainScreen() {
   const closeDm = useAppStore((app) => app.closeDm);
   const view = useAppStore((app) => app.view);
   const setView = useAppStore((app) => app.setView);
+  const streamDialogOpen = useAppStore((app) => app.streamDialogOpen);
+  const openStreamDialog = useAppStore((app) => app.openStreamDialog);
+  const closeStreamDialog = useAppStore((app) => app.closeStreamDialog);
   const settings = useSettingsStore((store) => store.settings);
   const updateSettings = useSettingsStore((store) => store.update);
   const levels = useVoiceStore((store) => store.levels);
@@ -383,7 +387,6 @@ export function MainScreen() {
   const setStreamVisible = useStreamStore((stream) => stream.setVisible);
   const setStreamChannel = useStreamStore((stream) => stream.setChannel);
   const shutdownStream = useStreamStore((stream) => stream.shutdown);
-  const [streamDialogOpen, setStreamDialogOpen] = useState(false);
   // The overlay choice belongs to the current narrow layout: a resize back to
   // the wide layout reads the persisted setting again.
   const [overlayMembers, setOverlayMembers] = useState({
@@ -395,9 +398,16 @@ export function MainScreen() {
 
   const channel = state ? pickChannel(state, selectedChannelId) : undefined;
   const peer = state?.users.find((user) => user.id === dmPeerId);
+  // A direct message may address somebody who is offline: the live list has no
+  // row then, so the directory and the unread counter are the fallbacks.
+  const peerMember = state?.members.find(
+    (member) => member.id === dmPeerId,
+  );
   const peerCounter = state?.unread.find(
     (counter) => counter.peerUserId === dmPeerId,
   );
+  const peerNickname =
+    peer?.nickname || peerMember?.nickname || peerCounter?.peerNickname || "";
   const chatTarget = useMemo<ChatTarget | null>(() => {
     if (dmPeerId !== null) {
       return { kind: "dm", peerId: dmPeerId };
@@ -412,6 +422,9 @@ export function MainScreen() {
       ? state.users.filter((user) => user.channelId === channel.id).length
       : 0;
   const self = state?.users.find((user) => user.id === state.selfUserId);
+  const presenceChannel = state?.channels.find(
+    (item) => item.id === self?.channelId,
+  );
   const connected = state?.connection === "connected";
   const streamingUsers =
     state && channel
@@ -487,6 +500,18 @@ export function MainScreen() {
     }
   }, [connected, shutdownStream]);
 
+  // The dialog's `open` flag lives in the store, so a close that never reaches
+  // `onOpenChange` — a dropped link, or leaving the voice channel — has to
+  // clear it here. Otherwise the next reconnect or rejoin reopens the dialog
+  // without a click.
+  const presenceVoiceId =
+    presenceChannel?.kind === "voice" ? presenceChannel.id : null;
+  useEffect(() => {
+    if (!connected || presenceVoiceId === null) {
+      closeStreamDialog();
+    }
+  }, [closeStreamDialog, connected, presenceVoiceId]);
+
   // A hidden player unsubscribes; the `*:stream` participant disappears when
   // there is neither a local share nor an active view.
   useEffect(() => {
@@ -504,6 +529,7 @@ export function MainScreen() {
       <UpdateBanner />
 
       <div className="sheet-row relative flex min-h-0 flex-1">
+        <SeasonFrame />
         <Sidebar />
         <main className="sheet sheet-main flex min-w-0 flex-1 flex-col bg-background">
           {!state ? (
@@ -516,18 +542,16 @@ export function MainScreen() {
             <>
               <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
                 <UserAvatar
-                  name={peer?.nickname ?? peerCounter?.peerNickname ?? ""}
-                  color={peer?.color ?? null}
-                  avatarHash={peer?.avatarHash ?? ""}
+                  name={peerNickname}
+                  color={peer?.color ?? peerMember?.color ?? null}
+                  avatarHash={peer?.avatarHash ?? peerMember?.avatarHash ?? ""}
                   serverId={state?.server?.id ?? null}
                   userId={dmPeerId ?? undefined}
                   size="lg"
                 />
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate text-[14px] font-semibold text-foreground">
-                    {peer?.nickname ||
-                      peerCounter?.peerNickname ||
-                      t("chat.directMessages")}
+                    {peerNickname || t("chat.directMessages")}
                   </h2>
                   <p className="flex items-center gap-1.5 truncate text-[12px] text-muted">
                     <MessageCircle className="size-3" aria-hidden />
@@ -549,6 +573,7 @@ export function MainScreen() {
                   key={conversationKey(chatTarget)}
                   target={chatTarget}
                   peer={peer}
+                  peerNickname={peerNickname}
                 />
               </ErrorBoundary>
             </>
@@ -567,7 +592,7 @@ export function MainScreen() {
                     void watchStreamInChannel(channel.id, remoteStreamer.id);
                   }
                 }}
-                onStartStream={() => setStreamDialogOpen(true)}
+                onStartStream={openStreamDialog}
                 onStopStream={() => void stopStream()}
                 membersOpen={membersOpen}
                 onToggleMembers={toggleMembers}
@@ -638,11 +663,17 @@ export function MainScreen() {
 
       <ControlBar />
       <CoreErrorNotice />
-      {channel && channel.kind === "voice" ? (
+      {presenceChannel && presenceChannel.kind === "voice" ? (
         <StreamStartDialog
           open={streamDialogOpen && connected}
-          onOpenChange={setStreamDialogOpen}
-          channelId={channel.id}
+          onOpenChange={(open) => {
+            if (open) {
+              openStreamDialog();
+            } else {
+              closeStreamDialog();
+            }
+          }}
+          channelId={presenceChannel.id}
         />
       ) : null}
     </div>

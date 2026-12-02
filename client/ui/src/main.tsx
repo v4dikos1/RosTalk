@@ -6,6 +6,7 @@ import { App } from "./App";
 import "./i18n";
 import "./index.css";
 import "./reduced-motion.css";
+import "./season.css";
 
 // Paint the splash with the default tokens before the core replies. The
 // appearance settings replace these attributes after hydration.

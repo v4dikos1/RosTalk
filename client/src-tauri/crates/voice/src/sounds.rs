@@ -755,6 +755,48 @@ mod tests {
     }
 
     #[test]
+    fn the_mention_motif_no_longer_matches_the_p36_candidate() {
+        // Stage P40 replaced the rising bell pair with the "uh-oh" motif. The
+        // P36 candidate A is kept as a fixture, so the new cue is checked
+        // against the one it replaced; its hash pins the exact reference file.
+        const P36_LIMIT: f64 = 0.9;
+        assert_eq!(
+            fnv1a64(MENTION_P36_A),
+            MENTION_P36_A_HASH,
+            "the P36 reference fixture changed"
+        );
+        let previous = blocks(&decode_wav(MENTION_P36_A).expect("the P36 cue decodes"));
+        let bank = bank();
+        let mention = blocks(bank.clip(EventSound::Mention.index()));
+        let similarity = correlation(&mention, &previous);
+        assert!(
+            similarity.abs() < P36_LIMIT,
+            "the P40 mention still matches the P36 cue: {similarity:.3}"
+        );
+        let inverted: Vec<f64> = mention.iter().map(|value| -value).collect();
+        let inverted_similarity = correlation(&inverted, &previous);
+        assert!(
+            inverted_similarity.abs() < P36_LIMIT,
+            "the P40 mention matches the P36 cue when inverted: {inverted_similarity:.3}"
+        );
+    }
+
+    /// The mention cue as shipped in stage P36, kept as the P40 reference.
+    const MENTION_P36_A: &[u8] = include_bytes!("../tests/fixtures/sounds/mention-p36-a.wav");
+    /// FNV-1a 64 of the fixture: a silent edit of the reference fails here.
+    const MENTION_P36_A_HASH: u64 = 0x7bcb_a3c7_63b9_f089;
+
+    /// FNV-1a 64, enough to pin a fixture without a hashing dependency.
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    #[test]
     fn mixing_advances_and_ends_the_cue() {
         let mut player = SoundPlayer::new(SoundSettings {
             volume: 100.0,

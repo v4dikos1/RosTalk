@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,18 +66,39 @@ function gifBlob(): Response {
   );
 }
 
+interface ErrorBody {
+  status: number;
+  code: string;
+  retryAfter?: number;
+}
+
+function errorResponse(error: ErrorBody): Response {
+  return jsonResponse(
+    {
+      error: {
+        code: error.code,
+        ...(error.retryAfter === undefined
+          ? {}
+          : { retry_after: error.retryAfter }),
+      },
+    },
+    error.status,
+  );
+}
+
 /** Serves catalogue pages and media by URL, like the loopback proxy would. */
 function stubGifFetch(
   answer: GifPage | ((url: string) => GifPage) = page,
-  pageError: { status: number; code: string } | null = null,
+  pageError: ErrorBody | null = null,
+  mediaError: ErrorBody | null = null,
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/gifs/media/")) {
-      return gifBlob();
+      return mediaError ? errorResponse(mediaError) : gifBlob();
     }
     if (pageError) {
-      return jsonResponse({ error: { code: pageError.code } }, pageError.status);
+      return errorResponse(pageError);
     }
     return jsonResponse(typeof answer === "function" ? answer(url) : answer);
   });
@@ -176,7 +197,22 @@ describe("GifPicker", () => {
     expect(screen.queryByTestId("gif-retry")).toBeNull();
   });
 
-  it("reports a spent rate limit without offering a retry", async () => {
+  it("names the wait of a spent rate limit without offering a retry", async () => {
+    stubGifFetch(page, {
+      status: 429,
+      code: "rate_limited",
+      retryAfter: 9,
+    });
+    render(<GifPicker onSelect={vi.fn()} />);
+
+    await openPicker();
+    expect(await screen.findByTestId("gif-error")).toHaveTextContent(
+      "Слишком много запросов. Подождите 9 с",
+    );
+    expect(screen.queryByTestId("gif-retry")).toBeNull();
+  });
+
+  it("keeps a generic line for a rate limit without a hint", async () => {
     stubGifFetch(page, { status: 429, code: "rate_limited" });
     render(<GifPicker onSelect={vi.fn()} />);
 
@@ -184,7 +220,6 @@ describe("GifPicker", () => {
     expect(await screen.findByTestId("gif-error")).toHaveTextContent(
       "Лимит запросов исчерпан. Попробуйте позже",
     );
-    expect(screen.queryByTestId("gif-retry")).toBeNull();
   });
 
   it("reports an unavailable provider without offering a retry", async () => {
@@ -333,8 +368,54 @@ describe("GifPicker", () => {
       }),
     );
     expect(await screen.findByTestId("gif-select-error")).toHaveTextContent(
-      "GIF не загрузился",
+      "Список устарел, откройте GIF заново",
     );
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each<[ErrorBody, string]>([
+    [{ status: 502, code: "gif_too_large" }, "GIF слишком тяжёлый для отправки"],
+    [{ status: 404, code: "not_found" }, "Список устарел, откройте GIF заново"],
+    [
+      { status: 429, code: "rate_limited", retryAfter: 7 },
+      "Слишком много запросов. Подождите 7 с",
+    ],
+    [
+      { status: 504, code: "gif_timeout" },
+      "Каталог не отвечает. Проверьте соединение и повторите",
+    ],
+  ])("explains a failed pick (%o)", async (mediaError, line) => {
+    stubGifFetch(page, null, mediaError);
+    const onSelect = vi.fn();
+    render(<GifPicker onSelect={onSelect} />);
+
+    const user = await openPicker();
+    await screen.findByTestId("gif-grid");
+    await user.click(screen.getByTestId("gif-item-0"));
+    expect(await screen.findByTestId("gif-select-error")).toHaveTextContent(
+      line,
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("turns a failed preview into a labelled tile", async () => {
+    const fetchMock = stubGifFetch();
+    render(<GifPicker onSelect={vi.fn()} />);
+
+    await openPicker();
+    await screen.findByTestId("gif-grid");
+    expect(screen.getAllByTestId("gif-preview")).toHaveLength(3);
+
+    fireEvent.error(screen.getAllByTestId("gif-preview")[0]!);
+
+    const callsAfterLoad = fetchMock.mock.calls.length;
+    const tile = await screen.findByTestId("gif-preview-failed");
+    expect(tile).toHaveTextContent("Превью недоступно");
+    // The broken image is replaced, not re-requested: the tile holds no <img>
+    // at all, and the failure triggers no network call. (jsdom never loads an
+    // <img src>, so asserting on the request alone would prove nothing — P40 L9.)
+    expect(tile.querySelector("img")).toBeNull();
+    expect(screen.getAllByTestId("gif-preview")).toHaveLength(2);
+    expect(fetchMock.mock.calls).toHaveLength(callsAfterLoad);
   });
 });

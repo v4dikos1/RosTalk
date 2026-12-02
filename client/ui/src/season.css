@@ -1,0 +1,212 @@
+/* The New Year preset hangs a garland over the frame and lets sparse snow fall
+ * through the 8 px gaps. Kept outside index.css so the theme tokens stay
+ * untouched: this file only paints a decorative layer that sits above the
+ * frame's background and behind every opaque panel.
+ *
+ * Motion budget: three animated layers (snow at 18 s and 12 s, lights at 6 s)
+ * that move `transform` and `opacity` only. No blur, shadow, filter, canvas,
+ * timer or external image. `prefers-reduced-motion` stops all three and the
+ * window hiding pauses them.
+ */
+
+.season-frame {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The garland needs a strip of its own above the panels, so the frame grows by
+ * 12 px and the panels start below it. `isolation` keeps the negative layer
+ * inside the row: it paints above the row's own background (the static
+ * `--frame-art` dots) and below the in-flow panels, without positioning them. */
+[data-preset="newyear"] .sheet-row {
+  --season-strip: 12px;
+  padding-top: var(--season-strip);
+  isolation: isolate;
+}
+
+.season-garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--season-strip, 12px);
+}
+
+.season-wire {
+  stroke: color-mix(in oklch, var(--foreground) 28%, transparent);
+  stroke-width: 1;
+}
+
+/* One bulb per 48 px keeps the string rare rather than beaded, and the rhythm
+ * runs gold, red, gold, green so the warm bulb leads. Colours are preset
+ * tokens only. */
+.season-bulb-a {
+  fill: var(--accent);
+  fill-opacity: 0.55;
+}
+
+.season-bulb-b {
+  fill: var(--danger);
+  fill-opacity: 0.5;
+}
+
+.season-bulb-c {
+  fill: var(--success);
+  fill-opacity: 0.45;
+}
+
+.season-bulb-bright-a {
+  fill: var(--accent);
+}
+
+/* The odd bulbs sit in a second rect on top of the first and breathe; the even
+ * ones keep their base brightness, so the strip never flashes as one block. */
+.season-lights {
+  animation: season-lights 6s ease-in-out infinite;
+}
+
+.season-snow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--season-tile));
+  height: calc(100% + var(--season-tile));
+  will-change: transform;
+}
+
+/* One tile holds six small flakes of different sizes, so the field never reads
+ * as a lattice. A tile shift equals one animation cycle, which makes the loop
+ * seamless. Density stays well under one flake per 60 px of gap. */
+.season-snow-far {
+  --season-tile: 120px;
+  opacity: 0.35;
+  background-image:
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 52%, transparent) 0 0.8px,
+      transparent 1.2px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 38%, transparent) 0 0.65px,
+      transparent 1.1px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 45%, transparent) 0 0.7px,
+      transparent 1.1px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 34%, transparent) 0 0.55px,
+      transparent 1px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 42%, transparent) 0 0.75px,
+      transparent 1.1px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 32%, transparent) 0 0.55px,
+      transparent 0.95px
+    );
+  background-size: var(--season-tile) var(--season-tile);
+  background-position:
+    18px 12px,
+    74px 38px,
+    44px 82px,
+    100px 105px,
+    96px 58px,
+    10px 62px;
+  animation: season-snow-far 18s linear infinite;
+}
+
+.season-snow-near {
+  --season-tile: 180px;
+  opacity: 0.5;
+  background-image:
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 52%, transparent) 0 1px,
+      transparent 1.5px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 40%, transparent) 0 0.9px,
+      transparent 1.4px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 46%, transparent) 0 1px,
+      transparent 1.5px
+    ),
+    radial-gradient(
+      circle at center,
+      color-mix(in oklch, var(--foreground) 36%, transparent) 0 0.85px,
+      transparent 1.3px
+    );
+  background-size: var(--season-tile) var(--season-tile);
+  background-position:
+    26px 18px,
+    112px 64px,
+    68px 128px,
+    158px 156px;
+  animation: season-snow-near 12s linear infinite;
+}
+
+@keyframes season-lights {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes season-snow-far {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(0, 120px, 0);
+  }
+}
+
+@keyframes season-snow-near {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(0, 180px, 0);
+  }
+}
+
+/* A hidden window costs nothing: the compositor keeps the current frame. */
+.season-frame[data-paused="true"] .season-lights,
+.season-frame[data-paused="true"] .season-snow-far,
+.season-frame[data-paused="true"] .season-snow-near {
+  animation-play-state: paused;
+}
+
+/* The system flag is a media query, so the switch applies to the open window
+ * without a reload. Snow stands still; the bulbs keep a steady middle
+ * brightness instead of breathing. */
+@media (prefers-reduced-motion: reduce) {
+  .season-lights,
+  .season-snow-far,
+  .season-snow-near {
+    animation-name: none;
+  }
+
+  .season-lights {
+    opacity: 0.6;
+  }
+}

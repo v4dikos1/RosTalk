@@ -87,28 +87,57 @@ export function gifFileName(title: string): string {
   return `${Array.from(base).slice(0, 48).join("").replace(/-+$/, "") || "gif"}.gif`;
 }
 
-/** A failed catalogue call: HTTP status plus the server's `error.code`. */
+/**
+ * A failed catalogue call: HTTP status plus the server's `error.code`. A rate
+ * limit also carries the wait from the JSON body, because the WebView cannot
+ * read the `Retry-After` header through the core's proxy (ADR 0044).
+ */
 export class GifHttpError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly retryAfter: number | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    retryAfter: number | null = null,
+  ) {
     super(message);
     this.name = "GifHttpError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
+}
+
+/** `retry_after` of a 429 body: whole seconds, or nothing usable. */
+function readRetryAfter(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.ceil(value)
+    : null;
 }
 
 async function gifHttpError(response: Response): Promise<GifHttpError> {
   let code = response.status === 404 ? "not_found" : "request_failed";
+  let retryAfter: number | null = null;
   try {
-    const body = (await response.json()) as { error?: { code?: string } };
-    code = body.error?.code ?? code;
+    const body = (await response.json()) as {
+      error?: { code?: unknown; retry_after?: unknown };
+    };
+    if (typeof body.error?.code === "string") {
+      code = body.error.code;
+    }
+    retryAfter = readRetryAfter(body.error?.retry_after);
   } catch {
     // An old server has no JSON body here; the status still maps.
   }
-  return new GifHttpError(response.status, code, "gif request failed");
+  return new GifHttpError(
+    response.status,
+    code,
+    "gif request failed",
+    retryAfter,
+  );
 }
 
 /**
@@ -184,9 +213,16 @@ export async function fetchGifFile(
   proxy: ChatProxyView,
   item: GifItem,
 ): Promise<File> {
-  const response = await fetch(gifMediaUrl(proxy, item.id));
+  let response: Response;
+  try {
+    response = await fetch(gifMediaUrl(proxy, item.id));
+  } catch {
+    throw new GifHttpError(0, "network", "the server did not answer");
+  }
   if (!response.ok) {
-    throw new GifHttpError(response.status, "media_failed", "gif media request failed");
+    // The media route carries the same closed error set as the pages: a heavy
+    // GIF, an expired id, a spent limit or a provider timeout each has a line.
+    throw await gifHttpError(response);
   }
   const blob = await response.blob();
   return new File([blob], gifFileName(item.title), { type: "image/gif" });
@@ -200,6 +236,8 @@ const GIF_ERRORS: ReadonlySet<string> = new Set<GifError>([
   "timeout",
   "unavailable",
   "badMedia",
+  "tooLarge",
+  "expired",
 ]);
 
 /** Maps an HTTP status and `error.code` to the closed UI set (plan 3.3). */
@@ -212,6 +250,12 @@ function gifFailure(status: number, code: string): GifError {
   }
   if (status === 504 || code === "gif_timeout") {
     return "timeout";
+  }
+  if (code === "gif_too_large") {
+    return "tooLarge";
+  }
+  if (status === 404 || code === "not_found") {
+    return "expired";
   }
   if (code === "gif_bad_media") {
     return "badMedia";
@@ -248,6 +292,11 @@ export function gifErrorCode(error: unknown): GifError {
   return "unavailable";
 }
 
+/** Seconds a rejected call asked to wait; `null` when the server sent none. */
+export function gifRetryAfter(error: unknown): number | null {
+  return error instanceof GifHttpError ? error.retryAfter : null;
+}
+
 /** Localised `gif.errors.*` key of one failure category. */
 export function gifErrorKey(code: GifError): string {
   switch (code) {
@@ -263,15 +312,19 @@ export function gifErrorKey(code: GifError): string {
       return "gif.errors.timeout";
     case "badMedia":
       return "gif.errors.media";
+    case "tooLarge":
+      return "gif.errors.tooLarge";
+    case "expired":
+      return "gif.errors.expired";
     default:
       return "gif.errors.unavailable";
   }
 }
 
 /**
- * Only a transport failure is worth repeating. A rejected key or a spent limit
- * stays the same until the user changes something.
+ * Only a transport failure or an expired list is worth repeating. A rejected
+ * key or a spent limit stays the same until the user changes something.
  */
 export function gifErrorRetryable(code: GifError): boolean {
-  return code === "network" || code === "timeout";
+  return code === "network" || code === "timeout" || code === "expired";
 }

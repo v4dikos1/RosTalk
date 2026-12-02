@@ -29,14 +29,15 @@ const calls = (page: Page, method: string, path: string) =>
 test("one-page calendar in both themes and languages, 640px stack", async ({ page }, testInfo) => {
   for (const [locale, theme] of [["en", "dark"], ["ru", "light"]] as const) {
     await open(page, { locale, theme });
-    await expect(page.getByTestId("ny-day-detail")).toBeVisible();
+    await expect(page.getByTestId("ny-today")).toBeVisible();
     const dialog = await page.getByTestId("new-year-game").boundingBox();
-    expect(dialog!.width).toBeLessThanOrEqual(900);
-    expect(dialog!.height).toBeLessThanOrEqual(620);
+    expect(dialog!.width).toBeLessThanOrEqual(1041);
+    expect(dialog!.height).toBeLessThanOrEqual(721);
     const card = await page.locator(".ny-card").boundingBox();
     for (const box of await page.locator(".ny-day").evaluateAll((cells) => cells.map((c) => c.getBoundingClientRect().toJSON()))) {
-      expect(box.height).toBeGreaterThanOrEqual(36);
-      expect(box.width).toBeGreaterThanOrEqual(36);
+      expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
+      expect(box.x).toBeGreaterThanOrEqual(card!.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(card!.x + card!.width);
       expect(box.bottom).toBeLessThanOrEqual(card!.y + card!.height);
     }
     await expect(page.locator(".ny-day")).toHaveCount(31);
@@ -47,8 +48,8 @@ test("one-page calendar in both themes and languages, 640px stack", async ({ pag
   const card = await page.locator(".ny-card").boundingBox();
   expect(card!.width).toBeGreaterThan(500);
   const shelf = await page.locator(".ny-shelf").boundingBox();
-  expect(shelf!.y).toBeGreaterThan(card!.y + card!.height - 1);
-  await expect(page.getByRole("button", { name: /^(Claim reward|Забрать награду)$/ })).toBeVisible();
+  expect(shelf!.y + shelf!.height).toBeLessThanOrEqual(card!.y + 1);
+  await expect(page.getByRole("button", { name: /^(Claim ornament|Забрать игрушку)$/ })).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("calendar-640.png"), animations: "disabled" });
 });
 
@@ -68,7 +69,7 @@ for (const { width, height, scale } of narrowWindows) {
     const shell = page.locator(".ny-shell");
     const port = (await shell.boundingBox())!;
     const header = (await shell.locator(".ny-top").boundingBox())!;
-    const claim = page.getByRole("button", { name: "Claim reward" });
+    const claim = page.getByRole("button", { name: "Claim ornament" });
     await expect(claim).toBeVisible();
     expect(await shell.evaluate((element) => element.scrollTop)).toBe(0);
     for (const locator of [claim, shell.locator(".ny-crown")]) {
@@ -88,18 +89,18 @@ for (const { width, height, scale } of narrowWindows) {
 
 test("keyboard selects a day, claim posts once and Escape closes", async ({ page }, testInfo) => {
   await open(page);
-  const day = page.getByRole("button", { name: /^December 7,/ });
+  await expect(page.getByText("December 7, upcoming")).toBeVisible();
+  const day = page.getByRole("button", { name: "December 3, today" });
   await day.focus();
   await page.keyboard.press("Enter");
   await expect(day).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("ny-day-detail")).toContainText("not yet open");
-  await page.getByRole("button", { name: /^December 3,/ }).click();
-  const claim = page.getByRole("button", { name: "Claim reward" });
+  const claim = page.getByRole("button", { name: "Claim ornament" });
   await claim.dblclick();
   await expect(page.getByText("You received: Red bauble")).toBeVisible();
   expect(await calls(page, "POST", "/me/claim")).toBe(1);
   expect(await calls(page, "POST", "/me/water")).toBe(0);
-  await expect(page.getByTestId("ny-water")).toHaveText("1");
+  await expect(page.getByTestId("ny-today")).toContainText("Red bauble");
+  await expect(page.getByRole("button", { name: "Water the tree" })).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("claimed.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-year-game")).toHaveCount(0);
@@ -138,13 +139,30 @@ for (const { width, height, scale } of narrowWindows) {
 
     const remove = page.getByRole("button", { name: "Remove" });
     await expect(remove).toBeVisible();
-    await page.getByRole("button", { name: "Claim reward" }).click();
+    await page.getByRole("button", { name: "Claim ornament" }).click();
     expect(await calls(page, "POST", "/me/claim")).toBe(1);
     await expect(page.getByText("You received: Red bauble")).toBeVisible();
     await remove.click();
     await expect(ornament).toHaveCount(0);
   });
 }
+
+test("the tree takes the initial focus, not the close button", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".ny-scene")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).not.toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("new-year-game")).toBeVisible();
+});
+
+test("a window without a scene keeps the focus inside itself", async ({ page }) => {
+  await open(page, { state: { phase: "upcoming", day: "", enrolled: false } });
+  await expect(page.getByTestId("ny-before-start")).toBeVisible();
+  await expect(page.locator(".ny-shell")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).not.toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("new-year-game")).toBeVisible();
+});
 
 test("the dialog Close button accepts a pointer click above the header", async ({ page }, testInfo) => {
   await open(page);
@@ -154,25 +172,24 @@ test("the dialog Close button accepts a pointer click above the header", async (
   expect(await page.evaluate(() => (window as unknown as { nyFixture: Fixture }).nyFixture.closed)).toBe(1);
 });
 
-test("a rejected water keeps the balance and offline shows a retry", async ({ page }) => {
-  await open(page, { state: { water: 1, wateredDays: ["2026-12-03"] } });
-  await expect(page.getByRole("button", { name: "Water the tree" })).toBeDisabled();
-  await expect(page.getByText("The tree is already watered today.")).toBeVisible();
+test("a watered day hides the water button and offline shows a retry", async ({ page }) => {
+  await open(page, { state: { claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 1, wateredDays: ["2026-12-03"] } });
+  await expect(page.getByRole("button", { name: "Water the tree" })).toHaveCount(0);
+  await expect(page.getByTestId("ny-today")).toContainText("Red bauble");
   expect(await calls(page, "POST", "/me/water")).toBe(0);
-  await expect(page.getByTestId("ny-water")).toHaveText("1");
   await page.evaluate(() => { (window as unknown as { nyFixture: Fixture }).nyFixture.server.offline = true; });
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByTestId("ny-error")).toContainText("unreachable");
-  await expect(page.getByTestId("ny-water")).toHaveText("1");
   await page.evaluate(() => { (window as unknown as { nyFixture: Fixture }).nyFixture.server.offline = false; });
   await page.getByTestId("ny-error").getByRole("button", { name: "Retry" }).click();
   await expect(page.getByTestId("ny-error")).toHaveCount(0);
+  await expect(page.getByTestId("ny-today")).toContainText("Red bauble");
 });
 
 test("the gallery is read only and an unauthorized session is an error panel", async ({ page }) => {
   await open(page, { state: { phase: "gallery", day: "2027-01-02", claims: [{ day: "2026-12-01", itemId: "ball-red" }] } });
-  await expect(page.getByRole("button", { name: "Claim reward" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Water the tree" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Claim ornament" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Water the tree" })).toHaveCount(0);
   expect(await calls(page, "PUT", "/me/enrollment")).toBe(0);
   await open(page, { state: { phase: "upcoming", day: "", enrolled: false } });
   await expect(page.getByTestId("ny-before-start")).toBeVisible();

@@ -1,15 +1,104 @@
-.new-year-game .ny-reel-panel { display: grid; gap: 20px; max-width: 720px; margin: auto; padding: 16px 4px; }
-.new-year-game .ny-reel-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
-.new-year-game .ny-reel-heading h2 { margin: 4px 0 0; font: 400 28px Georgia, 'Times New Roman', serif; }
-.new-year-game .ny-eyebrow, .new-year-game .ny-balance { display: flex; align-items: center; gap: 6px; color: #b9c4bc; font-size: 12px; }
-.new-year-game .ny-balance strong { color: #f2ebdd; font: 400 22px Georgia, 'Times New Roman', serif; }
-.new-year-game .ny-reel { position: relative; overflow: hidden; height: 104px; border-top: 1px solid #c9a227; border-bottom: 1px solid #485348; background: #26322a; }
-.new-year-game .ny-reel::after { content: ""; position: absolute; z-index: 2; left: 50%; top: 0; transform: translateX(-50%); border-top: 7px solid #c9a227; border-left: 5px solid transparent; border-right: 5px solid transparent; pointer-events: none; }
-.new-year-game .ny-reel-track { display: flex; align-items: center; gap: 8px; height: 100%; width: max-content; position: relative; left: 50%; margin-left: -536px; }
+/* Snowflake panel: the balance, one source fact, the reel and the accrual journal.
+   Everything is a product token: the window forces the warm graphite preset. */
+.new-year-game .ny-flakes-head { display: grid; gap: 8px; }
+.new-year-game .ny-flakes-balance {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.new-year-game .ny-flakes-balance svg { color: var(--accent); }
+.new-year-game .ny-flakes-balance strong { color: var(--foreground); font-weight: 500; }
+.new-year-game .ny-reel-source { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+
+.new-year-game .ny-reel-panel { display: grid; gap: 8px; }
+.new-year-game .ny-reel {
+  position: relative;
+  height: 76px;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.new-year-game .ny-reel::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  border-top: 8px solid var(--accent);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  pointer-events: none;
+}
+/* Fifteen 56 px cards with 8 px gaps, centered on the mark. */
+.new-year-game .ny-reel-track {
+  position: relative;
+  left: 50%;
+  display: flex;
+  width: max-content;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  margin-left: -476px;
+}
 .new-year-game .ny-reel-reveal { animation: ny-reel-reveal 150ms ease-out; }
-@keyframes ny-reel-reveal { from { transform: translateX(72px); } to { transform: translateX(0); } }
+@keyframes ny-reel-reveal { from { transform: translateX(72px); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .new-year-game .ny-reel-reveal { animation: none; } }
-.new-year-game .ny-reel-card { width: 64px; height: 64px; flex: none; border: 1px solid #c2b79f; border-radius: 4px; background: #efe6d2; }
-.new-year-game .ny-reel-result { display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 12px; border-left: 3px solid #c9a227; border-radius: 4px; color: #26352d; background: #efe6d2; }
-.new-year-game .ny-reel-result p { margin: 0; }.new-year-game .ny-reel-result .ny-rarity-text { color: #455248; }.new-year-game .ny-result-art { width: 64px; height: 64px; flex: none; }
-.new-year-game .ny-reel-actions { display: flex; gap: 8px; }
+.new-year-game .ny-reel-card {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--surface);
+}
+.new-year-game .ny-reel-result {
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--ui-radius-sm);
+  background: var(--surface-raised);
+  font-size: 13px;
+  line-height: 18px;
+}
+.new-year-game .ny-reel-result p { margin: 0; }
+.new-year-game .ny-reel-result .ny-rarity-text { color: var(--muted-foreground); }
+.new-year-game .ny-result-art { width: 48px; height: 48px; flex: none; }
+.new-year-game .ny-reel-actions { display: grid; gap: 8px; }
+.new-year-game .ny-reel-actions > button { width: 100%; }
+
+/* Journal: the last accruals, six rows before the list scrolls. */
+.new-year-game .ny-ledger { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.new-year-game .ny-ledger h4 { margin: 0; color: var(--muted-foreground); font-size: 12px; font-weight: 500; line-height: 16px; }
+.new-year-game .ny-history {
+  display: grid;
+  max-height: 152px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 12px;
+  line-height: 16px;
+  scrollbar-width: thin;
+}
+.new-year-game .ny-history li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.new-year-game .ny-history li:last-child { border-bottom: 0; }
+.new-year-game .ny-history span { overflow: hidden; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.new-year-game .ny-history time { color: var(--faint-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.new-year-game .ny-history strong { min-width: 32px; color: var(--foreground); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }

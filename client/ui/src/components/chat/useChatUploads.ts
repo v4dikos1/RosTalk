@@ -144,7 +144,10 @@ export function useChatUploads(
       for (const file of files.slice(0, 10)) {
         const localId = nextLocalId++;
         const image = file.type.startsWith("image/");
-        const previewUrl = image ? URL.createObjectURL(file) : null;
+        // A preview costs one blob per image; a file the server will reject
+        // never gets one, so the chip shows a plain tile instead.
+        const previewUrl =
+          image && file.size <= maxBytes ? URL.createObjectURL(file) : null;
         if (file.size > maxBytes) {
           setPending((current) => [
             ...current,

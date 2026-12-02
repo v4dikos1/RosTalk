@@ -43,6 +43,8 @@ export function PermissionMatrix({
           <h4 className="mb-1 text-[11px] font-medium text-faint">
             {t(`admin.permissionGroup.${group.id}`)}
           </h4>
+          {/* Two columns: a third one squeezes the 650 px card to 148 px per
+              label, and the Russian "Управление приглашениями" needs 169 px. */}
           <div className="grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
             {group.permissions.map((definition) => {
               const checked = selected.has(definition.name);

@@ -930,6 +930,20 @@ pub struct PluginSettings {
     pub new_year: NewYearPluginState,
 }
 
+/// A mandatory release the client has seen but not installed yet (P40).
+///
+/// The record is the fail-open half of the mandatory update (ADR 0019): while
+/// the source cannot be read, the client still knows which version it must
+/// reach and asks the user instead of silently letting them in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingMandatory {
+    /// Version the manifest marked as mandatory.
+    pub version: String,
+    /// Unix seconds when the release was first seen as mandatory.
+    pub seen_at: u64,
+}
+
 /// Everything the core persists for the interface and the voice engine.
 ///
 /// `theme` and `compact` stay in the file: the tray, the window title and an
@@ -969,6 +983,11 @@ pub struct ClientSettings {
     /// The manual check in the settings window does not touch it.
     #[serde(default)]
     pub last_update_check: Option<u64>,
+    /// A mandatory release that was already announced and not installed yet
+    /// (P40). While a fresh record exists, the daily check runs on every launch
+    /// and an unreachable source shows the fail-open window.
+    #[serde(default)]
+    pub pending_mandatory: Option<PendingMandatory>,
     /// Start the client at Windows logon, minimized to the tray (stage 6.2).
     /// Off by default. The justification lives outside the file: HKCU Run.
     #[serde(default)]
@@ -1025,6 +1044,8 @@ struct ClientSettingsWire {
     #[serde(default)]
     last_update_check: Option<u64>,
     #[serde(default)]
+    pending_mandatory: Option<PendingMandatory>,
+    #[serde(default)]
     autostart: bool,
     nickname: String,
     #[serde(default)]
@@ -1063,6 +1084,7 @@ impl<'de> Deserialize<'de> for ClientSettings {
             onboarding_complete: wire.onboarding_complete,
             update_source: wire.update_source,
             last_update_check: wire.last_update_check,
+            pending_mandatory: wire.pending_mandatory,
             autostart: wire.autostart,
             nickname: wire.nickname,
             self_muted: wire.self_muted,
@@ -1093,6 +1115,7 @@ impl Default for ClientSettings {
             onboarding_complete: false,
             update_source: None,
             last_update_check: None,
+            pending_mandatory: None,
             autostart: false,
             nickname: String::new(),
             self_muted: false,
@@ -1152,6 +1175,12 @@ impl ClientSettings {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .map(|value| value.chars().take(2048).collect());
+        if let Some(pending) = self.pending_mandatory.as_mut() {
+            pending.version = pending.version.trim().chars().take(64).collect();
+            if pending.version.is_empty() {
+                self.pending_mandatory = None;
+            }
+        }
         self.voice.output_volume = self.voice.output_volume.min(200);
         self.voice.sounds.volume = self.voice.sounds.volume.min(100);
         self.voice.gate = self.voice.gate.sanitized();
@@ -1483,6 +1512,28 @@ impl SettingsStore {
     /// not retried on every launch.
     pub fn set_last_update_check(&mut self, seconds: u64) -> Result<(), CoreError> {
         self.settings.last_update_check = Some(seconds);
+        self.save()
+    }
+
+    /// The mandatory release seen last and not installed yet (P40).
+    ///
+    /// Owned by the shell like [`Self::last_update_check`]: a full settings
+    /// write from a stale UI mirror must not drop the record and let the user
+    /// past a required update.
+    #[must_use]
+    pub fn pending_mandatory(&self) -> Option<PendingMandatory> {
+        self.settings.pending_mandatory.clone()
+    }
+
+    /// Stores or clears the pending mandatory record (P40).
+    ///
+    /// Written when a check announces a newer mandatory version and cleared
+    /// after a successful check without one or after a successful install.
+    pub fn set_pending_mandatory(
+        &mut self,
+        pending: Option<PendingMandatory>,
+    ) -> Result<(), CoreError> {
+        self.settings.pending_mandatory = pending;
         self.save()
     }
 
@@ -2425,6 +2476,47 @@ mod tests {
 
         let reopened = SettingsStore::open(dir.path());
         assert_eq!(reopened.settings().last_update_check, Some(1_800_000_000));
+    }
+
+    #[test]
+    fn pending_mandatory_round_trips_and_defaults_to_none() {
+        assert!(ClientSettings::default().pending_mandatory.is_none());
+
+        // A file written before P40 has no key at all; it reads as "nothing
+        // pending" instead of failing or resetting the other settings.
+        let mut value = serde_json::to_value(ClientSettings::default()).expect("json");
+        assert!(value
+            .as_object_mut()
+            .expect("object")
+            .remove("pendingMandatory")
+            .is_some());
+        let legacy: ClientSettings = serde_json::from_value(value).expect("legacy file");
+        assert!(legacy.pending_mandatory.is_none());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = SettingsStore::open(dir.path());
+        let pending = PendingMandatory {
+            version: "0.6.0".to_owned(),
+            seen_at: 1_800_000_000,
+        };
+        // The shell's own path: nothing else may move the record.
+        store
+            .set_pending_mandatory(Some(pending.clone()))
+            .expect("record");
+        assert_eq!(store.pending_mandatory(), Some(pending.clone()));
+
+        let reopened = SettingsStore::open(dir.path());
+        assert_eq!(reopened.settings().pending_mandatory, Some(pending));
+
+        // An empty announcement cannot become a permanent block.
+        let mut store = SettingsStore::open(dir.path());
+        let mut settings = store.settings();
+        settings.pending_mandatory = Some(PendingMandatory {
+            version: "   ".to_owned(),
+            seen_at: 1_800_000_000,
+        });
+        let saved = store.replace(settings).expect("save");
+        assert!(saved.pending_mandatory.is_none());
     }
 
     #[test]

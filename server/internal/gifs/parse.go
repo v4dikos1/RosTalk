@@ -6,10 +6,13 @@ import (
 )
 
 // providerPage is a parsed Tenor-compatible page. It is immutable once built
-// and safe to share between cache readers.
+// and safe to share between cache readers. skips holds one closed reason per
+// skipped result or rejected format, so the service can count them without
+// keeping the URL.
 type providerPage struct {
 	items []providerItem
 	next  string
+	skips []string
 }
 
 type providerItem struct {
@@ -28,6 +31,7 @@ var formatOrder = []string{"gif", "mediumgif", "tinygif", "nanogif", "tinywebp",
 
 // parsePage reads the provider response. Unknown fields are ignored, a broken
 // document is Unavailable, and an item without a full GIF format is skipped.
+// Each skip leaves one closed reason in page.skips.
 func parsePage(data []byte) (providerPage, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(data, &root); err != nil {
@@ -42,12 +46,15 @@ func parsePage(data []byte) (providerPage, error) {
 		return providerPage{}, Unavailable
 	}
 	items := make([]providerItem, 0, len(results))
+	skips := make([]string, 0)
 	for _, raw := range results {
-		if item, ok := parseItem(raw); ok {
+		item, reasons, ok := parseItem(raw)
+		skips = append(skips, reasons...)
+		if ok {
 			items = append(items, item)
 		}
 	}
-	page := providerPage{items: items}
+	page := providerPage{items: items, skips: skips}
 	if rawNext, ok := root["next"]; ok {
 		var next string
 		if json.Unmarshal(rawNext, &next) == nil {
@@ -60,31 +67,37 @@ func parsePage(data []byte) (providerPage, error) {
 	return page, nil
 }
 
-func parseItem(raw json.RawMessage) (providerItem, bool) {
+// parseItem reads one result. The reasons slice carries one closed reason per
+// rejected format even when the item itself is usable.
+func parseItem(raw json.RawMessage) (providerItem, []string, bool) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return providerItem{}, false
+		return providerItem{}, []string{reasonNoGIF}, false
 	}
 	if id, ok := stringField(object["id"]); !ok || len(id) > MaxProviderIDLength {
-		return providerItem{}, false
+		return providerItem{}, []string{reasonIDInvalid}, false
 	}
 	var formatsObject map[string]json.RawMessage
 	if err := json.Unmarshal(object["media_formats"], &formatsObject); err != nil {
-		return providerItem{}, false
+		return providerItem{}, []string{reasonNoGIF}, false
 	}
 	formats := make(map[string]providerFormat, len(formatOrder))
+	var reasons []string
 	for _, name := range formatOrder {
 		rawFormat, present := formatsObject[name]
 		if !present {
 			continue
 		}
-		if format, ok := parseFormat(rawFormat); ok {
-			formats[name] = format
+		format, reason, ok := parseFormat(rawFormat)
+		if !ok {
+			reasons = append(reasons, reason)
+			continue
 		}
+		formats[name] = format
 	}
 	if _, ok := formats["gif"]; !ok {
 		if _, ok := formats["mediumgif"]; !ok {
-			return providerItem{}, false
+			return providerItem{}, append(reasons, reasonNoGIF), false
 		}
 	}
 	title, ok := stringField(object["content_description"])
@@ -93,17 +106,20 @@ func parseItem(raw json.RawMessage) (providerItem, bool) {
 	}
 	// The parsed id is not used by the interface, but it is part of the
 	// provider contract: an item without one is not a usable result.
-	return providerItem{title: sanitizeTitle(title), formats: formats}, true
+	return providerItem{title: sanitizeTitle(title), formats: formats}, reasons, true
 }
 
-func parseFormat(raw json.RawMessage) (providerFormat, bool) {
+func parseFormat(raw json.RawMessage) (providerFormat, string, bool) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return providerFormat{}, false
+		return providerFormat{}, reasonBadURL, false
 	}
 	url, ok := stringField(object["url"])
-	if !ok || len(url) > MaxMediaURLLength {
-		return providerFormat{}, false
+	if !ok {
+		return providerFormat{}, reasonBadURL, false
+	}
+	if len(url) > MaxMediaURLLength {
+		return providerFormat{}, reasonURLLong, false
 	}
 	format := providerFormat{url: url}
 	if rawDims, ok := object["dims"]; ok {
@@ -113,7 +129,7 @@ func parseFormat(raw json.RawMessage) (providerFormat, bool) {
 			format.height = dimension(dims, 1)
 		}
 	}
-	return format, true
+	return format, "", true
 }
 
 func dimension(dims []int64, index int) int {

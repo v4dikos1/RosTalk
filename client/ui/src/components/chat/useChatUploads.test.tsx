@@ -108,6 +108,22 @@ describe("useChatUploads object URLs", () => {
     expect(uploadMock).toHaveBeenCalledTimes(1);
   });
 
+  it("does not create a preview for an image over the limit", () => {
+    const { result } = renderHook(() =>
+      useChatUploads({ kind: "channel", channelId: 3 }, true, proxy, 1024),
+    );
+
+    act(() => {
+      result.current.addFiles([
+        new File([new Uint8Array(2048)], "big.png", { type: "image/png" }),
+      ]);
+    });
+
+    expect(result.current.pending[0]?.error).toBe("tooLarge");
+    expect(result.current.pending[0]?.previewUrl).toBeNull();
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
   it("cancelling an upload aborts the request", () => {
     let signal: AbortSignal | undefined;
     uploadMock.mockImplementationOnce((_proxy, _target, _file, options) => {

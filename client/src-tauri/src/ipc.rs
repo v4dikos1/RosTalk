@@ -1015,15 +1015,16 @@ pub async fn check_for_update(
     app: tauri::AppHandle,
     core: State<'_, Arc<CoreHandle>>,
 ) -> Result<crate::updates::UpdateCheck, CoreError> {
-    crate::updates::check_for_update(&app, &core.settings()).await
+    crate::updates::check_for_update(&app, core.inner()).await
 }
 
-/// The automatic update check (P34).
+/// The automatic update check (P34, P40).
 ///
-/// At most once per 24 hours: the attempt is stamped in the settings before the
-/// request, so an offline start does not retry. Returns the newer release, if
-/// any; the startup path swallows errors and the UI stays silent. The manual
-/// [`check_for_update`] command below is not throttled.
+/// At most once per 24 hours, except while a mandatory release is remembered:
+/// then every launch asks again. The attempt is stamped in the settings before
+/// the request, so an offline start does not retry. Returns the newer release,
+/// if any; the startup path swallows errors and the UI stays silent. The
+/// manual [`check_for_update`] command above is not throttled.
 #[tauri::command]
 #[specta::specta]
 pub async fn maybe_check_for_update(
@@ -1031,6 +1032,20 @@ pub async fn maybe_check_for_update(
     core: State<'_, Arc<CoreHandle>>,
 ) -> Result<Option<crate::updates::UpdateInfo>, CoreError> {
     crate::updates::maybe_check_for_update(&app, core.inner()).await
+}
+
+/// The mandatory release already seen and not installed yet (P40).
+///
+/// `null` once seven days have passed or after a successful install. The startup
+/// window uses it when the source cannot be read: it then offers "Повторить"
+/// and "Продолжить" instead of letting the user in without a word.
+#[tauri::command]
+#[specta::specta]
+pub fn pending_mandatory_update(
+    app: tauri::AppHandle,
+    core: State<'_, Arc<CoreHandle>>,
+) -> Option<rostalk_core::PendingMandatory> {
+    crate::updates::pending_mandatory(&app, core.inner())
 }
 
 /// Downloads, verifies and installs the announced update (stage 6.2).
@@ -1043,7 +1058,7 @@ pub async fn install_update(
     app: tauri::AppHandle,
     core: State<'_, Arc<CoreHandle>>,
 ) -> Result<(), CoreError> {
-    crate::updates::install_update(&app, &core.settings()).await
+    crate::updates::install_update(&app, core.inner()).await
 }
 
 /// Ends the client, exactly like the tray `Quit` item.

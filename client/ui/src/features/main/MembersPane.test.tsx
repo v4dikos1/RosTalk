@@ -181,7 +181,7 @@ describe("MembersPane", () => {
 
     const image = screen.getByTestId("member-profile-avatar");
     expect(image).toHaveAttribute("src", expect.stringContaining(HASH));
-    expect(image).toHaveAttribute("width", "256");
+    expect(image).toHaveAttribute("width", "88");
 
     // A failed read falls back to the initials.
     fireEvent.error(image);

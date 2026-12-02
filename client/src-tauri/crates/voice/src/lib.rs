@@ -20,6 +20,8 @@ pub mod gate;
 pub mod level;
 pub mod leveler;
 pub mod loopback;
+pub mod media_retry;
+pub mod media_session;
 pub mod mixer;
 pub mod native_stream;
 pub mod pipeline;
@@ -30,10 +32,13 @@ pub mod signalling;
 pub mod sounds;
 pub mod stats;
 pub mod stream_audio;
+pub mod subscriptions;
 #[cfg(feature = "test-audio")]
 mod testaudio;
 #[cfg(feature = "test-audio")]
 pub use testaudio::FakeClock;
+#[cfg(test)]
+mod test_log;
 
 pub use devices::{AudioFormats, DeviceInfo, DeviceList, OpenFormat, StreamFormatInfo};
 pub use engine::{
@@ -44,6 +49,7 @@ pub use error::VoiceError;
 pub use frame::{FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
 pub use gate::{Gate, GateMode};
 pub use level::{LevelSmoother, SpeakingDetector};
+pub use media_retry::{MediaIssue, MediaIssueKind, MediaTuning, RetryPolicy, RetryTiming};
 pub use mixing::*;
 pub use pipeline::TestAudioConfig;
 pub use processing::{NoiseModel, ProcessingSettings};

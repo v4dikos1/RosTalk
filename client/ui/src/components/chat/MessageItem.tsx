@@ -355,7 +355,10 @@ export function MessageItem({
           ref={toolbarRef}
           role="toolbar"
           aria-label={t("chat.messageActions")}
-          className="pointer-events-none absolute -top-3.5 right-3 flex items-center gap-0.5 rounded-md border border-border bg-raised px-0.5 py-0.5 opacity-0 shadow-panel transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+          className={cn(
+            "pointer-events-none absolute -top-3.5 right-3 flex items-center gap-0.5 rounded-md border border-border bg-raised px-0.5 py-0.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100",
+            confirming && "pointer-events-auto opacity-100",
+          )}
         >
           {editable && message.body ? (
             <Button

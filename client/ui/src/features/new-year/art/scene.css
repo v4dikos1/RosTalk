@@ -1,31 +1,107 @@
+/* The tree scene: one camera, the painted background and the crown. */
 .new-year-game.ny-scene {
-  position: relative;
+  position: absolute;
+  inset: 0;
   isolation: isolate;
   overflow: hidden;
-  aspect-ratio: 3 / 2;
   background: #102235;
+  touch-action: none;
+  outline: none;
   animation: ny-scene-reveal 150ms ease-out;
 }
 @keyframes ny-scene-reveal { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .new-year-game.ny-scene { animation: none; } }
-.new-year-game .ny-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.new-year-game.ny-scene:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.new-year-game .ny-camera {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  transition: transform 150ms ease-out;
+}
+.new-year-game .ny-scene[data-panning="true"] .ny-camera { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .new-year-game.ny-scene { animation: none; }
+  .new-year-game .ny-camera { transition: none; }
+}
+
+.new-year-game .ny-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 78%;
+}
 .new-year-game .ny-aurora {
-  position: absolute; inset: 0; pointer-events: none;
-  background: rgb(145 190 166 / .10); clip-path: polygon(0 18%, 32% 4%, 75% 14%, 100% 0, 100% 7%, 74% 22%, 32% 12%, 0 27%);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(145 190 166 / .10);
+  clip-path: polygon(0 18%, 32% 4%, 75% 14%, 100% 0, 100% 7%, 74% 22%, 32% 12%, 0 27%);
 }
+/* Static snow drawn once: one image, no looping animation. */
 .new-year-game .ny-snow {
-  position: absolute; inset: 0; pointer-events: none; opacity: .55;
-  background-image: radial-gradient(circle at 17% 23%, #e7f3f4 1px, transparent 2px), radial-gradient(circle at 72% 17%, #e7f3f4 1px, transparent 2px), radial-gradient(circle at 88% 48%, #e7f3f4 1px, transparent 2px), radial-gradient(circle at 26% 61%, #e7f3f4 1px, transparent 2px), radial-gradient(circle at 64% 72%, #e7f3f4 1px, transparent 2px);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: .55;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'%3E%3Cg fill='%23e7f3f4'%3E%3Ccircle cx='136' cy='138' r='1.5'/%3E%3Ccircle cx='576' cy='102' r='1.2'/%3E%3Ccircle cx='704' cy='288' r='1.4'/%3E%3Ccircle cx='208' cy='366' r='1.2'/%3E%3Ccircle cx='512' cy='432' r='1.5'/%3E%3Ccircle cx='96' cy='504' r='1.2'/%3E%3Ccircle cx='368' cy='252' r='1'/%3E%3Ccircle cx='640' cy='540' r='1.2'/%3E%3Ccircle cx='288' cy='78' r='1'/%3E%3Ccircle cx='432' cy='570' r='1'/%3E%3C/g%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
 }
-.new-year-game .ny-tree { position: absolute; bottom: 4%; left: 0; right: 0; margin: auto; aspect-ratio: 2 / 3; }
+
+/* The whole tree: 92 % of the scene height, centered, its base 4 % off the edge.
+   The band and the 2:3 box carry no transform, so the tree image can keep its
+   screen blend with the background. */
+.new-year-game .ny-tree {
+  position: absolute;
+  inset: auto 0 4% 0;
+  display: flex;
+  height: 92%;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+.new-year-game .ny-tree-box { position: relative; height: 100%; aspect-ratio: 2 / 3; pointer-events: auto; }
 .new-year-game .ny-tree-image { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: screen; }
-.new-year-game .ny-crown { position: absolute; inset: 4% 0 8%; }
-/* At 45 degrees, the square's horizontal envelope remains within 46/1000 crown widths. */
-.new-year-game .ny-placement { position: absolute; width: 3.25%; height: auto; min-width: 0; min-height: 0; aspect-ratio: 1; padding: 0; border: 0; background: transparent; }
+.new-year-game .ny-crown { position: absolute; inset: 4% 0 8%; touch-action: none; }
+
+/* An ornament is 6.5 % of the crown width, but never below 20 CSS px: on a
+   small window or at 125 % the crown shrinks under 300 px and a pure
+   percentage makes the ornaments unreadable. The 140 % rotated envelope still
+   stays inside the crown box. */
+.new-year-game .ny-placement {
+  position: absolute;
+  width: max(6.5%, 20px);
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
 .new-year-game button.ny-placement { cursor: pointer; }
 .new-year-game button.ny-placement::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 6px); height: max(100%, 6px); transform: translate(-50%, -50%); }
-.new-year-game button.ny-placement:focus-visible { outline: 2px solid #d7a454; outline-offset: 2px; }
+.new-year-game button.ny-placement:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .new-year-game .ny-ornament-image { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .6)); }
 .new-year-game .ny-ornament-fallback { display: grid; width: 100%; height: 100%; place-items: center; color: #e7f3f4; opacity: .85; filter: drop-shadow(0 1px 2px #102235); }
 
-.new-year-game .ny-atmosphere { position: absolute; inset: 0; pointer-events: none; }
+/* Zoom and background controls: fixed over the scene, outside the camera. */
+.new-year-game .ny-camera-bar {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+.new-year-game .ny-zoom { display: flex; gap: 4px; }
+.new-year-game .ny-bg { display: flex; gap: 4px; }
+.new-year-game .ny-camera-bar button { background: var(--surface-raised); }
+.new-year-game .ny-camera-bar button:hover { background: var(--surface-hover); }
+.new-year-game .ny-bg-sw svg { color: var(--muted-foreground); }
+.new-year-game .ny-bg-sw[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-active); }
+.new-year-game .ny-bg-sw[aria-pressed="true"] svg { color: var(--foreground); }

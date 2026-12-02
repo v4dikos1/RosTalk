@@ -22,6 +22,7 @@ import type {
   StreamCredentialsView,
   NativeStreamMessage,
   NativeStreamSupport,
+  PendingMandatory,
   UpdateCheck,
   UpdateInfo,
   UpdateProgress,
@@ -263,6 +264,10 @@ export const tauriCoreApi: CoreApi = {
 
   async maybeCheckForUpdate(): Promise<UpdateInfo | null> {
     return commands.maybeCheckForUpdate();
+  },
+
+  async pendingMandatoryUpdate(): Promise<PendingMandatory | null> {
+    return commands.pendingMandatoryUpdate();
   },
 
   async installUpdate(): Promise<void> {

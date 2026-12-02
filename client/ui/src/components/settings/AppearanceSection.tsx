@@ -1,7 +1,11 @@
 import { Check, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { SettingRow, SectionTitle } from "@/components/settings/SettingsPrimitives";
+import {
+  SettingRow,
+  SectionTitle,
+  SettingsGroups,
+} from "@/components/settings/SettingsPrimitives";
 import { Segmented } from "@/components/ui/segmented";
 import type {
   AppearanceAccent,
@@ -40,7 +44,7 @@ export function AppearanceSection() {
     void update({ appearance: next });
 
   return (
-    <div className="divide-y divide-border">
+    <SettingsGroups>
       <section>
         <SectionTitle>{t("settings.appearance.preset")}</SectionTitle>
         <div
@@ -162,7 +166,7 @@ export function AppearanceSection() {
           <p>{t("settings.appearance.fontScaleNotice")}</p>
         </div>
       </section>
-    </div>
+    </SettingsGroups>
   );
 }
 

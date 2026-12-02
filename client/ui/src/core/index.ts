@@ -87,6 +87,7 @@ export type {
   NoiseSuppressor,
   ParticipantLevel,
   ParticipantSettings,
+  PendingMandatory,
   PermissionsView,
   PingReply,
   ProcessingSettings,

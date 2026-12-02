@@ -107,10 +107,14 @@ test.describe("stage P36 member profile", () => {
     const profile = page.getByTestId("member-profile");
     await expect(profile).toBeVisible();
     await expect(profile).toContainText("Марина");
-    await expect(page.getByTestId("member-profile-status")).toContainText(
-      "Был в сети",
+    const status = page.getByTestId("member-profile-status");
+    await expect(status).toContainText(/Не в сети/);
+    // The detail is a bare relative time, so any unit the fixture lands in.
+    await expect(status).toContainText(
+      /(назад|вчера|позавчера|на прошлой неделе|в прошлом (месяце|году))/,
     );
-    await expect(page.getByTestId("member-profile-dm")).toHaveCount(0);
+    // A direct message reaches an offline member; moving and the tree do not.
+    await expect(page.getByTestId("member-profile-dm")).toHaveText("Написать");
     await expect(page.getByTestId("member-profile-join")).toHaveCount(0);
     await page.waitForTimeout(100);
     await shot(page, "profile-offline");

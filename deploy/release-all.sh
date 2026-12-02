@@ -38,7 +38,10 @@
 # Other knobs: OUT (output directory), RELEASE_NOTES_FILE (notes for the
 # manifest and gh), RELEASE_ALLOW_VERSION_MISMATCH=1 (build a version that is
 # not written in tauri.conf.json/Cargo.toml — for local update tests only),
-# RELEASE_SKIP_CLIENT=1 / RELEASE_SKIP_SETUP=1 (reuse existing builds; debug).
+# RELEASE_SKIP_CLIENT=1 / RELEASE_SKIP_SETUP=1 (reuse existing builds; debug),
+# ROSTALK_RELEASE_MANDATORY ("mandatory" flag of latest.json, default true:
+# the client then blocks the main window until the update is installed, P40;
+# accepts 1/true/yes or 0/false/no).
 
 set -eu
 
@@ -71,6 +74,13 @@ case "$REPO" in
 *) die "RELEASE_REPO must be owner/name, got $REPO" ;;
 esac
 export ROSTALK_RELEASE_REPO="$REPO"
+
+mandatory=${ROSTALK_RELEASE_MANDATORY:-true}
+case $(printf '%s' "$mandatory" | tr '[:upper:]' '[:lower:]') in
+1 | true | yes) mandatory=true ;;
+0 | false | no) mandatory=false ;;
+*) die "ROSTALK_RELEASE_MANDATORY must be 1/true/yes or 0/false/no, got $mandatory" ;;
+esac
 
 case "$(uname -s)" in
 MSYS* | MINGW* | CYGWIN*) ;;
@@ -350,22 +360,17 @@ if [ -n "$notes_file" ]; then
 	notes=$(cat "$notes_file")
 else
 	notes="RosTalk $VERSION"
+	printf '%s' "$notes" >"$TMP/manifest-notes.md"
+	notes_file="$TMP/manifest-notes.md"
 fi
-signature=$(tr -d '\r\n' <"$INSTALLER.sig")
-notes_json=$(printf '%s' "$notes" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' | awk 'BEGIN { ORS = "" } NR > 1 { print "\\n" } { print }')
-cat >"$OUT/latest.json" <<EOF
-{
-  "version": "$VERSION",
-  "notes": "$notes_json",
-  "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "platforms": {
-    "windows-x86_64": {
-      "signature": "$signature",
-      "url": "$DOWNLOAD/RosTalk-Setup-$VERSION.exe"
-    }
-  }
-}
-EOF
+# The manifest itself is written by a separate script so `make check` can
+# verify it: a valid latest.json with the mandatory flag both ways (P40).
+sh "$ROOT/deploy/client/latest-json.sh" \
+	--version "$VERSION" \
+	--notes-file "$notes_file" \
+	--signature-file "$INSTALLER.sig" \
+	--url "$DOWNLOAD/RosTalk-Setup-$VERSION.exe" \
+	--mandatory "$mandatory" >"$OUT/latest.json"
 
 step "SHA256SUMS and its Ed25519 signature"
 (

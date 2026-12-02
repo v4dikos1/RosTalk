@@ -16,8 +16,11 @@ test("keyboard placement and public tree", async ({ page }, testInfo) => {
   await item.click(); await item.focus(); await page.keyboard.press("Enter");
   await expect(page.locator(".ny-placement")).toHaveCount(1);
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("editor.png"), animations: "disabled" });
-  await page.getByText("Flake history").click();
-  await expect(page.getByText("No changes yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Snowflakes: 0" }).click();
+  await expect(page.getByRole("heading", { name: "Snowflakes" })).toBeVisible();
+  await expect(page.getByTestId("ny-history")).toHaveCount(0);
+  await page.getByRole("button", { name: "Snowflakes: 0" }).click();
+  await expect(page.getByTestId("ny-today")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await expect(page.locator(".ny-shelf")).toBeFocused();
@@ -63,8 +66,8 @@ test("reel reveals the receipt", async ({ page }, testInfo) => {
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
   await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { flakes: 6 } }));
-  await page.getByRole("button", { name: "Prize reel" }).click();
-  await page.getByRole("button", { name: "Open for 6 flakes" }).click();
+  await page.getByRole("button", { name: "Snowflakes: 6" }).click();
+  await page.getByRole("button", { name: "Open for 6 snowflakes" }).click();
   await expect(page.getByText(/You received:/)).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("reel.png"), animations: "disabled" });
 });

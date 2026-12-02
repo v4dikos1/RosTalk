@@ -75,6 +75,7 @@ components:
                 - gif_unavailable
                 - gif_bad_media
                 - gif_timeout
+                - gif_too_large
             message:
               type: string
     User:
@@ -372,6 +373,16 @@ components:
           type: string
           enum: [unknown, ok, key_rejected, unavailable]
           description: Last observed provider state; never the key.
+        failures:
+          type: object
+          additionalProperties: { type: integer, format: int64 }
+          description: |
+            Counters since server start, by closed failure reason; never a URL,
+            a query or any part of the key. Page skips: `no_gif`, `bad_url`,
+            `host`, `url_long`, `id_invalid`. Media failures: `id_unknown`,
+            `too_large`, `bad_signature`, `status_4xx`, `status_5xx`,
+            `timeout`, `network`, `rate_limited`, `cooldown`. Every reason is
+            always present, zero included.
   responses:
     Unauthorized:
       description: Missing, unknown, expired or revoked token.
@@ -440,13 +451,25 @@ components:
     GifRateLimited:
       description: |
         A per-user, per-actor, server or provider limit, `rate_limited`.
-        `Retry-After` is in seconds and is never below one.
+        `Retry-After` is in seconds and is never below one. The JSON body also
+        carries `retry_after`, the same integer, because the desktop WebView
+        cannot read `Retry-After`.
       headers:
         Retry-After:
           schema: { type: integer }
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      retry_after:
+                        type: integer
+                        description: Seconds to wait; mirrors the header.
     GifNotConfigured:
       description: The catalogue is switched off or has no key, `gif_not_configured`.
       content:
@@ -1135,7 +1158,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/GifNotConfigured' }
         '429': { $ref: '#/components/responses/GifRateLimited' }
-        '502': { description: 'KLIPY is unavailable, `gif_unavailable`.' }
+        '502': { description: 'KLIPY is unavailable or its page exceeded 512 KiB, `gif_unavailable`.' }
         '504': { description: 'KLIPY did not answer in time, `gif_timeout`.' }
 
   /gifs/search:
@@ -1170,7 +1193,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/GifNotConfigured' }
         '429': { $ref: '#/components/responses/GifRateLimited' }
-        '502': { description: 'KLIPY is unavailable, `gif_unavailable`.' }
+        '502': { description: 'KLIPY is unavailable or its page exceeded 512 KiB, `gif_unavailable`.' }
         '504': { description: 'KLIPY did not answer in time, `gif_timeout`.' }
 
   /gifs/media/{id}:
@@ -1203,7 +1226,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/GifNotConfigured' }
         '429': { $ref: '#/components/responses/GifRateLimited' }
-        '502': { description: 'KLIPY is unavailable or returned invalid bytes, `gif_unavailable` or `gif_bad_media`.' }
+        '502': { description: 'KLIPY is unavailable, `gif_unavailable`; the bytes are invalid, `gif_bad_media`; the GIF or preview exceeded 8 MiB / 1 MiB, `gif_too_large`.' }
         '504': { description: 'KLIPY did not answer in time, `gif_timeout`.' }
 
   /gifs/settings:
@@ -1212,8 +1235,10 @@ paths:
       description: |
         Requires `manage_server`; a user session and an API token acting as a
         role are both accepted and checked identically. Returns the stored
-        switch, whether a usable key exists, its source and the last provider
-        health. The key is never returned.
+        switch, whether a usable key exists, its source, the last provider
+        health and the failure counters since start. The counters are the
+        closed reason set described on `GifSettings.failures`; a member never
+        reaches this route. The key is never returned.
       responses:
         '200':
           description: Settings without the key
@@ -1292,7 +1317,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/GifRateLimited' }
         '500': { $ref: '#/components/responses/NewYearInternal' }
-        '502': { description: 'KLIPY is unavailable, `gif_unavailable`.' }
+        '502': { description: 'KLIPY is unavailable or its page exceeded 512 KiB, `gif_unavailable`.' }
         '504': { description: 'KLIPY did not answer in time, `gif_timeout`.' }
     delete:
       summary: Remove the KLIPY key

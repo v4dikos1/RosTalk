@@ -1,6 +1,6 @@
 [package]
 name = "rostalk"
-version = "0.5.0"
+version = "0.6.0"
 description = "RosTalk desktop client (Windows-first, Tauri 2 shell)"
 edition = "2021"
 license = "MIT"

@@ -14,6 +14,7 @@ import type {
   ServerProbeView,
   NativeStreamMessage,
   NativeStreamSupport,
+  PendingMandatory,
   StreamCredentialsView,
   UpdateCheck,
   UpdateInfo,
@@ -267,6 +268,18 @@ function stateForQuery(): CoreState {
         ? { ...channel, userCount: participants.length, userLimit: 0 }
         : channel,
     );
+  }
+  if (params.get("profileRoles") === "two") {
+    // The profile screenshot matrix needs one person with two roles; every
+    // other screen keeps the single-role fixture. Mock-only, never production.
+    const member = base.members.find((entry) => entry.id === 2);
+    if (member) {
+      member.roleIds = [1, 2];
+    }
+    const user = base.users.find((entry) => entry.id === 2);
+    if (user) {
+      user.roleIds = [1, 2];
+    }
   }
   return base;
 }
@@ -948,8 +961,13 @@ export const fixtureCoreApi: CoreApi = {
       version: "0.2.0",
       notes: null,
       date: null,
+      mandatory: false,
       source: "fixture",
     };
+  },
+
+  async pendingMandatoryUpdate(): Promise<PendingMandatory | null> {
+    return null;
   },
 
   async installUpdate(): Promise<void> {

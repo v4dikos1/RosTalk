@@ -1,42 +1,127 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
-type FixtureWindow = Window & { nyFixture: { mount: (options: object) => Promise<void> } };
 test.beforeAll(async () => { server = await createServer({ configFile: "vite.config.ts", server: { host: "127.0.0.1", port: 1433, strictPort: true } }); await server.listen(); });
 test.afterAll(async () => { await server.close(); });
-async function game(page: Page, target?: object) {
-  await page.goto("http://127.0.0.1:1433/");
+
+const URL = "http://127.0.0.1:1433/";
+type FixtureWindow = Window & { nyFixture: { mount: (options?: object) => Promise<void>; server: { rolls: string[] } } };
+
+/** Recent accruals: chat, voice, an open and the return of a duplicate. */
+const history = [
+  { kind: "voice", delta: 2, at: "2026-12-03T09:20:00Z" },
+  { kind: "chat", delta: 1, at: "2026-12-03T09:05:00Z" },
+  { kind: "spin", delta: -6, at: "2026-12-03T08:40:00Z" },
+  { kind: "duplicate", delta: 2, at: "2026-12-03T08:40:00Z" },
+];
+
+async function open(page: Page, options: object) {
+  await page.goto(URL);
   await page.evaluate(() => { document.body.innerHTML = ""; });
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
-  await page.evaluate((peer) => (window as unknown as FixtureWindow).nyFixture.mount(peer ? { target: peer } : { state: { flakes: 12, growthDays: 8, inventory: [{ itemId: "ball-red", qty: 2 }, { itemId: "bell-gold", qty: 1 }] } }), target);
+  await page.evaluate((o) => (window as unknown as FixtureWindow).nyFixture.mount(o), options);
   await expect(page.getByTestId("new-year-game")).toBeVisible();
 }
-for (const width of [1280, 640]) {
-  test(`screens at ${width}`, async ({ page }, info) => {
-    await page.setViewportSize({ width, height: 800 });
-    await game(page);
-    const dialog = page.getByTestId("new-year-game");
-    await expect(page.locator(".ny-day")).toHaveCount(31);
-    await dialog.screenshot({ path: info.outputPath(`calendar-${width}.png`), animations: "disabled" });
-    await page.getByRole("button", { name: "Prize reel" }).click();
-    await page.getByRole("button", { name: "Open for 6 flakes" }).click();
-    await expect(page.getByText(/You received:/)).toBeVisible();
-    await dialog.screenshot({ path: info.outputPath(`reel-${width}.png`), animations: "disabled" });
-    await dialog.screenshot({ path: info.outputPath(`editor-${width}.png`), animations: "disabled" });
-    await game(page, { kind: "peer", userId: 11, nickname: "Anya" });
-    await expect(page.locator(".ny-placement")).toHaveCount(1);
-    await dialog.screenshot({ path: info.outputPath(`peer-${width}.png`), animations: "disabled" });
+
+const counterOf = (page: Page, locale: "ru" | "en", count: number) =>
+  page.getByRole("button", { name: locale === "ru" ? `Снежинки: ${count}` : `Snowflakes: ${count}` });
+
+async function fitInsidePanel(page: Page) {
+  const dialog = (await page.getByTestId("new-year-game").boundingBox())!;
+  const panel = (await page.locator(".ny-card").boundingBox())!;
+  expect(panel.x).toBeGreaterThanOrEqual(dialog.x - 0.5);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(dialog.x + dialog.width + 0.5);
+  const overflow = await page.locator(".ny-card").evaluate((card) => {
+    const bad: string[] = [];
+    for (const node of [card, ...card.querySelectorAll<HTMLElement>("*")]) {
+      if (!node.checkVisibility() || node.clientWidth === 0) continue;
+      // The reel strip is clipped on purpose; everything else must fit.
+      if (getComputedStyle(node).overflowX === "hidden") continue;
+      if (node.scrollWidth > node.clientWidth + 1) bad.push(`${node.tagName.toLowerCase()}.${node.className}`);
+    }
+    return bad;
   });
-  test(`promo at ${width}`, async ({ page }, info) => {
-    await page.setViewportSize({ width, height: 800 });
-    await page.route("**/shell-polish?promo=1", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></head><body></body></html>` }));
-    await page.goto("http://127.0.0.1:1433/shell-polish?promo=1");
-    await page.waitForFunction(() => "__vite_plugin_react_preamble_installed__" in window);
-    await page.addScriptTag({ type: "module", url: "/e2e/new-year-shell.fixture.tsx" });
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await dialog.screenshot({ path: info.outputPath(`promo-${width}.png`), animations: "disabled" });
-  });
+  expect(overflow, overflow.join(" | ")).toEqual([]);
 }
+
+/** Window size, native UI scale and the CSS viewport the window gives a webview. */
+const sizes = [
+  { label: "1280x800@100", window: [1280, 800], scale: 1 },
+  { label: "1024x640@125", window: [1024, 640], scale: 1.25 },
+  // The smallest wide layout: the source sentence must still fit the panel.
+  { label: "960x600@125", window: [960, 600], scale: 1.25 },
+] as const;
+
+async function pageAt(browser: Browser, width: number, height: number, scale: number, locale: "ru" | "en") {
+  const context = await browser.newContext({
+    viewport: { width: Math.round(width / scale), height: Math.round(height / scale) },
+    deviceScaleFactor: scale,
+    colorScheme: "dark",
+    locale: locale === "ru" ? "ru-RU" : "en-US",
+    reducedMotion: "reduce",
+  });
+  return { context, page: await context.newPage() };
+}
+
+for (const { label, window: [width, height], scale } of sizes) {
+  for (const locale of ["ru", "en"] as const) {
+    test(`snowflake panel ${locale} at ${label}`, async ({ browser }, info) => {
+      const { context, page } = await pageAt(browser, width, height, scale, locale);
+      try {
+        const dialog = page.getByTestId("new-year-game");
+
+        // Nothing credited yet: the source fact stays, the open is off, no journal.
+        await open(page, { locale, state: { flakes: 0, history: [] } });
+        await counterOf(page, locale, 0).click();
+        await expect(page.locator(".ny-reel-source")).not.toBeEmpty();
+        await expect(page.locator(".ny-reel-actions button").first()).toBeDisabled();
+        await expect(page.locator(".ny-ledger")).toHaveCount(0);
+        await expect(page.locator(".ny-history li")).toHaveCount(0);
+        await fitInsidePanel(page);
+        await dialog.screenshot({ path: info.outputPath(`flakes-empty-${label}-${locale}.png`), animations: "disabled" });
+
+        // Accruals: signed amounts and times, the duplicate return among them.
+        await open(page, { locale, state: { flakes: 12, zone: "Europe/Moscow", history } });
+        await counterOf(page, locale, 12).click();
+        await expect(counterOf(page, locale, 12)).toHaveAttribute("aria-pressed", "true");
+        await expect(page.locator(".ny-reel-actions button").first()).toBeEnabled();
+        await expect(page.locator(".ny-history li")).toHaveCount(4);
+        await expect(page.locator(".ny-history li").last()).toContainText("+2");
+        await expect(page.locator(".ny-history li").nth(2)).toContainText("-6");
+        await expect(page.locator(".ny-history li").first()).toContainText("12:20");
+        await fitInsidePanel(page);
+        await dialog.screenshot({ path: info.outputPath(`flakes-history-${label}-${locale}.png`), animations: "disabled" });
+
+        // A repeated ornament: the result names the return, the journal shows both rows.
+        await open(page, { locale, state: { flakes: 12, history, inventory: [{ itemId: "star-topper", qty: 1 }] } });
+        await counterOf(page, locale, 12).click();
+        await page.evaluate(() => { (window as unknown as FixtureWindow).nyFixture.server.rolls = ["star-topper"]; });
+        await page.locator(".ny-reel-actions button").first().click();
+        await expect(page.locator(".ny-reel-result")).toBeVisible();
+        await expect(page.locator(".ny-history li").first()).toContainText("+2");
+        await expect(page.locator(".ny-history li").nth(1)).toContainText("-6");
+        await fitInsidePanel(page);
+        await dialog.screenshot({ path: info.outputPath(`flakes-result-${label}-${locale}.png`), animations: "disabled" });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+}
+
+test("the counter switches the panel and carries its number", async ({ page }, info) => {
+  await open(page, { state: { flakes: 12, history } });
+  await expect(page.getByTestId("ny-today")).toBeVisible();
+  const counter = page.getByRole("button", { name: "Snowflakes: 12" });
+  await expect(counter).toHaveAttribute("aria-pressed", "false");
+  await counter.click();
+  await expect(counter).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("ny-history")).toHaveCount(1);
+  await expect(page.getByTestId("ny-today")).toHaveCount(0);
+  await counter.click();
+  await expect(page.getByTestId("ny-today")).toBeVisible();
+  await expect(page.getByTestId("ny-history")).toHaveCount(0);
+  await page.getByTestId("new-year-game").screenshot({ path: info.outputPath("flakes-counter.png"), animations: "disabled" });
+});

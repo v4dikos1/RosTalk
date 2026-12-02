@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   GifHttpError,
+  fetchGifFile,
   gifErrorCode,
   gifErrorKey,
   gifErrorRetryable,
   gifFileName,
   gifMediaUrl,
   gifPagePath,
+  gifRetryAfter,
 } from "./gifs";
 
 const proxy = { baseUrl: "http://127.0.0.1:51234", token: "a b/c" };
@@ -98,14 +100,25 @@ describe("gif failures", () => {
     expect(gifErrorCode(new GifHttpError(409, "gif_not_configured", "x"))).toBe(
       "notConfigured",
     );
+    expect(gifErrorCode(new GifHttpError(502, "gif_too_large", "x"))).toBe(
+      "tooLarge",
+    );
+    // The media route calls an id it no longer knows `not_found`.
+    expect(gifErrorCode(new GifHttpError(404, "not_found", "x"))).toBe(
+      "expired",
+    );
+    expect(gifErrorCode(new GifHttpError(404, "request_failed", "x"))).toBe(
+      "expired",
+    );
     // A participant never sees a rejected key: the server hides it.
     expect(gifErrorCode(new GifHttpError(502, "gif_unavailable", "x"))).toBe(
       "unavailable",
     );
-    expect(gifErrorCode(new GifHttpError(404, "not_found", "x"))).toBe(
+    expect(gifErrorCode(new GifHttpError(400, "invalid_request", "x"))).toBe(
       "unavailable",
     );
-    expect(gifErrorCode(new GifHttpError(400, "invalid_request", "x"))).toBe(
+    // A code from a newer server stays in the shared category.
+    expect(gifErrorCode(new GifHttpError(502, "mystery", "x"))).toBe(
       "unavailable",
     );
   });
@@ -133,15 +146,82 @@ describe("gif failures", () => {
     expect(gifErrorKey("timeout")).toBe("gif.errors.timeout");
     expect(gifErrorKey("badMedia")).toBe("gif.errors.media");
     expect(gifErrorKey("notConfigured")).toBe("gif.errors.notConfigured");
+    expect(gifErrorKey("tooLarge")).toBe("gif.errors.tooLarge");
+    expect(gifErrorKey("expired")).toBe("gif.errors.expired");
     expect(gifErrorKey("unavailable")).toBe("gif.errors.unavailable");
   });
 
-  it("offers a retry only for the network and a timeout", () => {
+  it("offers a retry for a transport failure and an expired list only", () => {
     expect(gifErrorRetryable("network")).toBe(true);
     expect(gifErrorRetryable("timeout")).toBe(true);
+    expect(gifErrorRetryable("expired")).toBe(true);
     expect(gifErrorRetryable("keyRejected")).toBe(false);
     expect(gifErrorRetryable("rateLimited")).toBe(false);
     expect(gifErrorRetryable("unavailable")).toBe(false);
     expect(gifErrorRetryable("badMedia")).toBe(false);
+    expect(gifErrorRetryable("tooLarge")).toBe(false);
+  });
+});
+
+describe("fetchGifFile failures", () => {
+  const item = {
+    id: "g0",
+    previewId: "p0",
+    width: 96,
+    height: 96,
+    title: "Funny Cat",
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** The proxy answers with the server's closed error body. */
+  function respondWith(status: number, body: unknown): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status })),
+    );
+  }
+
+  async function failure(): Promise<unknown> {
+    return fetchGifFile(proxy, item).catch((caught: unknown) => caught);
+  }
+
+  it("reads the server code and the retry hint of a spent limit", async () => {
+    respondWith(429, { error: { code: "rate_limited", retry_after: 12 } });
+    const error = await failure();
+    expect(gifErrorCode(error)).toBe("rateLimited");
+    expect(gifRetryAfter(error)).toBe(12);
+  });
+
+  it("names a GIF over the server limit", async () => {
+    respondWith(502, { error: { code: "gif_too_large" } });
+    const error = await failure();
+    expect(gifErrorCode(error)).toBe("tooLarge");
+    expect(gifRetryAfter(error)).toBeNull();
+  });
+
+  it("names an id the catalogue no longer knows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
+    expect(gifErrorCode(await failure())).toBe("expired");
+  });
+
+  it("keeps an unknown code in the shared category", async () => {
+    respondWith(502, { error: { code: "mystery" } });
+    expect(gifErrorCode(await failure())).toBe("unavailable");
+  });
+
+  it("treats a transport failure as a retryable network error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+    expect(gifErrorCode(await failure())).toBe("network");
   });
 });

@@ -1,4 +1,4 @@
-import { FileText, Loader2, Paperclip, SendHorizontal, X } from "lucide-react";
+import { Loader2, Paperclip, SendHorizontal } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,13 +10,13 @@ import {
 } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
 import type { ChatTarget, UserView } from "@/core/api";
-import { formatFileSize } from "@/lib/chat";
 import { composerMetrics } from "@/lib/composer";
 import { cn } from "@/lib/utils";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
 
 import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker } from "./GifPicker";
+import { PendingAttachmentChip } from "./PendingAttachmentChip";
 import type { ChatUploads } from "./useChatUploads";
 
 export interface MessageComposerProps {
@@ -238,56 +238,16 @@ export function MessageComposer({
   return (
     <div className="shrink-0 px-4 pb-4 pt-1" data-testid="message-composer">
       {hasAttachments ? (
-        <div className="mb-1.5 flex flex-wrap gap-1.5" data-testid="upload-queue">
+        <div
+          className="mb-1 flex flex-wrap gap-2 px-1.5"
+          data-testid="upload-queue"
+        >
           {uploads.pending.map((item) => (
-            <div
+            <PendingAttachmentChip
               key={item.localId}
-              className={cn(
-                "relative flex max-w-64 items-center gap-1.5 rounded-md border px-1.5 py-1",
-                item.error
-                  ? "border-danger/50 bg-danger/10"
-                  : "border-border bg-raised",
-              )}
-              data-testid="upload-item"
-            >
-              {item.image && item.previewUrl ? (
-                <img
-                  src={item.previewUrl}
-                  alt={item.name}
-                  className="size-7 rounded-sm object-cover"
-                />
-              ) : (
-                <FileText className="size-3.5 shrink-0 text-faint" aria-hidden />
-              )}
-              <span className="min-w-0">
-                <span className="block truncate text-[11px] text-foreground">
-                  {item.name}
-                </span>
-                <span className="block text-[10px] text-faint">
-                  {item.error
-                    ? t(`chat.uploadError.${item.error}`)
-                    : item.id !== null
-                      ? formatFileSize(item.size)
-                      : `${Math.round(item.progress * 100)}%`}
-                </span>
-              </span>
-              {item.id === null && item.error === null ? (
-                <span className="h-0.5 w-10 overflow-hidden rounded-full bg-border">
-                  <span
-                    className="block h-full bg-accent transition-transform duration-150"
-                    style={{ transform: `scaleX(${item.progress})`, transformOrigin: "left" }}
-                  />
-                </span>
-              ) : null}
-              <button
-                type="button"
-                aria-label={t("common.cancel")}
-                onClick={() => uploads.remove(item.localId)}
-                className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-hover hover:text-foreground"
-              >
-                <X className="size-2.5" aria-hidden />
-              </button>
-            </div>
+              item={item}
+              onRemove={uploads.remove}
+            />
           ))}
         </div>
       ) : null}

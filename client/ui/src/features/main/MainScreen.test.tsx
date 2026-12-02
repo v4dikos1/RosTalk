@@ -319,6 +319,49 @@ describe("MainScreen", () => {
     expect(join).not.toHaveBeenCalled();
   });
 
+  it("clears the share dialog when the link drops so a reconnect does not reopen it", async () => {
+    renderScreen();
+    act(() => useAppStore.getState().openStreamDialog());
+    await waitFor(() =>
+      expect(screen.getByTestId("stream-start")).toBeInTheDocument(),
+    );
+
+    // A drop closes the content through `open && connected`, so Radix never
+    // calls `onOpenChange(false)`; the flag itself has to go with it.
+    act(() => {
+      useCoreStore.getState().delta({
+        type: "connection",
+        payload: { connection: "connecting", reconnect: null, error: null },
+      });
+    });
+    await waitFor(() =>
+      expect(useAppStore.getState().streamDialogOpen).toBe(false),
+    );
+    expect(screen.queryByTestId("stream-start")).toBeNull();
+
+    act(() => {
+      useCoreStore.getState().snapshot(structuredClone(fixtureState));
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("channel-3")).toBeInTheDocument(),
+    );
+    expect(useAppStore.getState().streamDialogOpen).toBe(false);
+    expect(screen.queryByTestId("stream-start")).toBeNull();
+  });
+
+  it("names an offline direct-message peer from the member directory", () => {
+    // No live row and no unread counter for this person: the only name the
+    // client has is the member directory entry.
+    useAppStore.setState({ dmPeerId: 11, selectedChannelId: null, view: "chat" });
+    renderScreen();
+
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Марина",
+    );
+    expect(screen.getByTestId("chat-panel")).toHaveAccessibleName("Марина");
+    expect(screen.getByPlaceholderText(/Марина/)).toBeInTheDocument();
+  });
+
   it("shows only the messages of the conversation that is open", async () => {
     const cached = (id: number, channelId: number) => ({
       id,
