@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,8 +87,6 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	wantError(t, err, ErrNotEnrolled)
 	_, err = s.Enroll(ctx, user)
 	check(t, err)
-	_, err = s.Water(ctx, user, "2026-12-01")
-	wantError(t, err, ErrNoWater)
 	_, err = s.Claim(ctx, user, "2026-11-30")
 	wantError(t, err, ErrDayChanged)
 
@@ -95,17 +94,11 @@ func TestDailyMutationsAndZone(t *testing.T) {
 		_, err := s.Claim(ctx, user, "2026-12-01")
 		return err
 	}, ErrAlreadyClaimed)
-	raceTwo(t, func(int) error {
-		_, err := s.Water(ctx, user, "2026-12-01")
-		return err
-	}, ErrAlreadyWatered)
 
 	for d := 2; d <= 31; d++ {
 		now = now.AddDate(0, 0, 1)
 		day := fmt.Sprintf("2026-12-%02d", d)
 		_, err := s.Claim(ctx, user, day)
-		check(t, err)
-		_, err = s.Water(ctx, user, day)
 		check(t, err)
 	}
 	restarted, err := New(ctx, st, Config{Zone: "UTC", Now: func() time.Time { return now }})
@@ -119,8 +112,7 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	}
 	_, err = restarted.Claim(ctx, user, "2026-12-31")
 	wantError(t, err, ErrClosed)
-	// The gallery is readable through January 15, and the tree cannot be
-	// watered outside December.
+	// The gallery is readable through January 15.
 	now = now.AddDate(0, 0, 14)
 	state, err = restarted.Me(ctx, user)
 	check(t, err)
@@ -130,8 +122,6 @@ func TestDailyMutationsAndZone(t *testing.T) {
 	if support := restarted.Support(); support.Phase != Gallery || support.PhaseEndsInMs != (24*time.Hour).Milliseconds() {
 		t.Fatalf("gallery must close after January 15 in the season zone: %+v", support)
 	}
-	_, err = restarted.Water(ctx, user, "2026-12-31")
-	wantError(t, err, ErrClosed)
 	now = now.AddDate(0, 0, 1)
 	_, err = restarted.Me(ctx, user)
 	wantError(t, err, ErrClosed)
@@ -190,7 +180,7 @@ func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 	credit()
 
 	raceTwo(t, func(i int) error {
-		_, err := s.Spin(ctx, user, id(i))
+		_, err := s.Spin(ctx, user, id(i), false)
 		return err
 	}, ErrInsufficientFlakes)
 	state, err := s.Me(ctx, user)
@@ -201,7 +191,7 @@ func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 
 	credit()
 	badDraw = true
-	_, err = s.Spin(ctx, user, id(2))
+	_, err = s.Spin(ctx, user, id(2), false)
 	wantError(t, err, drawFailure)
 	state, err = s.Me(ctx, user)
 	check(t, err)
@@ -211,7 +201,7 @@ func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 	badDraw = false
 	replies := make(chan SpinResponse, 2)
 	raceTwo(t, func(int) error {
-		reply, err := s.Spin(ctx, user, id(2))
+		reply, err := s.Spin(ctx, user, id(2), false)
 		replies <- reply
 		return err
 	}, nil)
@@ -223,13 +213,67 @@ func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 		}
 	}
 	now = now.AddDate(0, 1, 0)
-	replay, err := s.Spin(ctx, user, id(2))
+	replay, err := s.Spin(ctx, user, id(2), false)
 	check(t, err)
 	if replay.Receipt.RequestID != id(2) || replay.State.Phase != Gallery || replay.State.Flakes != 2 {
 		t.Fatalf("gallery receipt changed: %+v", replay)
 	}
-	_, err = s.Spin(ctx, user, id(3))
+	_, err = s.Spin(ctx, user, id(3), false)
 	wantError(t, err, ErrClosed)
+}
+
+func TestNewYearDecorRewards(t *testing.T) {
+	ctx := context.Background()
+	roll := 60
+	s, st, user := fixture(t, Config{
+		Now: func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
+		Draw: func(bound int) (int, error) {
+			if bound == 100 {
+				return roll, nil
+			}
+			return bound - 1, nil
+		},
+	})
+	start, err := s.Enroll(ctx, user)
+	check(t, err)
+	if start.UnlockedDecor != defaultDecor || start.Layout.Decor == nil || *start.Layout.Decor != defaultDecor {
+		t.Fatalf("unexpected starter decor: %+v", start)
+	}
+	all := int64(allDecor)
+	layout := Layout{Background: "dusk", Placements: []Placement{}, Decor: &all}
+	_, err = s.SaveLayout(ctx, user, layout)
+	wantError(t, err, ErrNotOwned)
+	check(t, expectOne(st.Queries().CreditNYFlakes(ctx, db.CreditNYFlakesParams{Season: Season, UserID: user, Amount: 24})))
+	for i, entry := range []struct {
+		roll int
+		item string
+		mask int64
+	}{
+		{60, "scene-gifts", 3}, {85, "scene-snowman", 7}, {97, "scene-deer", 15},
+	} {
+		roll = entry.roll
+		id := fmt.Sprintf("f2d19398-48d3-4c89-a3a6-%012d", i)
+		result, err := s.Spin(ctx, user, id, true)
+		check(t, err)
+		if result.Receipt.ItemID != entry.item || result.Receipt.Duplicate || result.State.UnlockedDecor != entry.mask ||
+			len(result.State.Inventory) != 0 || *result.State.Layout.Decor != defaultDecor {
+			t.Fatalf("decor reward %s: %+v", entry.item, result)
+		}
+	}
+	saved, err := s.SaveLayout(ctx, user, layout)
+	check(t, err)
+	if saved.Layout.Decor == nil || *saved.Layout.Decor != all {
+		t.Fatalf("earned decorations were not saved: %+v", saved.Layout)
+	}
+	const duplicateID = "f2d19398-48d3-4c89-a3a6-000000000003"
+	for _, includeDecor := range []bool{true, false} {
+		duplicate, err := s.Spin(ctx, user, duplicateID, includeDecor)
+		check(t, err)
+		if duplicate.Receipt.ItemID != "scene-deer" || !duplicate.Receipt.Duplicate ||
+			duplicate.Receipt.Refund != SpinRefund || duplicate.State.Flakes != SpinRefund {
+			t.Fatalf("duplicate or replay changed the wrong balance: %+v", duplicate)
+		}
+	}
 }
 
 func TestLayoutAndTreeProjection(t *testing.T) {
@@ -240,7 +284,13 @@ func TestLayoutAndTreeProjection(t *testing.T) {
 	if empty.Tree != nil {
 		t.Fatal("unplayed tree is not null")
 	}
-	_, err = s.Enroll(ctx, user)
+	enrolled, err := s.Enroll(ctx, user)
+	check(t, err)
+	if enrolled.GrowthDays != 31 || !slices.Equal(enrolled.UnlockedBackgrounds, []string{"dusk", "aurora"}) {
+		t.Fatalf("new player cannot decorate the full scene: %+v", enrolled)
+	}
+	decor := int64(0)
+	firstLayout, err := s.SaveLayout(ctx, user, Layout{Background: "aurora", Placements: []Placement{}, Decor: &decor})
 	check(t, err)
 	_, err = s.Claim(ctx, user, "2026-12-01")
 	check(t, err)
@@ -256,16 +306,14 @@ func TestLayoutAndTreeProjection(t *testing.T) {
 		_, err := s.SaveLayout(ctx, user, Layout{Background: "dusk", Placements: []Placement{p}})
 		wantError(t, err, ErrInvalidLayout)
 	}
-	_, err = s.SaveLayout(ctx, user, Layout{Background: "dusk", Placements: []Placement{point, point}})
+	_, err = s.SaveLayout(ctx, user, Layout{Version: firstLayout.Layout.Version, Background: "aurora", Placements: []Placement{point, point}})
 	wantError(t, err, ErrNotOwned)
-	_, err = s.SaveLayout(ctx, user, Layout{Background: "aurora", Placements: []Placement{point}})
-	wantError(t, err, ErrBackgroundLocked)
-	layout := Layout{Background: "dusk", Placements: []Placement{point}}
+	layout := Layout{Version: firstLayout.Layout.Version, Background: "aurora", Placements: []Placement{point}}
 	for range 2 {
 		state, err := s.SaveLayout(ctx, user, layout)
 		check(t, err)
-		if state.Layout.Version != 1 {
-			t.Fatalf("layout version = %d, want 1", state.Layout.Version)
+		if state.Layout.Version != 2 || state.Layout.Decor == nil || *state.Layout.Decor != 0 {
+			t.Fatalf("legacy layout save replaced saved decor or revision: %+v", state.Layout)
 		}
 	}
 	_, err = s.SaveLayout(ctx, user, Layout{Background: "dusk", Placements: []Placement{}})
@@ -274,7 +322,7 @@ func TestLayoutAndTreeProjection(t *testing.T) {
 	check(t, err)
 	data, err := json.Marshal(projected)
 	check(t, err)
-	if string(data) != `{"tree":{"growthDays":0,"background":"dusk","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}]}}` {
+	if string(data) != `{"tree":{"growthDays":31,"background":"aurora","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}],"decor":0}}` {
 		t.Fatalf("unexpected peer projection: %s", data)
 	}
 }
@@ -293,7 +341,7 @@ func TestCatalogWeightBoundaries(t *testing.T) {
 			}
 			return 0, nil
 		}}
-		item, err := s.drawItem()
+		item, err := s.drawItem(false)
 		check(t, err)
 		if item != tc.item {
 			t.Fatalf("roll %d = %s, want %s", tc.roll, item, tc.item)

@@ -8,10 +8,20 @@ export type Phase = "upcoming" | "active" | "gallery" | "closed";
 export type Background = "dusk" | "aurora";
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 
+export const SCENE_DECOR = { lights: 1, gifts: 2, snowman: 4, deer: 8 } as const;
+export const DEFAULT_DECOR = SCENE_DECOR.lights;
+const ALL_DECOR = 15;
+export const SCENE_REWARDS = [
+  { id: "scene-gifts", rarity: "rare", decor: "gifts" },
+  { id: "scene-snowman", rarity: "epic", decor: "snowman" },
+  { id: "scene-deer", rarity: "legendary", decor: "deer" },
+] as const;
+
 export interface Layout {
   version: number;
   background: Background;
   placements: Placement[];
+  decor?: number | undefined;
 }
 
 export interface HistoryEntry {
@@ -27,14 +37,12 @@ export interface GameState {
   day: string;
   nextDayAt: string;
   enrolled: boolean;
-  water: number;
   flakes: number;
   claims: { day: string; itemId: string }[];
-  wateredDays: string[];
-  growthDays: number;
   inventory: { itemId: string; qty: number }[];
   layout: Layout;
   unlockedBackgrounds: Background[];
+  unlockedDecor?: number | undefined;
   history: HistoryEntry[];
 }
 
@@ -47,9 +55,9 @@ export interface SpinReceipt {
 }
 
 export interface PublicTree {
-  growthDays: number;
   background: Background;
   placements: Placement[];
+  decor?: number | undefined;
 }
 
 export type GameTarget = { kind: "self" } | { kind: "peer"; userId: number; nickname: string };
@@ -74,12 +82,14 @@ export const SEASON_DAYS = 31;
 export const MAX_RESPONSE_BYTES = 32 * 1024;
 
 export function itemName(itemId: string, locale: ArtLocale): string {
+  const scene = SCENE_REWARDS.find((entry) => entry.id === itemId);
+  if (scene) return artLabels[locale].decor[scene.decor];
   const index = CATALOG_IDS.indexOf(itemId);
   return index < 0 ? artLabels[locale].unknown : (artLabels[locale].items[index] ?? artLabels[locale].unknown);
 }
 
 export function rarityOf(itemId: string): Rarity | null {
-  return CATALOG.find((entry) => entry.id === itemId)?.rarity ?? null;
+  return CATALOG.find((entry) => entry.id === itemId)?.rarity ?? SCENE_REWARDS.find((entry) => entry.id === itemId)?.rarity ?? null;
 }
 
 export class GameApiError extends Error {
@@ -96,7 +106,7 @@ export class GameApiError extends Error {
 
 const KNOWN_CODES = new Set([
   "unauthenticated", "permission_denied", "not_found", "event_closed", "not_enrolled",
-  "already_claimed", "already_watered", "no_water", "insufficient_flakes", "day_changed",
+  "already_claimed", "insufficient_flakes", "day_changed",
   "invalid_request", "invalid_layout", "not_owned", "background_locked", "layout_conflict",
   "rate_limited", "file_too_large", "unsupported_media_type", "internal", "invalid_response",
 ]);
@@ -154,6 +164,12 @@ function parsePlacement(value: unknown): Placement {
   return { itemId: str(o.itemId), x: int(o.x), y: int(o.y), scale: int(o.scale), rotation: int(o.rotation) };
 }
 
+function parseDecor(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const mask = int(value);
+  return mask >= 0 && mask <= ALL_DECOR ? mask : invalid();
+}
+
 export function parseState(value: unknown): GameState {
   const o = obj(value);
   const layout = obj(o.layout);
@@ -164,18 +180,17 @@ export function parseState(value: unknown): GameState {
     day: str(o.day),
     nextDayAt: str(o.nextDayAt),
     enrolled: bool(o.enrolled),
-    water: int(o.water),
     flakes: int(o.flakes),
     claims: arr(o.claims).map((claim) => ({ day: str(obj(claim).day), itemId: str(obj(claim).itemId) })),
-    wateredDays: arr(o.wateredDays).map(str),
-    growthDays: int(o.growthDays),
     inventory: arr(o.inventory).map((entry) => ({ itemId: str(obj(entry).itemId), qty: int(obj(entry).qty) })),
     layout: {
       version: int(layout.version),
       background: oneOf(layout.background, BACKGROUNDS),
       placements: arr(layout.placements).map(parsePlacement),
+      decor: parseDecor(layout.decor),
     },
     unlockedBackgrounds: arr(o.unlockedBackgrounds).map((b) => oneOf(b, BACKGROUNDS)),
+    unlockedDecor: parseDecor(o.unlockedDecor),
     history: arr(o.history).map((entry) => ({ kind: str(obj(entry).kind), delta: int(obj(entry).delta), at: str(obj(entry).at) })),
   };
 }
@@ -192,9 +207,9 @@ export function parseTree(value: unknown): PublicTree | null {
   }
   const tree = obj(o.tree);
   return {
-    growthDays: int(tree.growthDays),
     background: oneOf(tree.background, BACKGROUNDS),
     placements: arr(tree.placements).map(parsePlacement),
+    decor: parseDecor(tree.decor),
   };
 }
 
@@ -238,8 +253,7 @@ export interface GameApi {
   me(signal?: AbortSignal): Promise<GameState>;
   enroll(signal?: AbortSignal): Promise<GameState>;
   claim(day: string, signal?: AbortSignal): Promise<{ itemId: string; state: GameState }>;
-  water(day: string, signal?: AbortSignal): Promise<GameState>;
-  spin(requestId: string, signal?: AbortSignal): Promise<{ receipt: SpinReceipt; state: GameState }>;
+  spin(requestId: string, includeDecor: boolean, signal?: AbortSignal): Promise<{ receipt: SpinReceipt; state: GameState }>;
   saveLayout(layout: Layout, signal?: AbortSignal): Promise<GameState>;
   tree(userId: number, signal?: AbortSignal): Promise<PublicTree | null>;
 }
@@ -291,8 +305,8 @@ export function createGameApi(proxy: ChatProxyView): GameApi {
     me: (signal) => call("GET", "/me", undefined, parseState, signal),
     enroll: (signal) => call("PUT", "/me/enrollment", {}, parseState, signal),
     claim: (value, signal) => call("POST", "/me/claim", day(value), (json) => ({ itemId: str(obj(json).itemId), state: parseState(obj(json).state) }), signal),
-    water: (value, signal) => call("POST", "/me/water", day(value), parseState, signal),
-    spin: (requestId, signal) => call("POST", "/me/spins", { requestId }, (json) => ({ receipt: parseReceipt(obj(json).receipt), state: parseState(obj(json).state) }), signal),
+    spin: (requestId, includeDecor, signal) => call("POST", "/me/spins", includeDecor ? { requestId, includeDecor } : { requestId },
+      (json) => ({ receipt: parseReceipt(obj(json).receipt), state: parseState(obj(json).state) }), signal),
     saveLayout: (layout, signal) => call("PUT", "/me/layout", layout, parseState, signal),
     tree: (userId, signal) => Number.isSafeInteger(userId) && userId > 0
       ? call("GET", `/trees/${userId}`, undefined, parseTree, signal)

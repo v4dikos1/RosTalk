@@ -138,22 +138,6 @@ func (q *Queries) ClearNYLayout(ctx context.Context, arg ClearNYLayoutParams) er
 	return err
 }
 
-const countNYWateredDays = `-- name: CountNYWateredDays :one
-SELECT count(*) FROM ny_days WHERE season = ? AND user_id = ? AND watered = 1
-`
-
-type CountNYWateredDaysParams struct {
-	Season string
-	UserID int64
-}
-
-func (q *Queries) CountNYWateredDays(ctx context.Context, arg CountNYWateredDaysParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countNYWateredDays, arg.Season, arg.UserID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const creditNYChatDay = `-- name: CreditNYChatDay :execrows
 UPDATE ny_days SET chat_flakes = chat_flakes + 1
 WHERE season = ? AND user_id = ? AND day = ? AND chat_flakes < 6
@@ -204,23 +188,6 @@ type CreditNYVoiceDayParams struct {
 
 func (q *Queries) CreditNYVoiceDay(ctx context.Context, arg CreditNYVoiceDayParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, creditNYVoiceDay, arg.Season, arg.UserID, arg.Day)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const creditNYWater = `-- name: CreditNYWater :execrows
-UPDATE ny_players SET water = water + 1 WHERE season = ? AND user_id = ?
-`
-
-type CreditNYWaterParams struct {
-	Season string
-	UserID int64
-}
-
-func (q *Queries) CreditNYWater(ctx context.Context, arg CreditNYWaterParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, creditNYWater, arg.Season, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -303,7 +270,7 @@ func (q *Queries) GetNYDay(ctx context.Context, arg GetNYDayParams) (NyDay, erro
 }
 
 const getNYPlayer = `-- name: GetNYPlayer :one
-SELECT season, user_id, enrolled_ms, water, flakes, background, layout_version, last_chat_ms FROM ny_players WHERE season = ? AND user_id = ?
+SELECT season, user_id, enrolled_ms, water, flakes, background, layout_version, last_chat_ms, decor FROM ny_players WHERE season = ? AND user_id = ?
 `
 
 type GetNYPlayerParams struct {
@@ -323,6 +290,7 @@ func (q *Queries) GetNYPlayer(ctx context.Context, arg GetNYPlayerParams) (NyPla
 		&i.Background,
 		&i.LayoutVersion,
 		&i.LastChatMs,
+		&i.Decor,
 	)
 	return i, err
 }
@@ -416,33 +384,32 @@ func (q *Queries) InsertNYSeason(ctx context.Context, arg InsertNYSeasonParams) 
 	return result.RowsAffected()
 }
 
-const listNYDays = `-- name: ListNYDays :many
-SELECT day, claimed_item, watered FROM ny_days
-WHERE season = ? AND user_id = ? AND (claimed_item IS NOT NULL OR watered = 1)
+const listNYClaims = `-- name: ListNYClaims :many
+SELECT day, claimed_item FROM ny_days
+WHERE season = ? AND user_id = ? AND claimed_item IS NOT NULL
 ORDER BY day
 `
 
-type ListNYDaysParams struct {
+type ListNYClaimsParams struct {
 	Season string
 	UserID int64
 }
 
-type ListNYDaysRow struct {
+type ListNYClaimsRow struct {
 	Day         string
 	ClaimedItem sql.NullString
-	Watered     int64
 }
 
-func (q *Queries) ListNYDays(ctx context.Context, arg ListNYDaysParams) ([]ListNYDaysRow, error) {
-	rows, err := q.db.QueryContext(ctx, listNYDays, arg.Season, arg.UserID)
+func (q *Queries) ListNYClaims(ctx context.Context, arg ListNYClaimsParams) ([]ListNYClaimsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNYClaims, arg.Season, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListNYDaysRow{}
+	items := []ListNYClaimsRow{}
 	for rows.Next() {
-		var i ListNYDaysRow
-		if err := rows.Scan(&i.Day, &i.ClaimedItem, &i.Watered); err != nil {
+		var i ListNYClaimsRow
+		if err := rows.Scan(&i.Day, &i.ClaimedItem); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -650,30 +617,14 @@ func (q *Queries) SpendNYFlakes(ctx context.Context, arg SpendNYFlakesParams) (i
 	return result.RowsAffected()
 }
 
-const spendNYWater = `-- name: SpendNYWater :execrows
-UPDATE ny_players SET water = water - 1 WHERE season = ? AND user_id = ? AND water >= 1
-`
-
-type SpendNYWaterParams struct {
-	Season string
-	UserID int64
-}
-
-func (q *Queries) SpendNYWater(ctx context.Context, arg SpendNYWaterParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, spendNYWater, arg.Season, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const updateNYLayout = `-- name: UpdateNYLayout :execrows
-UPDATE ny_players SET layout_version = layout_version + 1, background = ?
+UPDATE ny_players SET layout_version = layout_version + 1, background = ?, decor = ?
 WHERE season = ? AND user_id = ? AND layout_version = ?
 `
 
 type UpdateNYLayoutParams struct {
 	Background    string
+	Decor         int64
 	Season        string
 	UserID        int64
 	LayoutVersion int64
@@ -682,29 +633,11 @@ type UpdateNYLayoutParams struct {
 func (q *Queries) UpdateNYLayout(ctx context.Context, arg UpdateNYLayoutParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateNYLayout,
 		arg.Background,
+		arg.Decor,
 		arg.Season,
 		arg.UserID,
 		arg.LayoutVersion,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const waterNYDay = `-- name: WaterNYDay :execrows
-UPDATE ny_days SET watered = 1
-WHERE season = ? AND user_id = ? AND day = ? AND watered = 0
-`
-
-type WaterNYDayParams struct {
-	Season string
-	UserID int64
-	Day    string
-}
-
-func (q *Queries) WaterNYDay(ctx context.Context, arg WaterNYDayParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, waterNYDay, arg.Season, arg.UserID, arg.Day)
 	if err != nil {
 		return 0, err
 	}

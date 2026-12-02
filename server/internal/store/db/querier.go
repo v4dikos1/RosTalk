@@ -22,7 +22,6 @@ type Querier interface {
 	CountChannelMentions(ctx context.Context, arg CountChannelMentionsParams) (int64, error)
 	CountChannels(ctx context.Context) (int64, error)
 	CountDMMentions(ctx context.Context, arg CountDMMentionsParams) (int64, error)
-	CountNYWateredDays(ctx context.Context, arg CountNYWateredDaysParams) (int64, error)
 	CountRoles(ctx context.Context) (int64, error)
 	CountUnreadChannel(ctx context.Context, arg CountUnreadChannelParams) (int64, error)
 	CountUnreadDM(ctx context.Context, arg CountUnreadDMParams) (int64, error)
@@ -33,7 +32,6 @@ type Querier interface {
 	CreditNYChatDay(ctx context.Context, arg CreditNYChatDayParams) (int64, error)
 	CreditNYFlakes(ctx context.Context, arg CreditNYFlakesParams) (int64, error)
 	CreditNYVoiceDay(ctx context.Context, arg CreditNYVoiceDayParams) (int64, error)
-	CreditNYWater(ctx context.Context, arg CreditNYWaterParams) (int64, error)
 	DeleteAttachment(ctx context.Context, id int64) error
 	DeleteAttachmentRow(ctx context.Context, id int64) error
 	DeleteBanByIP(ctx context.Context, ip sql.NullString) error
@@ -111,7 +109,7 @@ type Querier interface {
 	ListMessageAttachmentFiles(ctx context.Context, messageID sql.NullInt64) ([]ListMessageAttachmentFilesRow, error)
 	ListMessageAttachments(ctx context.Context, messageID sql.NullInt64) ([]Attachment, error)
 	ListMessageMentions(ctx context.Context, messageID int64) ([]int64, error)
-	ListNYDays(ctx context.Context, arg ListNYDaysParams) ([]ListNYDaysRow, error)
+	ListNYClaims(ctx context.Context, arg ListNYClaimsParams) ([]ListNYClaimsRow, error)
 	ListNYInventory(ctx context.Context, arg ListNYInventoryParams) ([]ListNYInventoryRow, error)
 	ListNYLayout(ctx context.Context, arg ListNYLayoutParams) ([]ListNYLayoutRow, error)
 	ListNYLedger(ctx context.Context, arg ListNYLedgerParams) ([]ListNYLedgerRow, error)
@@ -135,7 +133,6 @@ type Querier interface {
 	SetUserAvatar(ctx context.Context, arg SetUserAvatarParams) error
 	SetUserLastSeen(ctx context.Context, arg SetUserLastSeenParams) error
 	SpendNYFlakes(ctx context.Context, arg SpendNYFlakesParams) (int64, error)
-	SpendNYWater(ctx context.Context, arg SpendNYWaterParams) (int64, error)
 	SumAttachmentBytes(ctx context.Context) (int64, error)
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
 	UnassignUserRole(ctx context.Context, arg UnassignUserRoleParams) error
@@ -148,7 +145,6 @@ type Querier interface {
 	UpsertReadMarker(ctx context.Context, arg UpsertReadMarkerParams) error
 	UpsertSetting(ctx context.Context, arg UpsertSettingParams) error
 	UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error)
-	WaterNYDay(ctx context.Context, arg WaterNYDayParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

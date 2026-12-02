@@ -14,6 +14,24 @@ type Rarity struct {
 	Items  []string
 }
 
+var sceneRewards = map[string]struct {
+	item string
+	bit  int64
+}{
+	"rare":      {"scene-gifts", 2},
+	"epic":      {"scene-snowman", 4},
+	"legendary": {"scene-deer", 8},
+}
+
+func decorBit(item string) int64 {
+	for _, reward := range sceneRewards {
+		if reward.item == item {
+			return reward.bit
+		}
+	}
+	return 0
+}
+
 // Catalog returns the immutable v1 catalog as independent slices.
 func Catalog() []Rarity {
 	return []Rarity{
@@ -41,13 +59,16 @@ func secureDraw(bound int) (int, error) {
 	return int(n.Int64()), nil
 }
 
-func (s *Service) drawItem() (string, error) {
+func (s *Service) drawItem(includeDecor bool) (string, error) {
 	roll, err := s.boundedDraw(100)
 	if err != nil {
 		return "", err
 	}
 	for _, rarity := range Catalog() {
 		if roll < rarity.Weight {
+			if reward, ok := sceneRewards[rarity.Name]; includeDecor && ok {
+				rarity.Items = append(rarity.Items, reward.item)
+			}
 			index, err := s.boundedDraw(len(rarity.Items))
 			if err != nil {
 				return "", err

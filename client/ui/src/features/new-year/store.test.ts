@@ -318,13 +318,13 @@ describe("game store", () => {
 
   it("separates a hidden peer, an empty tree and a transport error", async () => {
     server.trees.set(5, null);
-    server.trees.set(6, { growthDays: 3, background: "dusk", placements: [] });
+    server.trees.set(6, { background: "dusk", placements: [] });
     const empty = open({ kind: "peer", userId: 5, nickname: "a" });
     await empty.getState().loadPeer();
     expect(empty.getState().peer.status).toBe("empty");
     const ready = open({ kind: "peer", userId: 6, nickname: "b" });
     await ready.getState().loadPeer();
-    expect(ready.getState().peer).toMatchObject({ status: "ready", tree: { growthDays: 3 } });
+    expect(ready.getState().peer).toMatchObject({ status: "ready", tree: { background: "dusk" } });
     const missing = open({ kind: "peer", userId: 9, nickname: "c" });
     await missing.getState().loadPeer();
     expect(missing.getState().peer.status).toBe("notFound");

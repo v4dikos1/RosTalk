@@ -9,8 +9,7 @@ const URL = "http://127.0.0.1:1436/";
 type FixtureWindow = Window & { nyFixture: { mount: (options?: object) => Promise<void> } };
 
 const claimable = {};
-const claimed = { claims: [{ day: "2026-12-03", itemId: "bell-gold" }], water: 1 };
-const watered = { claims: [{ day: "2026-12-03", itemId: "bell-gold" }], water: 0, wateredDays: ["2026-12-03"] };
+const claimed = { claims: [{ day: "2026-12-03", itemId: "bell-gold" }] };
 const gallery = { phase: "gallery", day: "2027-01-02", claims: [{ day: "2026-12-01", itemId: "ball-red" }] };
 
 async function prepare(page: Page) {
@@ -111,11 +110,11 @@ const sizes = [
 for (const { width, height, scale } of sizes) {
   for (const locale of ["en", "ru"] as const) {
     const label = `${width}x${height}@${Math.round(scale * 100)}`;
-    test(`the four calendar states at ${label} in ${locale}`, async ({ browser }, info) => {
+    test(`the three calendar states at ${label} in ${locale}`, async ({ browser }, info) => {
       const { context, page } = await newPage(browser, width, height, scale, locale);
       const text = locale === "ru"
-        ? { claim: "Забрать игрушку", water: "Полить ёлку", item: "Золотой колокольчик", missed: "2 декабря, пропущен" }
-        : { claim: "Claim ornament", water: "Water the tree", item: "Golden bell", missed: "December 2, missed" };
+        ? { claim: "Забрать игрушку", item: "Золотой колокольчик", missed: "2 декабря, пропущен" }
+        : { claim: "Claim ornament", item: "Golden bell", missed: "December 2, missed" };
       try {
         await mount(page, locale, claimable);
         await expect(page.getByRole("button", { name: text.claim })).toBeVisible();
@@ -128,17 +127,10 @@ for (const { width, height, scale } of sizes) {
         await mount(page, locale, claimed);
         await expect(page.getByTestId("ny-today")).toContainText(text.item);
         await expect(page.getByRole("button", { name: text.claim })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: text.water })).toBeVisible();
         await page.getByTestId("new-year-game").screenshot({ path: info.outputPath(`calendar-claimed-${label}-${locale}.png`), animations: "disabled" });
-
-        await mount(page, locale, watered);
-        await expect(page.getByTestId("ny-today")).toContainText(text.item);
-        await expect(page.getByRole("button", { name: text.water })).toHaveCount(0);
-        await page.getByTestId("new-year-game").screenshot({ path: info.outputPath(`calendar-watered-${label}-${locale}.png`), animations: "disabled" });
 
         await mount(page, locale, gallery);
         await expect(page.getByRole("button", { name: text.claim })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: text.water })).toHaveCount(0);
         await expect(page.getByTestId("ny-today")).toBeEmpty();
         await expect(page.getByText(text.missed, { exact: true })).toBeAttached();
         await page.getByTestId("new-year-game").screenshot({ path: info.outputPath(`calendar-gallery-${label}-${locale}.png`), animations: "disabled" });
@@ -153,7 +145,7 @@ test("a claimed day shows the item in the slot and a missed day is not a button"
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await prepare(page);
-  await mount(page, "en", { claims: [{ day: "2026-12-01", itemId: "ball-red" }], water: 1 });
+  await mount(page, "en", { claims: [{ day: "2026-12-01", itemId: "ball-red" }] });
   await page.getByRole("button", { name: "December 1, Red bauble" }).click();
   await expect(page.getByTestId("ny-today")).toContainText("December 1 · Red bauble · Common");
   await expect(page.getByRole("button", { name: "December 1, Red bauble" })).toHaveAttribute("aria-pressed", "true");

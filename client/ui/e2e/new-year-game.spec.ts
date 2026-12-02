@@ -63,7 +63,7 @@ for (const { width, height, scale } of narrowWindows) {
   test(`initial Claim and crown fit the scrollport at ${width}px and ${scale}x`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await open(page, { state: { growthDays: 0 } });
+    await open(page);
     await page.evaluate((value) => document.documentElement.style.setProperty("--fixed-scale", String(value)), scale);
     await expect.poll(() => page.evaluate(() => Number(getComputedStyle(document.body).zoom))).toBe(scale);
     const shell = page.locator(".ny-shell");
@@ -100,7 +100,7 @@ test("keyboard selects a day, claim posts once and Escape closes", async ({ page
   expect(await calls(page, "POST", "/me/claim")).toBe(1);
   expect(await calls(page, "POST", "/me/water")).toBe(0);
   await expect(page.getByTestId("ny-today")).toContainText("Red bauble");
-  await expect(page.getByRole("button", { name: "Water the tree" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Water the tree" })).toHaveCount(0);
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("claimed.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-year-game")).toHaveCount(0);
@@ -111,7 +111,7 @@ for (const { width, height, scale } of narrowWindows) {
   test(`tree, claim and editor controls accept pointer input at ${width}px and ${scale}x`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await open(page, { state: { growthDays: 0, inventory: [{ itemId: "ball-red", qty: 1 }] } });
+    await open(page, { state: { inventory: [{ itemId: "ball-red", qty: 1 }] } });
     await page.evaluate((value) => document.documentElement.style.setProperty("--fixed-scale", String(value)), scale);
     const dialog = page.getByTestId("new-year-game");
     const bounds = (await dialog.boundingBox())!;
@@ -135,7 +135,7 @@ for (const { width, height, scale } of narrowWindows) {
     const moved = (await ornament.boundingBox())!;
     expect(moved.x).toBeGreaterThan(placed.x + 5);
     expect(moved.y).toBeGreaterThan(placed.y + 5);
-    await dialog.screenshot({ path: testInfo.outputPath(`stage-zero-${width}-${scale}.png`), animations: "disabled" });
+    await dialog.screenshot({ path: testInfo.outputPath(`tree-editor-${width}-${scale}.png`), animations: "disabled" });
 
     const remove = page.getByRole("button", { name: "Remove" });
     await expect(remove).toBeVisible();
@@ -172,11 +172,9 @@ test("the dialog Close button accepts a pointer click above the header", async (
   expect(await page.evaluate(() => (window as unknown as { nyFixture: Fixture }).nyFixture.closed)).toBe(1);
 });
 
-test("a watered day hides the water button and offline shows a retry", async ({ page }) => {
-  await open(page, { state: { claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 1, wateredDays: ["2026-12-03"] } });
-  await expect(page.getByRole("button", { name: "Water the tree" })).toHaveCount(0);
+test("offline shows a retry and recovery restores the claimed day", async ({ page }) => {
+  await open(page, { state: { claims: [{ day: "2026-12-03", itemId: "ball-red" }] } });
   await expect(page.getByTestId("ny-today")).toContainText("Red bauble");
-  expect(await calls(page, "POST", "/me/water")).toBe(0);
   await page.evaluate(() => { (window as unknown as { nyFixture: Fixture }).nyFixture.server.offline = true; });
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByTestId("ny-error")).toContainText("unreachable");
@@ -189,7 +187,6 @@ test("a watered day hides the water button and offline shows a retry", async ({ 
 test("the gallery is read only and an unauthorized session is an error panel", async ({ page }) => {
   await open(page, { state: { phase: "gallery", day: "2027-01-02", claims: [{ day: "2026-12-01", itemId: "ball-red" }] } });
   await expect(page.getByRole("button", { name: "Claim ornament" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Water the tree" })).toHaveCount(0);
   expect(await calls(page, "PUT", "/me/enrollment")).toBe(0);
   await open(page, { state: { phase: "upcoming", day: "", enrolled: false } });
   await expect(page.getByTestId("ny-before-start")).toBeVisible();

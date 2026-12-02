@@ -1,3 +1,4 @@
+import { artLabels } from "./art";
 import type { gameRu } from "./game.ru";
 
 type Shape<T> = { [K in keyof T]: T[K] extends string ? string : Shape<T[K]> };
@@ -13,6 +14,8 @@ export const gameEn: Shape<typeof gameRu> = {
   dismiss: "Dismiss message",
   loading: "Loading…",
   rarity: { common: "Common", rare: "Rare", epic: "Epic", legendary: "Legendary" },
+  collection: { title: "Collection", views: "Event views", count: "{{owned}} of {{total}}", filter: "Filter by rarity", all: "All", locked: "Not collected", owned: "In collection: {{count}}", hang: "Hang on tree" },
+  decor: { title: "Scene decorations", lights: "Lights and star", ...artLabels.en.decor, motion: "Scene motion", place: "Place on scene", remove: "Remove from scene", fromReel: "Available from the reel" },
   reel: { title: "Snowflakes", source: "Snowflakes come from messages in text channels and time in voice channels, up to 30 a day, even while this window is closed", open: "Open for 6 snowflakes", retry: "Retry opening", result: "You received", duplicate: "Duplicate, 2 snowflakes returned", skip: "Skip" },
   flakes: { label: "Snowflakes: {{count}}" },
   camera: { zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Whole tree" },
@@ -35,7 +38,6 @@ export const gameEn: Shape<typeof gameRu> = {
   },
   status: { missed: "missed", today: "today", future: "upcoming" },
   detail: { unknownRarity: "Unknown" },
-  tree: { waterAction: "Water the tree", watering: "Watering…" },
   history: {
     title: "Log",
     kind: { chat: "Chat message", voice: "Voice channel", spin: "Opening", duplicate: "Refund for a duplicate", other: "Other" },
@@ -56,8 +58,6 @@ export const gameEn: Shape<typeof gameRu> = {
     event_closed: "This action is unavailable: the event is not running",
     not_enrolled: "Join the event first",
     already_claimed: "Today's ornament is already claimed. The data was refreshed.",
-    already_watered: "The tree is already watered today. The data was refreshed.",
-    no_water: "No water to use. The data was refreshed.",
     insufficient_flakes: "Not enough snowflakes. The data was refreshed.",
     day_changed: "A new day has started. The data was refreshed, try again.",
     invalid_request: "The server rejected the request",

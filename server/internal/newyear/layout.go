@@ -12,6 +12,9 @@ func (s *Service) SaveLayout(ctx context.Context, user int64, layout Layout) (St
 	if layout.Version < 0 || (layout.Background != "dusk" && layout.Background != "aurora") || layout.Placements == nil {
 		return State{}, ErrInvalidRequest
 	}
+	if layout.Decor != nil && (*layout.Decor < 0 || *layout.Decor > allDecor) {
+		return State{}, ErrInvalidLayout
+	}
 	if len(layout.Placements) > 20 {
 		return State{}, ErrInvalidLayout
 	}
@@ -46,28 +49,28 @@ func saveLayout(ctx context.Context, q *db.Queries, user int64, layout Layout) e
 	if err != nil {
 		return err
 	}
-	if player.Background == layout.Background && slices.Equal(current, layout.Placements) {
+	decor := player.Decor
+	if layout.Decor != nil {
+		decor = *layout.Decor
+	}
+	if player.Background == layout.Background && decor == player.Decor && slices.Equal(current, layout.Placements) {
 		return nil
 	}
 	if player.LayoutVersion != layout.Version {
 		return ErrLayoutConflict
-	}
-	if layout.Background == "aurora" {
-		growth, err := q.CountNYWateredDays(ctx, db.CountNYWateredDaysParams{Season: Season, UserID: user})
-		if err != nil {
-			return err
-		}
-		if growth < 8 {
-			return ErrBackgroundLocked
-		}
 	}
 	inventory, err := q.ListNYInventory(ctx, db.ListNYInventoryParams{Season: Season, UserID: user})
 	if err != nil {
 		return err
 	}
 	remaining := make(map[string]int64, len(inventory))
+	unlocked := int64(defaultDecor)
 	for _, item := range inventory {
 		remaining[item.Item] = item.Qty
+		unlocked |= decorBit(item.Item)
+	}
+	if decor&^unlocked != 0 {
+		return ErrNotOwned
 	}
 	for _, p := range layout.Placements {
 		if remaining[p.ItemID] <= 0 {
@@ -75,7 +78,7 @@ func saveLayout(ctx context.Context, q *db.Queries, user int64, layout Layout) e
 		}
 		remaining[p.ItemID]--
 	}
-	rows, err := q.UpdateNYLayout(ctx, db.UpdateNYLayoutParams{Season: Season, UserID: user, Background: layout.Background, LayoutVersion: layout.Version})
+	rows, err := q.UpdateNYLayout(ctx, db.UpdateNYLayoutParams{Season: Season, UserID: user, Background: layout.Background, Decor: decor, LayoutVersion: layout.Version})
 	if err != nil {
 		return err
 	}

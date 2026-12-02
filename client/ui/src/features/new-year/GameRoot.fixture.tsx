@@ -23,7 +23,7 @@ const fixture: Fixture = {
     document.documentElement.dataset.preset = theme === "dark" ? "rostalk" : "paper";
     await i18n.changeLanguage(locale);
     fixture.server = new FakeServer(makeState(state));
-    fixture.server.trees.set(11, { growthDays: 12, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] });
+    fixture.server.trees.set(11, { background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] });
     fixture.server.trees.set(12, null);
     window.fetch = fixture.server.fetch;
     const container = document.getElementById("game-test") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "game-test" }));

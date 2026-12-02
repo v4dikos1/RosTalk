@@ -3,33 +3,27 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { useTranslation } from "react-i18next";
 import backgroundImage from "@/assets/newyear/background-winter-night.webp";
 import treeImage from "@/assets/newyear/tree-base.webp";
-import stage0 from "@/assets/newyear/stages/stage-0.webp";
-import stage1 from "@/assets/newyear/stages/stage-1.webp";
-import stage2 from "@/assets/newyear/stages/stage-2.webp";
-import stage3 from "@/assets/newyear/stages/stage-3.webp";
-import stage4 from "@/assets/newyear/stages/stage-4.webp";
 import type { ArtLocale } from "../locales/art";
 import { Button } from "@/components/ui/button";
 import { artLabels } from "../locales/art";
 import { GAME_NS } from "../locales/game";
 import { clampPan, DRAG_THRESHOLD, fit, isPanKey, keyPan, MAX_ZOOM, MIN_ZOOM, nextLevel, transformOf, wheelStep, zoomAt, type Camera, type PanKey, type Point } from "./camera";
 import { Ornament } from "./Ornament";
+import { GroundDecor, TreeLights } from "./SceneDecor";
+import { DEFAULT_DECOR, rarityOf, SCENE_DECOR } from "../api";
 import "./scene.css";
 
 export type Placement = { itemId: string; x: number; y: number; scale: number; rotation: number };
-export function growthImage(days: number) {
-  return days >= 31 ? treeImage : days >= 24 ? stage4 : days >= 16 ? stage3 : days >= 8 ? stage2 : days >= 1 ? stage1 : stage0;
-}
 export function isWithinCrown(x: number, y: number) {
   return Number.isInteger(x) && Number.isInteger(y) && y >= 140 && y <= 930 && Math.abs(x - 500) <= Math.floor(0.42 * y) - 35;
 }
 
 type Press = { id: number; x: number; y: number; baseX: number; baseY: number; z: number; moved: boolean; pan: boolean };
 
-export function Scene({ growthDays, background, placements, locale = "ru", crownRef, selected = null, onSelect, onPress, children }: {
-  growthDays: number;
+export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = "ru", crownRef, selected = null, onSelect, onPress, children }: {
   background: "dusk" | "aurora";
   placements: Placement[];
+  decor?: number | undefined;
   locale?: ArtLocale;
   crownRef?: Ref<HTMLDivElement>;
   selected?: number | null;
@@ -143,22 +137,24 @@ export function Scene({ growthDays, background, placements, locale = "ru", crown
     onKeyDown={key}>
     <div className="ny-camera" style={{ transform: transformOf(camera) }}>
       <img className="ny-backdrop" src={backgroundImage} alt="" draggable={false} />
-      {background === "aurora" && <div className="ny-aurora" aria-hidden="true" />}
-      <div className="ny-snow" aria-hidden="true" />
+      <GroundDecor decor={decor} />
       <div className="ny-tree">
         <div className="ny-tree-box">
-          <img className="ny-tree-image" src={growthImage(growthDays)} alt="" draggable={false} />
+          <img className="ny-tree-image" src={treeImage} alt="" draggable={false} />
+          {(decor & SCENE_DECOR.lights) !== 0 && <TreeLights />}
           <div className="ny-crown" ref={crownRef}>
             {placements.map((placement, index) => {
               const style = { left: `${placement.x / 10}%`, top: `${placement.y / 10}%`, transform: `translate(-50%, -50%) rotate(${placement.rotation}deg) scale(${placement.scale / 100})` };
               const ornament = <Ornament itemId={placement.itemId} locale={locale} />;
+              const rarity = rarityOf(placement.itemId);
               return onSelect
-                ? <Button variant="ghost" key={index} className="ny-placement" style={style} onClick={() => onSelect(index)}>{ornament}</Button>
-                : <div key={index} className="ny-placement" style={style}>{ornament}</div>;
+                ? <Button variant="ghost" key={index} className="ny-placement" data-rarity={rarity} data-selected={selected === index || undefined} style={style} onClick={() => onSelect(index)}>{ornament}</Button>
+                : <div key={index} className="ny-placement" data-rarity={rarity} style={style}>{ornament}</div>;
             })}
           </div>
         </div>
       </div>
+      <div className="ny-snow" aria-hidden="true" />
     </div>
     <div className="ny-camera-bar">
       <div className="ny-zoom">

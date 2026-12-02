@@ -26,23 +26,10 @@ ON CONFLICT (season, user_id, day) DO NOTHING;
 UPDATE ny_days SET claimed_item = ?
 WHERE season = ? AND user_id = ? AND day = ? AND claimed_item IS NULL;
 
--- name: WaterNYDay :execrows
-UPDATE ny_days SET watered = 1
-WHERE season = ? AND user_id = ? AND day = ? AND watered = 0;
-
--- name: ListNYDays :many
-SELECT day, claimed_item, watered FROM ny_days
-WHERE season = ? AND user_id = ? AND (claimed_item IS NOT NULL OR watered = 1)
+-- name: ListNYClaims :many
+SELECT day, claimed_item FROM ny_days
+WHERE season = ? AND user_id = ? AND claimed_item IS NOT NULL
 ORDER BY day;
-
--- name: CountNYWateredDays :one
-SELECT count(*) FROM ny_days WHERE season = ? AND user_id = ? AND watered = 1;
-
--- name: CreditNYWater :execrows
-UPDATE ny_players SET water = water + 1 WHERE season = ? AND user_id = ?;
-
--- name: SpendNYWater :execrows
-UPDATE ny_players SET water = water - 1 WHERE season = ? AND user_id = ? AND water >= 1;
 
 -- name: CreditNYFlakes :execrows
 UPDATE ny_players SET flakes = flakes + sqlc.arg(amount) WHERE season = sqlc.arg(season) AND user_id = sqlc.arg(user_id);
@@ -87,7 +74,7 @@ SELECT * FROM ny_spins WHERE season = ? AND user_id = ? AND request_id = ?;
 INSERT INTO ny_spins (season, user_id, request_id, item, duplicate, refund) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: UpdateNYLayout :execrows
-UPDATE ny_players SET layout_version = layout_version + 1, background = ?
+UPDATE ny_players SET layout_version = layout_version + 1, background = ?, decor = ?
 WHERE season = ? AND user_id = ? AND layout_version = ?;
 
 -- name: ClearNYLayout :exec

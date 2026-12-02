@@ -13,7 +13,7 @@ import {
   type SpinReceipt,
 } from "./api";
 
-export type Operation = "enroll" | "claim" | "water" | "spin" | "layout";
+export type Operation = "enroll" | "claim" | "spin" | "layout";
 export type PeerStatus = "loading" | "ready" | "empty" | "notFound" | "error";
 
 export interface GameFailure {
@@ -27,11 +27,12 @@ export interface LayoutDraft {
   baseVersion: number;
   background: Background;
   placements: Placement[];
+  decor?: number | undefined;
 }
 
-/** True when the draft repeats the saved layout: same background, same placements in the same order. */
+/** True when the draft repeats the saved layout. Placement order controls overlap. */
 function sameLayout(draft: LayoutDraft, saved: Layout): boolean {
-  if (draft.background !== saved.background || draft.placements.length !== saved.placements.length) return false;
+  if (draft.background !== saved.background || (draft.decor ?? saved.decor) !== saved.decor || draft.placements.length !== saved.placements.length) return false;
   return draft.placements.every((placement, index) => {
     const other = saved.placements[index];
     return other !== undefined && placement.itemId === other.itemId && placement.x === other.x && placement.y === other.y &&
@@ -53,7 +54,6 @@ export interface GameStoreState {
   peer: { status: PeerStatus; tree: PublicTree | null };
   load(): Promise<void>;
   claim(): Promise<string | null>;
-  water(): Promise<boolean>;
   spin(): Promise<SpinReceipt | null>;
   saveLayout(): Promise<boolean>;
   setDraft(draft: LayoutDraft | null): void;
@@ -69,7 +69,7 @@ export interface GameStoreState {
 export type GameStore = StoreApi<GameStoreState>;
 
 /** Codes after which the displayed state is probably stale and is re-read. */
-const REREAD = new Set(["already_claimed", "already_watered", "day_changed", "not_enrolled", "event_closed", "no_water", "insufficient_flakes", "rate_limited"]);
+const REREAD = new Set(["already_claimed", "day_changed", "not_enrolled", "event_closed", "insufficient_flakes", "rate_limited"]);
 
 /**
  * Spin IDs of unfinished opens. They outlive one window so that closing the
@@ -237,12 +237,6 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         return out.item;
       },
 
-      water: async () => {
-        const state = get().state;
-        if (!state || state.phase !== "active") return false;
-        return mutate("water", (signal) => api.water(state.day, signal), (next) => ({ state: next }));
-      },
-
       spin: async () => {
         const state = get().state;
         const retry = get().retryId ?? pendingFor(scope);
@@ -255,7 +249,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         }
         set({ retryId: requestId, receipt: null });
         const out = { receipt: null as SpinReceipt | null };
-        await mutate("spin", (signal) => api.spin(requestId, signal), (result) => {
+        await mutate("spin", (signal) => api.spin(requestId, state.unlockedDecor !== undefined, signal), (result) => {
           out.receipt = result.receipt;
           clearPending(scope, requestId);
           return { state: result.state, receipt: result.receipt, retryId: null };
@@ -278,6 +272,7 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
         const layout: Layout = {
           version: draft.baseVersion,
           background: draft.background,
+          decor: state.layout.decor === undefined ? undefined : draft.decor,
           placements: draft.placements.map(({ itemId, x, y, scale, rotation }) => ({ itemId, x, y, scale: clampScale(scale), rotation })),
         };
         return mutate("layout", (signal) => api.saveLayout(layout, signal), (next) => ({ state: next, draft: null, conflict: false }), (info) => {

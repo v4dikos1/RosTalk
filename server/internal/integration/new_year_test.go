@@ -134,18 +134,19 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 	}
 	expectedDay := `{"day":"2026-12-01"}`
 	claim := eventDecode[newyear.ClaimResponse](t, call("POST", "/me/claim", adminToken, expectedDay))
-	if claim.ItemID != "ball-red" || claim.State.Water != 1 || len(claim.State.Claims) != 1 {
+	if claim.ItemID != "ball-red" || claim.State.Water != 0 || claim.State.GrowthDays != 31 || len(claim.State.Claims) != 1 {
 		t.Fatalf("claim = %+v", claim)
 	}
 	expectEvent(t, call("POST", "/me/claim", adminToken, expectedDay), 409, "already_claimed")
-	water := eventDecode[newyear.State](t, call("POST", "/me/water", adminToken, expectedDay))
-	if water.GrowthDays != 1 || water.Water != 0 {
-		t.Fatalf("water = %+v", water)
+	for range 2 {
+		legacy := eventDecode[newyear.State](t, call("POST", "/me/water", adminToken, expectedDay))
+		if !reflect.DeepEqual(legacy, claim.State) {
+			t.Fatalf("legacy watering changed state: %+v", legacy)
+		}
 	}
-	expectEvent(t, call("POST", "/me/water", adminToken, expectedDay), 409, "already_watered")
-	layout := `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}]}`
+	layout := `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}],"decor":0}`
 	saved := eventDecode[newyear.State](t, call("PUT", "/me/layout", adminToken, layout))
-	if saved.Layout.Version != 1 || len(saved.Layout.Placements) != 1 {
+	if saved.Layout.Version != 1 || len(saved.Layout.Placements) != 1 || saved.Layout.Decor == nil || *saved.Layout.Decor != 0 {
 		t.Fatalf("save = %+v", saved.Layout)
 	}
 	identical := eventDecode[newyear.State](t, call("PUT", "/me/layout", adminToken, layout))
@@ -156,7 +157,7 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 	treeReply := call("GET", adminTree, memberToken, "")
 	tree := eventDecode[newyear.TreeResponse](t, treeReply).Tree
 	keys, ok := treeReply.body["tree"].(map[string]any)
-	if tree == nil || !ok || len(treeReply.body) != 1 || len(keys) != 3 || tree.GrowthDays != 1 ||
+	if tree == nil || !ok || len(treeReply.body) != 1 || len(keys) != 4 || tree.GrowthDays != 31 || tree.Decor != 0 ||
 		tree.Background != "dusk" || !reflect.DeepEqual(tree.Placements, saved.Layout.Placements) {
 		t.Fatalf("peer projection = %s", treeReply.raw)
 	}
@@ -328,11 +329,11 @@ func TestNewYearHTTPSRuleErrorsAndRollback(t *testing.T) {
 	}{
 		{"PUT", "/me/enrollment", "{}", "", 200},
 		{"PUT", "/me/enrollment", "{}", "", 200},
-		{"POST", "/me/water", `{"day":"2026-12-01"}`, "no_water", 409},
+		{"POST", "/me/water", `{"day":"2026-12-02"}`, "day_changed", 409},
 		{"POST", "/me/claim", `{"day":"2026-12-02"}`, "day_changed", 409},
 		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":524,"y":140,"scale":100,"rotation":0}]}`, "invalid_layout", 400},
 		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}]}`, "not_owned", 409},
-		{"PUT", "/me/layout", `{"version":0,"background":"aurora","placements":[]}`, "background_locked", 409},
+		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[],"decor":16}`, "invalid_layout", 400},
 		{"POST", "/me/claim", `{"day":"2026-12-01"}`, "internal", 500},
 	} {
 		reply, _ := eventRequest(t, app, client, tc.method, tc.path, token, "application/json", strings.NewReader(tc.body))

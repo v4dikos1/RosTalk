@@ -568,8 +568,9 @@ fn event_route(method: &Method, suffix: &str) -> Option<EventRoute> {
         (&Method::GET, "/support") => return Some(EventRoute::Support),
         (&Method::GET, "/me") => 0,
         (&Method::GET, path) if path.strip_prefix("/trees/").is_some_and(canonical_peer_id) => 0,
-        (&Method::PUT, "/me/enrollment")
-        | (&Method::POST, "/me/claim" | "/me/water" | "/me/spins") => EVENT_SMALL_BODY_LIMIT,
+        (&Method::PUT, "/me/enrollment") | (&Method::POST, "/me/claim" | "/me/spins") => {
+            EVENT_SMALL_BODY_LIMIT
+        }
         (&Method::PUT, "/me/layout") => EVENT_LAYOUT_BODY_LIMIT,
         _ => return None,
     };
@@ -1872,6 +1873,7 @@ mod tests {
             ("GET", "/trees/7?x=1"),
             ("GET", "/support/"),
             ("GET", "/unsupported"),
+            ("POST", "/me/water"),
             ("GET", "/trees/0"),
             ("GET", "/trees/07"),
             ("GET", "/trees/+7"),
@@ -1892,7 +1894,6 @@ mod tests {
         let writes = [
             ("PUT", "/me/enrollment"),
             ("POST", "/me/claim"),
-            ("POST", "/me/water"),
             ("POST", "/me/spins"),
             ("PUT", "/me/layout"),
         ];
@@ -1907,7 +1908,7 @@ mod tests {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         }
         let requests = captured.lock().expect("capture");
-        assert_eq!(requests.len(), 7);
+        assert_eq!(requests.len(), 6);
         for (request, (method, suffix)) in requests.iter().zip(reads.into_iter().chain(writes)) {
             assert!(
                 request.starts_with(&format!("{method} /api/v1{EVENT_PREFIX}{suffix} HTTP/1.1"))
@@ -1933,7 +1934,6 @@ mod tests {
             ("GET", "/me", 0),
             ("PUT", "/me/enrollment", 256),
             ("POST", "/me/claim", 256),
-            ("POST", "/me/water", 256),
             ("POST", "/me/spins", 256),
             ("PUT", "/me/layout", 4096),
         ] {

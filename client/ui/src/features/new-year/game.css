@@ -64,6 +64,7 @@
 .new-year-game .ny-flake svg { color: var(--muted-foreground); }
 .new-year-game .ny-flake[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-active); }
 .new-year-game .ny-refresh, .new-year-game.ny-dialog > button { color: var(--muted-foreground); }
+.new-year-game .ny-motion[aria-pressed="false"] { color: var(--faint-foreground); }
 .new-year-game.ny-dialog > button { z-index: 11; }
 
 /* Body: the stage and the panel sit side by side in the flow. */
@@ -85,18 +86,29 @@
   line-height: 16px;
 }
 
-/* Side panel: 304 px, separate from the scene, scrolls on its own. */
+/* Keep navigation visible while the collection scrolls. */
+.new-year-game .ny-sidebar {
+  display: flex;
+  flex: 0 0 304px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.new-year-game .ny-panel-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 12px 12px 0; }
+.new-year-game .ny-panel-nav button { min-width: 0; border: 1px solid var(--border); }
+.new-year-game .ny-panel-nav button[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-active); }
 .new-year-game .ny-card {
   position: relative;
   display: grid;
-  flex: none;
-  width: 304px;
+  flex: 1;
+  width: 100%;
   min-height: 0;
   gap: 16px;
   align-content: start;
   overflow-y: auto;
   padding: 16px;
-  border-left: 1px solid var(--border);
   background: var(--surface);
   scrollbar-width: thin;
 }
@@ -174,22 +186,79 @@
 /* Rarity ink: the one place outside the drawings that keeps its own colors. */
 .new-year-game .ny-rarity-text { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
 .new-year-game .ny-rarity-text::before, .new-year-game .ny-rarity-dot::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #aeb8ad; }
-.new-year-game .ny-rarity-rare::before { background: #88a7a4; }
-.new-year-game .ny-rarity-epic::before { background: #ae9aab; }
-.new-year-game .ny-rarity-legendary::before { background: #c9a227; }
+.new-year-game .ny-rarity-rare::before { background: #8bc7ed; }
+.new-year-game .ny-rarity-epic::before { background: #c8a9f3; }
+.new-year-game .ny-rarity-legendary::before { background: #f5c670; }
 
-/* Narrow window: the whole shell scrolls, the scene keeps a 320 px stage. */
+.new-year-game .ny-card-collection { gap: 12px; }
+.new-year-game .ny-collection-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.new-year-game .ny-collection-filters button {
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-xs);
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.new-year-game .ny-collection-filters button[aria-pressed="true"] { border-color: var(--border-strong); background: var(--surface-active); color: var(--foreground); }
+.new-year-game .ny-collection-detail {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 100px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--surface-raised);
+}
+.new-year-game .ny-collection-detail[data-rarity="legendary"] { border-color: #9c7139; background: #241c14; }
+.new-year-game .ny-collection-preview { display: block; width: 76px; height: 76px; }
+.new-year-game .ny-collection-detail h4 { margin: 0; font-size: 13px; font-weight: 600; }
+.new-year-game .ny-collection-detail p { margin: 2px 0 6px; color: var(--muted-foreground); font-size: 11px; }
+.new-year-game .ny-collection-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.new-year-game .ny-collection-tile {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 110px;
+  grid-template-rows: 53px auto 1fr;
+  gap: 3px;
+  justify-items: center;
+  align-content: start;
+  padding: 5px 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--surface-raised);
+  color: var(--foreground);
+}
+.new-year-game .ny-collection-tile:hover, .new-year-game .ny-collection-tile[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-hover); }
+.new-year-game .ny-collection-tile[data-rarity="legendary"] { background: #241c14; }
+.new-year-game .ny-collection-tile-art { display: block; width: 53px; height: 53px; }
+.new-year-game .ny-collection-tile[data-locked] .ny-collection-tile-art { opacity: .63; }
+.new-year-game .ny-collection-lock { position: absolute; top: 5px; right: 4px; color: var(--muted-foreground); }
+.new-year-game .ny-collection-badge { border-radius: var(--ui-radius-xs); padding: 0 3px; background: var(--surface-active); color: var(--foreground); font-size: 10px; line-height: 15px; }
+.new-year-game .ny-collection-badge.ny-rarity-rare { background: #233d50; color: #b7def6; }
+.new-year-game .ny-collection-badge.ny-rarity-epic { background: #423055; color: #e6cef9; }
+.new-year-game .ny-collection-badge.ny-rarity-legendary { background: #503514; color: #ffe0a6; }
+.new-year-game .ny-collection-name { font-size: 11px; line-height: 13px; }
+.new-year-game .ny-decor-picker { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--ui-radius-sm); }
+.new-year-game .ny-decor-picker summary { color: var(--muted-foreground); cursor: pointer; }
+.new-year-game .ny-decor-options { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 6px; }
+.new-year-game .ny-decor-options button[aria-pressed="true"] { border: 1px solid var(--accent); }
+
+/* Leave room for the daily reward and the tabs when a stacked window is short. */
 @container (max-width: 700px) {
   .new-year-game .ny-shell { overflow-y: auto; scrollbar-width: thin; }
   .new-year-game .ny-top { position: sticky; top: 0; background: var(--surface); }
   .new-year-game .ny-body { flex: none; flex-direction: column; }
   .new-year-game .ny-stage { flex: none; }
-  /* The stack keeps every scene layer in the flow: the ornament panel, the
-     water action and a layout error sit under the stage instead of covering
-     the crown, where new ornaments are placed and dragged. */
+  /* The ornament panel and layout error sit below the scene to keep the crown clear. */
   .new-year-game .ny-board:not(.ny-board-peer) { display: flex; height: auto; flex-direction: column; gap: 8px; }
-  .new-year-game .ny-board:not(.ny-board-peer) > .ny-scene { position: relative; height: 320px; flex: none; }
-  .new-year-game .ny-board:not(.ny-board-peer) > .ny-scene-actions,
+  .new-year-game .ny-board:not(.ny-board-peer) > .ny-scene {
+    position: relative;
+    height: clamp(244px, calc(90vh / var(--fixed-scale) - 224px), 320px);
+    flex: none;
+  }
   .new-year-game .ny-board:not(.ny-board-peer) > .ny-inspect,
   .new-year-game .ny-board:not(.ny-board-peer) > .ny-board-error {
     position: static;
@@ -197,7 +266,8 @@
     margin: 0 16px 8px;
   }
   .new-year-game .ny-board-peer { flex: none; height: 320px; }
-  .new-year-game .ny-card { width: auto; border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
+  .new-year-game .ny-sidebar { flex: none; border-left: 0; border-top: 1px solid var(--border); }
+  .new-year-game .ny-card { width: auto; overflow: visible; }
   /* The calendar keeps the 272 px panel width instead of growing to the whole window. */
   .new-year-game .ny-grid, .new-year-game .ny-today { max-width: 272px; }
   .new-year-game .ny-banner { margin: 8px 12px 0; }

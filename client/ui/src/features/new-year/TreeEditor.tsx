@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Moon, Waves } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
-import { itemName, MAX_PLACEMENTS, type Background, type GameState, type Placement } from "./api";
+import { DEFAULT_DECOR, itemName, MAX_PLACEMENTS, type Background, type GameState, type Placement } from "./api";
 import { isWithinCrown, Scene } from "./art/Scene";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
@@ -17,15 +17,13 @@ import "./editor.css";
  * The scene layer: the tree itself, the ornament shelf under it, the panel for
  * the selected ornament and the layout dock at the right end of the shelf.
  */
-export function TreeEditor({ state, draft, busy, conflict, error, locale, sceneActions, onDraft, onSave, onReload, onReapply }: {
+export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraft, onSave, onReload, onReapply }: {
   state: GameState;
   draft: LayoutDraft | null;
   busy: boolean;
   conflict: boolean;
   error: string;
   locale: ArtLocale;
-  /** Actions of the scene itself, at the foot of the tree. */
-  sceneActions?: ReactNode;
   onDraft: (draft: LayoutDraft) => void;
   onSave: () => void;
   onReload: () => void;
@@ -33,7 +31,7 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, sceneA
 }) {
   const { t } = useTranslation(GAME_NS, { lng: locale });
   const editable = state.phase === "active";
-  const current = (editable ? draft : null) ?? { baseVersion: state.layout.version, background: state.layout.background, placements: state.layout.placements };
+  const current = (editable ? draft : null) ?? { baseVersion: state.layout.version, background: state.layout.background, placements: state.layout.placements, decor: state.layout.decor };
   const [item, setItem] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const crown = useRef<HTMLDivElement>(null);
@@ -108,12 +106,10 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, sceneA
       onPointerUp={() => { dragging.current = null; }}
       onPointerCancel={() => { dragging.current = null; }}
       onKeyDown={key}>
-      <Scene growthDays={state.growthDays} background={current.background} placements={current.placements} locale={locale} crownRef={crown} selected={selected}
+      <Scene background={current.background} placements={current.placements} decor={current.decor ?? state.layout.decor ?? DEFAULT_DECOR} locale={locale} crownRef={crown} selected={selected}
         {...(editable ? { onSelect: setSelected, onPress: place } : {})}>
         {backgrounds}
       </Scene>
-
-      {sceneActions && <div className="ny-scene-actions">{sceneActions}</div>}
 
       {active && editable && <div className="ny-inspect">
         <div className="ny-inspect-row">

@@ -68,7 +68,7 @@ func (s *Service) Claim(ctx context.Context, user int64, day string) (ClaimRespo
 		if row.ClaimedItem.Valid {
 			return ErrAlreadyClaimed
 		}
-		item, err = s.drawItem()
+		item, err = s.drawItem(false)
 		if err != nil {
 			return err
 		}
@@ -78,42 +78,30 @@ func (s *Service) Claim(ctx context.Context, user int64, day string) (ClaimRespo
 		if err := expectOne(q.ClaimNYDay(ctx, db.ClaimNYDayParams{Season: Season, UserID: user, Day: day, ClaimedItem: sql.NullString{String: item, Valid: true}})); err != nil {
 			return err
 		}
-		if err := expectOne(q.CreditNYWater(ctx, db.CreditNYWaterParams{Season: Season, UserID: user})); err != nil {
-			return err
-		}
 		return expectOne(q.IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: user, Item: item}))
 	})
 	return ClaimResponse{ItemID: item, State: result}, eventError("claim", err)
 }
 
-func (s *Service) Water(ctx context.Context, user int64, day string) (State, error) {
+// LegacyWater refreshes state for older clients that still show a water balance.
+func (s *Service) LegacyWater(ctx context.Context, user int64, day string) (State, error) {
 	if !validDay(day) {
 		return State{}, ErrInvalidRequest
 	}
-	result, err := s.mutate(ctx, user, func(q *db.Queries, now time.Time) error {
-		if day != now.In(s.zone).Format(dayFormat) {
-			return ErrDayChanged
-		}
-		if _, err := q.EnsureNYDay(ctx, db.EnsureNYDayParams{Season: Season, UserID: user, Day: day}); err != nil {
-			return err
-		}
-		rows, err := q.WaterNYDay(ctx, db.WaterNYDayParams{Season: Season, UserID: user, Day: day})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return ErrAlreadyWatered
-		}
-		rows, err = q.SpendNYWater(ctx, db.SpendNYWaterParams{Season: Season, UserID: user})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return ErrNoWater
-		}
-		return nil
-	})
-	return result, eventError("water", err)
+	state, err := s.Me(ctx, user)
+	if err != nil {
+		return State{}, err
+	}
+	if state.Phase != Active {
+		return State{}, ErrClosed
+	}
+	if !state.Enrolled {
+		return State{}, ErrNotEnrolled
+	}
+	if day != state.Day {
+		return State{}, ErrDayChanged
+	}
+	return state, nil
 }
 
 func validDay(day string) bool {
@@ -121,7 +109,7 @@ func validDay(day string) bool {
 	return len(day) == len(dayFormat) && err == nil
 }
 
-func (s *Service) Spin(ctx context.Context, user int64, request string) (result SpinResponse, err error) {
+func (s *Service) Spin(ctx context.Context, user int64, request string, includeDecor bool) (result SpinResponse, err error) {
 	if !spinID.MatchString(request) {
 		return result, ErrInvalidRequest
 	}
@@ -143,7 +131,7 @@ func (s *Service) Spin(ctx context.Context, user int64, request string) (result 
 			if locked == 0 {
 				return ErrNotEnrolled
 			}
-			row, err = s.openSpin(ctx, q, user, request, now)
+			row, err = s.openSpin(ctx, q, user, request, now, includeDecor)
 		}
 		if err != nil {
 			return err
@@ -155,7 +143,7 @@ func (s *Service) Spin(ctx context.Context, user int64, request string) (result 
 	return result, eventError("open spin", err)
 }
 
-func (s *Service) openSpin(ctx context.Context, q *db.Queries, user int64, request string, now time.Time) (db.NySpin, error) {
+func (s *Service) openSpin(ctx context.Context, q *db.Queries, user int64, request string, now time.Time, includeDecor bool) (db.NySpin, error) {
 	rows, err := q.SpendNYFlakes(ctx, db.SpendNYFlakesParams{Season: Season, UserID: user, Amount: SpinCost})
 	if err != nil {
 		return db.NySpin{}, err
@@ -163,7 +151,7 @@ func (s *Service) openSpin(ctx context.Context, q *db.Queries, user int64, reque
 	if rows == 0 {
 		return db.NySpin{}, ErrInsufficientFlakes
 	}
-	item, err := s.drawItem()
+	item, err := s.drawItem(includeDecor)
 	if err != nil {
 		return db.NySpin{}, err
 	}

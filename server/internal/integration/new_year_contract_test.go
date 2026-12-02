@@ -104,8 +104,7 @@ func TestNewYearOpenAPIContract(t *testing.T) {
 	codes := spec.Components.Responses["NewYearConflict"].Description
 	for _, code := range []newyear.RuleError{
 		newyear.ErrClosed, newyear.ErrNotEnrolled, newyear.ErrDayChanged, newyear.ErrAlreadyClaimed,
-		newyear.ErrAlreadyWatered, newyear.ErrNoWater, newyear.ErrInsufficientFlakes, newyear.ErrLayoutConflict,
-		newyear.ErrNotOwned, newyear.ErrBackgroundLocked,
+		newyear.ErrInsufficientFlakes, newyear.ErrLayoutConflict, newyear.ErrNotOwned,
 	} {
 		if !strings.Contains(codes, "`"+string(code)+"`") {
 			t.Errorf("OpenAPI does not document conflict %s", code)

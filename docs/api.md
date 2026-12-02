@@ -370,7 +370,7 @@ and an avatar may share one picture. Changes are written to the audit log as
 ## New Year event
 
 Use the session bearer issued in `Welcome` for every route under
-`/api/v1/events/new-year`. The Rust loopback proxy forwards these exact
+`/api/v1/events/new-year`. The Rust loopback proxy forwards the active
 method and path pairs under `/events/new-year`. Send GETs with an empty body
 and omit query strings. Send PUTs and POSTs with one `application/json`
 object. Successful responses are JSON with status 200 and
@@ -381,22 +381,23 @@ object. Successful responses are JSON with status 200 and
 | GET `/support` | Empty | `apiVersion: 1`, `season: "2026-12"`, current `phase`, and `phaseEndsInMs` according to the server clock (zero when closed) |
 | GET `/me` | Empty | State, with empty progress when the caller has yet to enroll |
 | PUT `/me/enrollment` | `{}` | State after idempotent enrollment |
-| POST `/me/claim` | `{"day":"2026-12-01"}` | `{itemId, state}` after claiming one water and one catalog item |
-| POST `/me/water` | `{"day":"2026-12-01"}` | State after spending one water and adding one growth day |
-| POST `/me/spins` | `{"requestId":"f2d19398-48d3-4c89-a3a6-eb60eda2eeb2"}` | `{receipt, state}`, with the item, duplicate flag, refund and cost in the receipt |
-| PUT `/me/layout` | `{version, background, placements}` | State after replacing the layout |
-| GET `/trees/{id}` | Canonical positive decimal user ID up to signed 64-bit max | `{tree: {growthDays, background, placements}}` or `{tree: null}` |
+| POST `/me/claim` | `{"day":"2026-12-01"}` | `{itemId, state}` after claiming one catalog item |
+| POST `/me/water` (deprecated) | `{"day":"2026-12-01"}` | Current state for an enrolled player on the current active day |
+| POST `/me/spins` | `{requestId, includeDecor?}`, where the ID is a lowercase UUID v4 | `{receipt, state}`, with the item, duplicate flag, refund and cost in the receipt |
+| PUT `/me/layout` | `{version, background, placements, decor?}` | State after replacing the layout |
+| GET `/trees/{id}` | Canonical positive decimal user ID up to signed 64-bit max | `{tree: {growthDays, background, placements, decor}}` or `{tree: null}` |
 
 The season is active from local midnight December 1 until local midnight
 January 1, then in read-only gallery mode through January 15. Before the
 season, support and state report `upcoming`, and the client neither offers
 nor opens the tree: it appears exactly on December 1 in the season zone.
-Watering and claiming need the active phase, so they end with December.
-After the gallery, support reports `closed`. Claims and water use the current
-server day and allow one of each per day. The state includes `zone`, `day`,
-`nextDayAt`, balances, growth, claims, watered days, inventory, layout,
-unlocked backgrounds and the latest 20 ledger entries. Times are UTC RFC3339
-and day keys are local ISO dates.
+Claiming needs the active phase and is available once per server day.
+After the gallery, support reports `closed`. State includes `zone`, `day`,
+`nextDayAt`, the snowflake balance, claims, inventory, layout, available
+backgrounds and the latest 20 ledger entries. Times are UTC RFC3339 and day
+keys are local ISO dates. The legacy fields `water`, `wateredDays` and
+`growthDays` report `0`, `[]` and `31`. The deprecated watering endpoint
+only refreshes state and is omitted from the current loopback proxy.
 
 Enrollment enables activity accrual even when the client closes or disables
 the plugin. Qualifying five-minute voice checkpoints earn 2 flakes up to
@@ -407,13 +408,24 @@ A committed ID returns its original receipt and fresh state on replay,
 including in the gallery. Support and tree reads leave participation unchanged.
 
 Send at most 20 placements in back-to-front order, within owned quantities.
-`dusk` is always available and `aurora` unlocks at eight watered days. Reset
-with an empty placements array and `dusk`. Submit the current layout version.
+Both `dusk` and `aurora` are available from the start. Reset with an empty
+placements array and `dusk`. Submit the current layout version.
 An identical replay returns the current state. Each placement uses integer
 `x`, `y`, `scale`, and `rotation`. The crown accepts `140 <= y <= 930`
 and `abs(x - 500) <= floor(0.42 * y) - 35`, with `scale` from 60 to 140
 percent and `rotation` from -45 to 45 degrees. Tree viewing is available in
 the active season and gallery for self and visible online members.
+Scene decorations are a bit mask in `decor`: lights and star (1), presents
+(2), snowman (4) and reindeer (8). Lights and star are available by default.
+`unlockedDecor` in the player's state advertises the supported feature and
+the bits they can enable. A layout write that omits `decor` retains the
+saved selection. A selection containing an unearned decoration is rejected.
+When the state includes `unlockedDecor`, a client can send `includeDecor: true`
+to add one item to each of three rarity pools in the case. Presents are rare,
+snowmen are epic and reindeer are legendary. A repeat grants the usual 2-flake
+refund. Calendar rewards and case requests without the flag draw from the
+base catalog. Scene items are returned in the case receipt and represented
+by their bits in state.
 
 | Status | Event codes |
 |---|---|
@@ -421,7 +433,7 @@ the active season and gallery for self and visible online members.
 | 401 | `unauthenticated` for a missing, expired or revoked session |
 | 403 | `permission_denied` for a role-only token |
 | 404 | `not_found` for an unavailable route or an unknown, offline or hidden peer |
-| 409 | `event_closed`, `not_enrolled`, `day_changed`, `already_claimed`, `already_watered`, `no_water`, `insufficient_flakes`, `layout_conflict`, `not_owned`, `background_locked` |
+| 409 | `event_closed`, `not_enrolled`, `day_changed`, `already_claimed`, `insufficient_flakes`, `layout_conflict`, `not_owned` |
 | 413 | `file_too_large` above 256 bytes, or 4096 for layout |
 | 415 | `unsupported_media_type` for a mutation with a different media type |
 | 429 | `rate_limited` after a burst of 8 mutations per user, refilling one per second. `Retry-After: 1`. |

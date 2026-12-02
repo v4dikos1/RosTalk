@@ -58,12 +58,9 @@ components:
                 - not_enrolled
                 - day_changed
                 - already_claimed
-                - already_watered
-                - no_water
                 - insufficient_flakes
                 - layout_conflict
                 - not_owned
-                - background_locked
                 - invalid_layout
                 - rate_limited
                 - file_too_large
@@ -192,6 +189,7 @@ components:
       properties:
         version: { type: integer, minimum: 0 }
         background: { type: string, enum: [dusk, aurora] }
+        decor: { type: integer, minimum: 0, maximum: 15, description: "Lights 1, presents 2, snowman 4, reindeer 8. Omit to keep the current selection." }
         placements:
           type: array
           maxItems: 20
@@ -199,7 +197,7 @@ components:
           items: { $ref: '#/components/schemas/NewYearPlacement' }
     NewYearState:
       type: object
-      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, history]
+      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, history]
       example:
         season: '2026-12'
         phase: active
@@ -210,11 +208,12 @@ components:
         water: 0
         flakes: 2
         claims: [{ day: '2026-12-01', itemId: ball-red }]
-        wateredDays: ['2026-12-01']
-        growthDays: 1
+        wateredDays: []
+        growthDays: 31
         inventory: [{ itemId: ball-red, qty: 1 }]
-        layout: { version: 0, background: dusk, placements: [] }
-        unlockedBackgrounds: [dusk]
+        layout: { version: 0, background: dusk, placements: [], decor: 1 }
+        unlockedDecor: 1
+        unlockedBackgrounds: [dusk, aurora]
         history: [{ kind: voice, delta: 2, at: '2026-12-01T12:05:00Z' }]
       properties:
         season: { type: string }
@@ -223,7 +222,7 @@ components:
         day: { type: string, format: date, description: Current season-local day. }
         nextDayAt: { type: string, format: date-time, description: UTC instant of the next server midnight. }
         enrolled: { type: boolean }
-        water: { type: integer }
+        water: { type: integer, description: Legacy field. Always zero. }
         flakes: { type: integer }
         claims:
           type: array
@@ -236,8 +235,9 @@ components:
               itemId: { type: string }
         wateredDays:
           type: array
+          description: Legacy field. Always empty.
           items: { type: string, format: date }
-        growthDays: { type: integer, minimum: 0, maximum: 31 }
+        growthDays: { type: integer, minimum: 0, maximum: 31, description: Legacy field. Always 31 to select the full tree. }
         inventory:
           type: array
           description: Ascending by item id.
@@ -251,6 +251,7 @@ components:
         unlockedBackgrounds:
           type: array
           items: { type: string, enum: [dusk, aurora] }
+        unlockedDecor: { type: integer, minimum: 0, maximum: 15, description: Available scene decoration bits. Availability of this field enables decor case draws. }
         history:
           type: array
           maxItems: 20
@@ -292,13 +293,14 @@ components:
           nullable: true
           required: [growthDays, background, placements]
           properties:
-            growthDays: { type: integer, minimum: 0, maximum: 31 }
+            growthDays: { type: integer, minimum: 0, maximum: 31, description: Legacy field. Always 31 to select the full tree. }
             background: { type: string, enum: [dusk, aurora] }
+            decor: { type: integer, minimum: 0, maximum: 15, description: Visible scene decorations. }
             placements:
               type: array
               maxItems: 20
               items: { $ref: '#/components/schemas/NewYearPlacement' }
-      example: { tree: { growthDays: 1, background: dusk, placements: [] } }
+      example: { tree: { growthDays: 31, background: dusk, placements: [], decor: 1 } }
     NewYearCatalog:
       type: object
       description: |
@@ -415,8 +417,7 @@ components:
     NewYearConflict:
       description: |
         The rule refused the request. Codes: `event_closed`, `not_enrolled`,
-        `day_changed`, `already_claimed`, `already_watered`, `no_water`,
-        `insufficient_flakes`, `layout_conflict`, `not_owned`, `background_locked`.
+        `day_changed`, `already_claimed`, `insufficient_flakes`, `layout_conflict`, `not_owned`.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -955,7 +956,7 @@ paths:
   /events/new-year/me/claim:
     post:
       summary: Claim the current day's gift
-      description: The expected day must equal the current season-local day. Awards one water and one catalog item.
+      description: The expected day must equal the current season-local day. Awards one catalog item.
       requestBody:
         required: true
         description: 256 bytes maximum.
@@ -986,8 +987,9 @@ paths:
         '500': { $ref: '#/components/responses/NewYearInternal' }
   /events/new-year/me/water:
     post:
-      summary: Water the tree for the current day
-      description: The expected day must equal the current season-local day. Costs one water and adds one growth day.
+      summary: Refresh state for an older client
+      deprecated: true
+      description: Returns current state for an enrolled player. The expected day must equal the current season-local day during the active phase.
       requestBody:
         required: true
         description: 256 bytes maximum.
@@ -1019,7 +1021,7 @@ paths:
   /events/new-year/me/spins:
     post:
       summary: Open the ornament roulette
-      description: Costs 6 flakes. A successful request ID can be replayed during the event and gallery for the original receipt and fresh state.
+      description: Costs 6 flakes. With includeDecor enabled, rare includes presents, epic includes snowman and legendary includes reindeer. A successful request ID can be replayed during the event and gallery for the original receipt and fresh state.
       requestBody:
         required: true
         description: 256 bytes maximum.
@@ -1034,6 +1036,7 @@ paths:
                   type: string
                   format: uuid
                   pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                includeDecor: { type: boolean, default: false }
       responses:
         '200':
           description: Success

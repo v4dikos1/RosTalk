@@ -58,7 +58,7 @@ describe("GameRoot calendar", () => {
     expect(server.count("PUT", "/me/enrollment")).toBe(1);
   });
 
-  it("sends one claim POST for a double click, shows the item and offers water", async () => {
+  it("sends one claim POST for a double click and shows the item", async () => {
     server.rolls = ["bell-gold"];
     const release = server.hold(/POST \/me\/claim/);
     mount();
@@ -71,11 +71,11 @@ describe("GameRoot calendar", () => {
     expect(server.calls.find((call) => call.path === "/me/claim")?.body).toEqual({ day: "2026-12-03" });
     expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull();
     expect(screen.getByTestId("ny-today")).toHaveTextContent("Golden bell · Rare");
-    expect(screen.getByRole("button", { name: "Water the tree" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
     expect(server.count("POST", "/me/water")).toBe(0);
   });
 
-  it("re-reads after an already_claimed conflict and keeps the water unchanged", async () => {
+  it("re-reads after an already_claimed conflict", async () => {
     mount();
     const claim = await screen.findByRole("button", { name: "Claim ornament" });
     server.state.claims.push({ day: "2026-12-03", itemId: "ball-red" });
@@ -83,39 +83,16 @@ describe("GameRoot calendar", () => {
     expect(await screen.findByTestId("ny-error")).toHaveTextContent("already claimed");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull());
     expect(screen.getByTestId("ny-today")).toHaveTextContent("Red bauble · Common");
-    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
-    expect(server.count("POST", "/me/water")).toBe(0);
   });
 
-  it("waters the tree once and removes the button", async () => {
-    server.state = makeState({ claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 1 });
-    mount();
-    const water = await screen.findByRole("button", { name: "Water the tree" });
-    await userEvent.click(water);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull());
-    expect(server.count("POST", "/me/water")).toBe(1);
-    expect(server.calls.find((call) => call.path === "/me/water")?.body).toEqual({ day: "2026-12-03" });
-    expect(screen.getByTestId("ny-today")).toHaveTextContent("Red bauble · Common");
-  });
-
-  it("never offers water without a supply", async () => {
+  it("ignores an older server's water balance and shows the full tree", async () => {
+    const legacyState = { ...makeState({ claims: [{ day: "2026-12-03", itemId: "ball-red" }] }), water: 2, wateredDays: [], growthDays: 0 };
+    server.state = legacyState;
     mount();
     await screen.findByTestId("ny-today");
+    const scene = screen.getByRole("group", { name: "New Year tree" });
+    expect(scene.querySelector(".ny-tree-image")).toHaveAttribute("src", expect.stringContaining("tree-base.webp"));
     expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
-    expect(server.count("POST", "/me/water")).toBe(0);
-  });
-
-  it("refreshes the day after a rejected watering", async () => {
-    server.state = makeState({ claims: [{ day: "2026-12-03", itemId: "ball-red" }], water: 2 });
-    mount();
-    const user = userEvent.setup();
-    const water = await screen.findByRole("button", { name: "Water the tree" });
-    server.state.day = "2026-12-04";
-    await user.click(water);
-    expect(await screen.findByTestId("ny-error")).toHaveTextContent("new day");
-    await waitFor(() => expect(screen.getByRole("button", { name: "December 4, today" })).toHaveAttribute("aria-current", "date"));
-    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
-    expect(server.count("POST", "/me/water")).toBe(1);
   });
 
   it("is read only in the gallery and a preview before December", async () => {
@@ -123,11 +100,9 @@ describe("GameRoot calendar", () => {
     const view = mount();
     await screen.findByTestId("ny-today");
     expect(screen.queryByRole("button", { name: "Claim ornament" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Water the tree" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^December 2,/ })).toBeNull();
     expect(screen.getByText("December 2, missed")).toBeInTheDocument();
     expect(server.count("PUT", "/me/enrollment")).toBe(0);
-    expect(server.count("POST", "/me/water")).toBe(0);
     view.unmount();
     server = new FakeServer(makeState({ phase: "upcoming", day: "", enrolled: false }));
     vi.stubGlobal("fetch", server.fetch);

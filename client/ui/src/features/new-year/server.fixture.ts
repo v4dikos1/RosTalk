@@ -1,12 +1,12 @@
-import type { GameState, Placement, PublicTree } from "./api";
+import { DEFAULT_DECOR, SCENE_DECOR, SCENE_REWARDS, type GameState, type Placement, type PublicTree } from "./api";
 
 export const PROXY = { baseUrl: "http://127.0.0.1:9", token: "tok" };
 
 export function makeState(patch: Partial<GameState> = {}): GameState {
   return {
     season: "2026-12", phase: "active", zone: "UTC", day: "2026-12-03", nextDayAt: "2026-12-04T00:00:00Z",
-    enrolled: true, water: 0, flakes: 0, claims: [], wateredDays: [], growthDays: 0, inventory: [],
-    layout: { version: 0, background: "dusk", placements: [] }, unlockedBackgrounds: ["dusk"], history: [],
+    enrolled: true, flakes: 0, claims: [], inventory: [],
+    layout: { version: 0, background: "dusk", placements: [] }, unlockedBackgrounds: ["dusk", "aurora"], history: [],
     ...patch,
   };
 }
@@ -91,19 +91,8 @@ export class FakeServer {
       if (s.claims.some((claim) => claim.day === s.day)) return this.error(409, "already_claimed");
       const itemId = this.rolls.shift() ?? "ball-red";
       s.claims.push({ day: s.day, itemId });
-      s.water += 1;
       this.own(itemId);
       return this.json(200, { itemId, state: s });
-    }
-    if (method === "POST" && path === "/me/water") {
-      if (s.phase !== "active") return this.error(409, "event_closed");
-      if (input.day !== s.day) return this.error(409, "day_changed");
-      if (s.wateredDays.includes(s.day)) return this.error(409, "already_watered");
-      if (s.water < 1) return this.error(409, "no_water");
-      s.water -= 1;
-      s.wateredDays.push(s.day);
-      s.growthDays += 1;
-      return this.json(200, s);
     }
     if (method === "POST" && path === "/me/spins") {
       const requestId = String(input.requestId);
@@ -112,10 +101,14 @@ export class FakeServer {
       if (s.phase !== "active") return this.error(409, "event_closed");
       if (s.flakes < 6) return this.error(409, "insufficient_flakes");
       const itemId = this.rolls.shift() ?? "ball-gold";
-      const duplicate = s.inventory.some((entry) => entry.itemId === itemId);
+      const reward = SCENE_REWARDS.find((entry) => entry.id === itemId);
+      if (reward && (input.includeDecor !== true || s.unlockedDecor === undefined)) return this.error(400, "invalid_request");
+      const unlocked = s.unlockedDecor ?? DEFAULT_DECOR;
+      const duplicate = reward ? Boolean(unlocked & SCENE_DECOR[reward.decor]) : s.inventory.some((entry) => entry.itemId === itemId);
       const refund = duplicate ? 2 : 0;
       s.flakes -= 6 - refund;
-      if (!duplicate) this.own(itemId);
+      if (!duplicate && reward) s.unlockedDecor = unlocked | SCENE_DECOR[reward.decor];
+      else if (!duplicate) this.own(itemId);
       s.history.unshift({ kind: "spin", delta: -6, at: "2026-12-03T10:00:00Z" });
       if (duplicate) s.history.unshift({ kind: "duplicate", delta: 2, at: "2026-12-03T10:00:00Z" });
       const receipt = { requestId, itemId, duplicate, refund, cost: 6 };
@@ -123,7 +116,7 @@ export class FakeServer {
       return this.json(200, { receipt, state: s });
     }
     if (method === "PUT" && path === "/me/layout") {
-      const layout = input as { version: number; background: "dusk" | "aurora"; placements: Placement[] };
+      const layout = input as { version: number; background: "dusk" | "aurora"; placements: Placement[]; decor?: number };
       if (layout.version !== s.layout.version) return this.error(409, "layout_conflict");
       if (layout.placements.length > 20) return this.error(400, "invalid_layout");
       if (layout.background === "aurora" && !s.unlockedBackgrounds.includes("aurora")) return this.error(409, "background_locked");
@@ -131,8 +124,10 @@ export class FakeServer {
         if (layout.placements.filter((p) => p.itemId === entry.itemId).length > entry.qty) return this.error(409, "not_owned");
       }
       if (layout.placements.some((p) => !s.inventory.some((e) => e.itemId === p.itemId))) return this.error(409, "not_owned");
-      const same = JSON.stringify(layout.placements) === JSON.stringify(s.layout.placements) && layout.background === s.layout.background;
-      s.layout = { version: same ? s.layout.version : s.layout.version + 1, background: layout.background, placements: layout.placements };
+      const decor = layout.decor ?? s.layout.decor;
+      if (decor !== undefined && (decor & ~(s.unlockedDecor ?? DEFAULT_DECOR))) return this.error(409, "not_owned");
+      const same = JSON.stringify(layout.placements) === JSON.stringify(s.layout.placements) && layout.background === s.layout.background && decor === s.layout.decor;
+      s.layout = { version: same ? s.layout.version : s.layout.version + 1, background: layout.background, placements: layout.placements, decor };
       return this.json(200, s);
     }
     const tree = /^\/trees\/(\d+)$/.exec(path);

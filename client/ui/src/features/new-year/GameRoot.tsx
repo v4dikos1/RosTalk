@@ -1,18 +1,20 @@
-import { Droplet, RefreshCw, Snowflake } from "lucide-react";
+import { CalendarDays, Layers, RefreshCw, Snowflake, Wind } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { ChatProxyView } from "@/core/api";
-import { createGameApi, errorKey, type GameState, type GameTarget } from "./api";
+import { createGameApi, errorKey, MAX_PLACEMENTS, type GameState, type GameTarget } from "./api";
 import { Calendar, formatDay, formatMoment, HISTORY_KINDS } from "./Calendar";
+import { Collection } from "./Collection";
 import { Roulette } from "./Roulette";
 import { TreeEditor } from "./TreeEditor";
 import { TreeViewer } from "./TreeViewer";
 import { GAME_NS } from "./locales/game";
 import type { ArtLocale } from "./locales/art";
 import { createGameStore, scopeKey, type GameStore } from "./store";
+import { openPlacement } from "./placement";
 import "./game.css";
 
 export interface GameRootProps {
@@ -23,7 +25,7 @@ export interface GameRootProps {
   onClose: () => void;
 }
 
-type CardId = "calendar" | "reel";
+type CardId = "calendar" | "collection" | "reel";
 
 function Skeleton() {
   return <div className="ny-skeleton" aria-hidden="true"><span /><span /><span /></div>;
@@ -49,9 +51,17 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
   const { t } = useTranslation(GAME_NS);
   const s = useStore(store);
   const [card, setCard] = useState<CardId>("calendar");
+  const [motion, setMotion] = useState(true);
+  const [hidden, setHidden] = useState(() => document.hidden);
   const self = target.kind === "self";
   const shell = useRef<HTMLDivElement>(null);
   const handedFocus = useRef(false);
+
+  useEffect(() => {
+    const visibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }, []);
 
   useEffect(() => {
     if (!self) return;
@@ -82,12 +92,16 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
     ? s.state ? (s.state.phase === "active" ? formatDay(s.state.day, locale) : t(`phase.${s.state.phase}`)) : t("description")
     : t("descriptionPeer");
   const toggleCard = () => setCard((current) => current === "reel" ? "calendar" : "reel");
-  const game = s.state;
-  const claimedToday = game !== null && game.claims.some((claim) => claim.day === game.day);
-  const wateredToday = game !== null && game.wateredDays.includes(game.day);
-  const canWater = self && game !== null && game.phase === "active" && game.enrolled && claimedToday && !wateredToday && game.water >= 1;
+  const currentLayout = s.state ? s.draft ?? { ...s.state.layout, baseVersion: s.state.layout.version } : null;
+  const available = (id: string) => currentLayout !== null && currentLayout.placements.length < MAX_PLACEMENTS &&
+    (s.state?.inventory.find(({ itemId }) => itemId === id)?.qty ?? 0) > currentLayout.placements.filter(({ itemId }) => itemId === id).length;
+  const hang = (id: string) => {
+    if (!currentLayout || s.busy || s.state?.phase !== "active" || !available(id)) return;
+    const point = openPlacement(currentLayout.placements);
+    s.setDraft({ ...currentLayout, placements: [...currentLayout.placements, { itemId: id, ...point, scale: 100, rotation: 0 }] });
+  };
 
-  return <div className="ny-shell" ref={shell} tabIndex={-1}>
+  return <div className="ny-shell" ref={shell} tabIndex={-1} data-motion-off={!motion || undefined} data-hidden={hidden || undefined}>
     <header className="ny-top">
       <span className="ny-event-mark" aria-hidden="true"><Snowflake size={16} /></span>
       <div className="ny-titles">
@@ -98,6 +112,9 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
         {self && s.state && <Button variant="ghost" className="ny-flake" aria-pressed={card === "reel"} aria-label={t("flakes.label", { count: s.state.flakes })} title={t("reel.title")} onClick={toggleCard}>
           <Snowflake size={14} aria-hidden="true" /><span>{s.state.flakes}</span>
         </Button>}
+        <Button variant="ghost" size="icon" className="ny-motion" aria-label={t("decor.motion")} title={t("decor.motion")} aria-pressed={motion} onClick={() => setMotion(!motion)}>
+          <Wind size={16} aria-hidden="true" />
+        </Button>
         <Button variant="ghost" size="icon" className="ny-refresh" aria-label={t("refresh")} title={t("refresh")} disabled={s.loading || s.busy !== null} onClick={reload}>
           <RefreshCw className={s.loading ? "animate-spin" : undefined} size={16} aria-hidden="true" />
         </Button>
@@ -125,25 +142,32 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
             : <>
               <TreeEditor state={s.state} draft={s.draft} busy={s.busy !== null} conflict={s.conflict}
                 error={s.error?.op === "layout" ? errorText : ""} locale={locale}
-                sceneActions={canWater ? <Button variant="secondary" size="sm" className="ny-water" disabled={s.busy !== null} onClick={() => void s.water()}>
-                  <Droplet size={16} aria-hidden="true" />{s.busy === "water" ? t("tree.watering") : t("tree.waterAction")}
-                </Button> : undefined}
                 onDraft={s.setDraft} onSave={() => void s.saveLayout()} onReload={s.reloadLayout} onReapply={s.reapplyDraft} />
-              {card === "reel"
-                ? <aside className="ny-card ny-card-reel" aria-labelledby="ny-flakes-title">
-                  <div className="ny-flakes-head">
-                    <header className="ny-card-h">
-                      <h3 id="ny-flakes-title">{t("reel.title")}</h3>
-                      <span className="ny-flakes-balance"><Snowflake size={14} aria-hidden="true" /><strong>{s.state.flakes}</strong></span>
-                    </header>
-                    <p className="ny-reel-source">{t("reel.source")}</p>
-                  </div>
-                  <Roulette balance={s.state.flakes} busy={s.busy !== null || (s.state.phase !== "active" && !s.retryId)} retry={!!s.retryId}
-                    receipt={s.receipt} error={s.error?.op === "spin" ? errorText : ""} onOpen={() => void s.spin()} />
-                  <FlakeJournal state={s.state} locale={locale} />
-                </aside>
-                : <Calendar state={s.state} busy={s.busy} locale={locale} lastClaim={s.lastClaim}
-                  onClaim={() => void s.claim()} />}
+              <div className="ny-sidebar">
+                <nav className="ny-panel-nav" aria-label={t("collection.views")}>
+                  <Button variant="secondary" size="sm" aria-pressed={card === "calendar"} onClick={() => setCard("calendar")}><CalendarDays size={16} aria-hidden="true" />{t("calendar.title")}</Button>
+                  <Button variant="secondary" size="sm" aria-pressed={card === "collection"} onClick={() => setCard("collection")}><Layers size={16} aria-hidden="true" />{t("collection.title")}</Button>
+                </nav>
+                {card === "reel"
+                  ? <aside className="ny-card ny-card-reel" aria-labelledby="ny-flakes-title">
+                    <div className="ny-flakes-head">
+                      <header className="ny-card-h">
+                        <h3 id="ny-flakes-title">{t("reel.title")}</h3>
+                        <span className="ny-flakes-balance"><Snowflake size={14} aria-hidden="true" /><strong>{s.state.flakes}</strong></span>
+                      </header>
+                      <p className="ny-reel-source">{t("reel.source")}</p>
+                    </div>
+                    <Roulette balance={s.state.flakes} busy={s.busy !== null || (s.state.phase !== "active" && !s.retryId)} retry={!!s.retryId}
+                      receipt={s.receipt} includeDecor={s.state.unlockedDecor !== undefined} error={s.error?.op === "spin" ? errorText : ""} onOpen={() => void s.spin()} />
+                    <FlakeJournal state={s.state} locale={locale} />
+                  </aside>
+                  : card === "collection"
+                    ? <Collection state={s.state} decor={currentLayout?.decor ?? s.state.layout.decor} locale={locale} busy={s.busy !== null}
+                      onDecor={(decor) => { if (currentLayout) s.setDraft({ ...currentLayout, decor }); }}
+                      onHang={hang} available={available} />
+                    : <Calendar state={s.state} busy={s.busy} locale={locale} lastClaim={s.lastClaim}
+                      onClaim={() => void s.claim()} />}
+              </div>
             </>
           : self ? <Skeleton />
             : <div className="ny-board ny-board-peer">

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
-type FixtureWindow = Window & { nyFixture: { mount: (options: object) => Promise<void> } };
+type FixtureWindow = Window & { nyFixture: { mount: (options: object) => Promise<void>; server: { rolls: string[] } } };
 test.beforeAll(async () => { server = await createServer({ configFile: "vite.config.ts", server: { host: "127.0.0.1", port: 1431, strictPort: true } }); await server.listen(); });
 test.afterAll(async () => { await server.close(); });
 test("keyboard placement and public tree", async ({ page }, testInfo) => {
@@ -70,4 +70,47 @@ test("reel reveals the receipt", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Open for 6 snowflakes" }).click();
   await expect(page.getByText(/You received:/)).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("reel.png"), animations: "disabled" });
+});
+
+test("the collection hangs owned ornaments and unlocks scene decorations from the reel", async ({ page }, testInfo) => {
+  await page.goto("http://127.0.0.1:1431/");
+  await page.evaluate(() => { document.body.innerHTML = ""; });
+  await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
+  await page.waitForFunction(() => "nyFixture" in window);
+  await page.evaluate(async () => {
+    const fixture = (window as unknown as FixtureWindow).nyFixture;
+    await fixture.mount({ state: {
+      inventory: [{ itemId: "ball-red", qty: 1 }], flakes: 6, unlockedDecor: 1,
+      layout: { version: 0, background: "aurora", placements: [], decor: 1 },
+    } });
+    fixture.server.rolls.push("scene-snowman");
+  });
+  await page.getByRole("button", { name: "Collection" }).click();
+  await expect(page.locator(".ny-collection-tile")).toHaveCount(19);
+  await page.getByRole("button", { name: "Legendary", exact: true }).click();
+  await expect(page.locator(".ny-collection-tile")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Hang on tree" })).toHaveCount(0);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.locator(".ny-collection-tile").filter({ hasText: "Red bauble" }).click();
+  await page.getByRole("button", { name: "Hang on tree" }).click();
+  await expect(page.locator(".ny-placement")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Hang on tree" })).toBeDisabled();
+  await page.getByText("Scene decorations", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Snowman", exact: true })).toBeDisabled();
+  await expect(page.locator(".ny-snowman")).toHaveCount(0);
+  await page.getByRole("button", { name: "Snowflakes: 6" }).click();
+  await page.getByRole("button", { name: "Open for 6 snowflakes" }).click();
+  await expect(page.locator(".ny-reel-result")).toContainText("Snowman");
+  await page.getByRole("button", { name: "Collection" }).click();
+  await page.locator(".ny-collection-tile").filter({ hasText: "Snowman" }).click();
+  await page.getByRole("button", { name: "Place on scene" }).click();
+  await expect(page.locator(".ny-snowman")).toHaveCount(1);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".ny-snowman")).toHaveCount(1);
+  await expect(page.locator(".ny-placement")).toHaveCount(1);
+  await page.getByRole("button", { name: "Scene motion" }).click();
+  await expect(page.locator(".ny-snow")).toHaveCSS("animation-name", "none");
+  await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("aurora-collection.png"), animations: "disabled" });
 });

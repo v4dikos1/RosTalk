@@ -38,7 +38,7 @@ const (
 	nyMe
 	nyEnroll
 	nyClaim
-	nyWater
+	nyLegacyWater
 	nySpin
 	nyLayout
 	nyTree
@@ -51,12 +51,9 @@ var newYearMessages = map[string]string{
 	"not_enrolled":        "join the New Year event first",
 	"day_changed":         "the event day has changed",
 	"already_claimed":     "today's gift is already claimed",
-	"already_watered":     "the tree is already watered today",
-	"no_water":            "there is no water left",
 	"insufficient_flakes": "not enough snowflakes",
 	"layout_conflict":     "the tree layout changed elsewhere",
 	"not_owned":           "an ornament is not in the inventory",
-	"background_locked":   "the background is still locked",
 	"invalid_request":     "the request is not valid",
 	"invalid_layout":      "the tree layout is not valid",
 }
@@ -95,7 +92,7 @@ func matchNewYear(r *http.Request) (newYearRoute, int64, bool) {
 	case suffix == "/me/claim" && r.Method == http.MethodPost:
 		return nyClaim, 0, true
 	case suffix == "/me/water" && r.Method == http.MethodPost:
-		return nyWater, 0, true
+		return nyLegacyWater, 0, true
 	case suffix == "/me/spins" && r.Method == http.MethodPost:
 		return nySpin, 0, true
 	case suffix == "/me/layout" && r.Method == http.MethodPut:
@@ -165,7 +162,7 @@ func (s *Server) serveNewYearMutation(w http.ResponseWriter, r *http.Request, ro
 		}
 		state, err := s.newYear.Enroll(ctx, user)
 		s.writeNewYear(w, state, err)
-	case nyClaim, nyWater:
+	case nyClaim, nyLegacyWater:
 		var body *struct {
 			Day *string `json:"day"`
 		}
@@ -176,8 +173,8 @@ func (s *Server) serveNewYearMutation(w http.ResponseWriter, r *http.Request, ro
 			writeNewYearError(w, newyear.ErrInvalidRequest)
 			return
 		}
-		if route == nyWater {
-			state, err := s.newYear.Water(ctx, user, *body.Day)
+		if route == nyLegacyWater {
+			state, err := s.newYear.LegacyWater(ctx, user, *body.Day)
 			s.writeNewYear(w, state, err)
 			return
 		}
@@ -185,7 +182,8 @@ func (s *Server) serveNewYearMutation(w http.ResponseWriter, r *http.Request, ro
 		s.writeNewYear(w, claim, err)
 	case nySpin:
 		var body *struct {
-			RequestID *string `json:"requestId"`
+			RequestID    *string `json:"requestId"`
+			IncludeDecor bool    `json:"includeDecor"`
 		}
 		if !decodeNewYear(w, r, newYearSmallBody, &body) {
 			return
@@ -194,7 +192,7 @@ func (s *Server) serveNewYearMutation(w http.ResponseWriter, r *http.Request, ro
 			writeNewYearError(w, newyear.ErrInvalidRequest)
 			return
 		}
-		spin, err := s.newYear.Spin(ctx, user, *body.RequestID)
+		spin, err := s.newYear.Spin(ctx, user, *body.RequestID, body.IncludeDecor)
 		s.writeNewYear(w, spin, err)
 	case nyLayout:
 		layout, ok := decodeNewYearLayout(w, r)
@@ -219,6 +217,7 @@ func decodeNewYearLayout(w http.ResponseWriter, r *http.Request) (newyear.Layout
 		Version    *int64                  `json:"version"`
 		Background *string                 `json:"background"`
 		Placements *[]newYearPlacementBody `json:"placements"`
+		Decor      *int64                  `json:"decor"`
 	}
 	if !decodeNewYear(w, r, newYearLayoutBody, &body) {
 		return newyear.Layout{}, false
@@ -227,7 +226,7 @@ func decodeNewYearLayout(w http.ResponseWriter, r *http.Request) (newyear.Layout
 		writeNewYearError(w, newyear.ErrInvalidRequest)
 		return newyear.Layout{}, false
 	}
-	layout := newyear.Layout{Version: *body.Version, Background: *body.Background, Placements: []newyear.Placement{}}
+	layout := newyear.Layout{Version: *body.Version, Background: *body.Background, Placements: []newyear.Placement{}, Decor: body.Decor}
 	for _, p := range *body.Placements {
 		if p.ItemID == nil || p.X == nil || p.Y == nil || p.Scale == nil || p.Rotation == nil {
 			writeNewYearError(w, newyear.ErrInvalidRequest)

@@ -5,31 +5,28 @@ let server: ViteDevServer;
 type FixtureWindow = Window & { nyFixture: { mount: (options: object) => Promise<void> } };
 test.beforeAll(async () => { server = await createServer({ configFile: "vite.config.ts", server: { host: "127.0.0.1", port: 1434, strictPort: true } }); await server.listen(); });
 test.afterAll(async () => { await server.close(); });
-test("ornaments remain bounded and individually selectable as the tree grows", async ({ page }, info) => {
+test("ornaments remain bounded and individually selectable on the full tree", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("http://127.0.0.1:1434/");
   await page.evaluate(() => { document.body.innerHTML = ""; });
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
-  for (const growthDays of [0, 1, 8, 16, 24, 31]) {
-    await page.evaluate((days) => (window as unknown as FixtureWindow).nyFixture.mount({ state: { growthDays: days, inventory: [{ itemId: "ball-red", qty: 1 }, { itemId: "ball-blue", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 460, y: 600, scale: 100, rotation: 45 }, { itemId: "ball-blue", x: 540, y: 600, scale: 140, rotation: -45 }] } } }), growthDays);
-    const stage = growthDays === 31 ? "tree-base" : `stage-${growthDays === 0 ? 0 : growthDays === 1 ? 1 : growthDays === 8 ? 2 : growthDays === 16 ? 3 : 4}`;
-    await expect(page.locator(".ny-tree-image")).toHaveAttribute("src", new RegExp(`${stage}.*\\.webp`));
-    const crown = page.locator(".ny-crown");
-    const ornaments = page.locator("button.ny-placement");
-    await expect(ornaments).toHaveCount(2);
-    const crownBox = await crown.boundingBox();
-    for (const [index, box] of (await ornaments.evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return { width: r.width, height: r.height }; }))).entries()) {
-      const max = index === 0 ? 0.092 : 0.092 * 1.4;
-      expect(box.width / crownBox!.width).toBeLessThanOrEqual(max);
-      expect(box.height / crownBox!.height).toBeLessThanOrEqual(max);
-    }
-    await ornaments.nth(0).click();
-    await expect(page.getByRole("spinbutton", { name: "Rotation" })).toHaveValue("45");
-    await ornaments.nth(1).click();
-    await expect(page.getByRole("spinbutton", { name: "Rotation" })).toHaveValue("-45");
-    await page.getByTestId("new-year-game").screenshot({ path: info.outputPath(`scene-${growthDays}.png`), animations: "disabled" });
+  await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { inventory: [{ itemId: "ball-red", qty: 1 }, { itemId: "ball-blue", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 460, y: 600, scale: 100, rotation: 45 }, { itemId: "ball-blue", x: 540, y: 600, scale: 140, rotation: -45 }] } } }));
+  await expect(page.locator(".ny-tree-image")).toHaveAttribute("src", /tree-base.*\.webp/);
+  const crown = page.locator(".ny-crown");
+  const ornaments = page.locator("button.ny-placement");
+  await expect(ornaments).toHaveCount(2);
+  const crownBox = await crown.boundingBox();
+  for (const [index, box] of (await ornaments.evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return { width: r.width, height: r.height }; }))).entries()) {
+    const max = index === 0 ? 0.092 : 0.092 * 1.4;
+    expect(box.width / crownBox!.width).toBeLessThanOrEqual(max);
+    expect(box.height / crownBox!.height).toBeLessThanOrEqual(max);
   }
+  await ornaments.nth(0).click();
+  await expect(page.getByRole("spinbutton", { name: "Rotation" })).toHaveValue("45");
+  await ornaments.nth(1).click();
+  await expect(page.getByRole("spinbutton", { name: "Rotation" })).toHaveValue("-45");
+  await page.getByTestId("new-year-game").screenshot({ path: info.outputPath("scene-placements.png"), animations: "disabled" });
 });
 
 test("the tree fills the scene and an ornament is at least 20 CSS px", async ({ page }, info) => {
@@ -38,12 +35,12 @@ test("the tree fills the scene and an ornament is at least 20 CSS px", async ({ 
   await page.evaluate(() => { document.body.innerHTML = ""; });
   await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
   await page.waitForFunction(() => "nyFixture" in window);
-  await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { growthDays: 31, inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } }));
+  await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } }));
   const scene = (await page.locator(".ny-scene").boundingBox())!;
   const tree = (await page.locator(".ny-tree-box").boundingBox())!;
   const dialog = (await page.getByTestId("new-year-game").boundingBox())!;
-  expect(tree.height / scene.height).toBeGreaterThanOrEqual(0.88);
-  expect(tree.width / tree.height).toBeCloseTo(2 / 3, 1);
+  expect(tree.height / scene.height).toBeCloseTo(0.83, 2);
+  expect(tree.width / tree.height).toBeCloseTo(880 / 1178, 2);
   expect(scene.width).toBeCloseTo(dialog.width - 2 - 304, 0);
   expect(scene.height).toBeCloseTo(dialog.height - 2 - 56 - 64, 0);
   const ornament = (await page.locator(".ny-crown button.ny-placement").boundingBox())!;
@@ -72,7 +69,7 @@ for (const { window: [width, height], scale } of scaledWindows) {
       await page.evaluate(() => { document.body.innerHTML = ""; });
       await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
       await page.waitForFunction(() => "nyFixture" in window);
-      await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { growthDays: 31, inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } }));
+      await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 0, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } }));
       const ornament = (await page.locator(".ny-crown button.ny-placement").boundingBox())!;
       expect(ornament.width).toBeGreaterThanOrEqual(20);
       expect(ornament.height).toBeGreaterThanOrEqual(20);

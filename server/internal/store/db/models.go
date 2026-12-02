@@ -154,6 +154,7 @@ type NyPlayer struct {
 	Background    string
 	LayoutVersion int64
 	LastChatMs    sql.NullInt64
+	Decor         int64
 }
 
 type NySeason struct {

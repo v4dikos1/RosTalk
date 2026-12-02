@@ -9,7 +9,6 @@ const URL = "http://127.0.0.1:1435/";
 type FixtureWindow = Window & { nyFixture: { mount: (options?: object) => Promise<void> } };
 
 const state = {
-  growthDays: 31,
   flakes: 12,
   inventory: [{ itemId: "ball-red", qty: 3 }],
   unlockedBackgrounds: ["dusk", "aurora"],
@@ -87,7 +86,8 @@ for (const { window: [width, height], scale } of matrix) {
           expect(box.y + box.height).toBeLessThanOrEqual(dialog.y + dialog.height + 0.5);
         }
         const tree = (await page.locator(".ny-tree-box").boundingBox())!;
-        expect(tree.height / scene.height).toBeGreaterThanOrEqual(0.88);
+        expect(tree.height / scene.height).toBeGreaterThanOrEqual(0.81);
+        expect(tree.height / scene.height).toBeLessThanOrEqual(0.85);
       } else {
         expect(shelf.y).toBeGreaterThanOrEqual(scene.y + scene.height - 0.5);
         expect(panel.y).toBeGreaterThanOrEqual(shelf.y + shelf.height - 0.5);
@@ -130,7 +130,7 @@ for (const { window: [width, height], scale } of matrix) {
 
 test("zoom, pan, placement and hit testing at 1280x800", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page, { state: { growthDays: 31, inventory: [{ itemId: "ball-red", qty: 4 }], layout: { version: 1, background: "dusk", placements: [] } } });
+  await open(page, { state: { inventory: [{ itemId: "ball-red", qty: 4 }], layout: { version: 1, background: "dusk", placements: [] } } });
   const scene = page.locator(".ny-scene");
   const crown = page.locator(".ny-crown");
   const box = (await scene.boundingBox())!;
@@ -202,7 +202,7 @@ test("zoom, pan, placement and hit testing at 1280x800", async ({ page }) => {
 
 test("keys and the wheel zoom around the cursor", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page, { state: { growthDays: 31 } });
+  await open(page);
   const scene = page.locator(".ny-scene");
   const box = (await scene.boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
@@ -233,7 +233,7 @@ test("keys and the wheel zoom around the cursor", async ({ page }) => {
 
 test("a wheel burst steps one level while deliberate notches step each time", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page, { state: { growthDays: 31 } });
+  await open(page);
   const scene = page.locator(".ny-scene");
   const box = (await scene.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -262,7 +262,7 @@ test("a wheel burst steps one level while deliberate notches step each time", as
 
 test("arrow keys pan the focused scene and stop at the edges", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page, { state: { growthDays: 31 } });
+  await open(page);
   const scene = page.locator(".ny-scene");
   const box = (await scene.boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.06);
@@ -308,7 +308,7 @@ test("arrow keys pan the focused scene and stop at the edges", async ({ page }) 
 
 test("an arrow key moves the focused ornament and leaves the camera alone", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page, { state: { growthDays: 31, inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 1, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } });
+  await open(page, { state: { inventory: [{ itemId: "ball-red", qty: 1 }], layout: { version: 1, background: "dusk", placements: [{ itemId: "ball-red", x: 500, y: 600, scale: 100, rotation: 0 }] } } });
   const scene = page.locator(".ny-scene");
   const ornament = page.locator("button.ny-placement").first();
   // Two zoom steps keep the camera away from its edges, where a pan would show.

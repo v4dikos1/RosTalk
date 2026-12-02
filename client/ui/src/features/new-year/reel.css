@@ -47,9 +47,8 @@
   gap: 8px;
   margin-left: -476px;
 }
-.new-year-game .ny-reel-reveal { animation: ny-reel-reveal 150ms ease-out; }
-@keyframes ny-reel-reveal { from { transform: translateX(72px); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .new-year-game .ny-reel-reveal { animation: none; } }
+.new-year-game .ny-reel-reveal { animation: ny-reel-reveal 1100ms cubic-bezier(.15, .55, .15, 1); }
+@keyframes ny-reel-reveal { from { transform: translateX(280px); } to { transform: none; } }
 .new-year-game .ny-reel-card {
   width: 56px;
   height: 56px;
@@ -72,7 +71,18 @@
 }
 .new-year-game .ny-reel-result p { margin: 0; }
 .new-year-game .ny-reel-result .ny-rarity-text { color: var(--muted-foreground); }
+.new-year-game .ny-reel-result[data-rarity="legendary"] { border-color: #e6b866; background: #302214; color: #ffe7b5; }
 .new-year-game .ny-result-art { width: 48px; height: 48px; flex: none; }
+.new-year-game .ny-reel-result[data-rarity="legendary"] .ny-result-reveal { animation: ny-legendary-reveal 850ms ease-out; }
+@keyframes ny-legendary-reveal {
+  from { transform: scale(.78); opacity: .55; }
+  35% { transform: scale(1.12); opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+.new-year-game .ny-shell:is([data-hidden], [data-motion-off]) :is(.ny-reel-reveal, .ny-result-reveal) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .new-year-game .ny-reel-reveal, .new-year-game .ny-reel-result[data-rarity="legendary"] .ny-result-reveal { animation: none; }
+}
 .new-year-game .ny-reel-actions { display: grid; gap: 8px; }
 .new-year-game .ny-reel-actions > button { width: 100%; }
 

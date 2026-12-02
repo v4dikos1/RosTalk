@@ -54,7 +54,6 @@
 }
 .new-year-game .ny-shelf-empty { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
 
-.new-year-game .ny-scene-actions { position: absolute; z-index: 6; left: 16px; bottom: 16px; display: flex; gap: 8px; }
 
 .new-year-game .ny-inspect {
   position: absolute;

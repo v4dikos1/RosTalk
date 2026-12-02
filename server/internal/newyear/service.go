@@ -12,6 +12,7 @@ import (
 )
 
 const dayFormat = "2006-01-02"
+const fullTreeGrowthDays = 31 // Selects the full tree in older clients.
 
 type Config struct {
 	Zone     string
@@ -63,8 +64,7 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
 		s.zone = zone
 		s.start = time.Date(2026, 12, 1, 0, 0, 0, 0, zone)
 		s.end = s.start.AddDate(0, 1, 0)
-		// The tree stays viewable until January 15 inclusive; watering itself
-		// stops at the end of December because mutations require the active phase.
+		// The tree stays viewable until January 15 inclusive.
 		s.galleryEnd = s.end.AddDate(0, 0, 15)
 		s.expiry = s.end.AddDate(0, 1, 0)
 		now := s.now()
@@ -153,12 +153,15 @@ func (s *Service) snapshot(ctx context.Context, q *db.Queries, user int64, now t
 	}
 	local := now.In(s.zone)
 	y, m, d := local.Date()
+	decor := int64(defaultDecor)
 	result := State{
 		Season: Season, Phase: phase, Zone: s.Zone(), Day: local.Format(dayFormat),
 		NextDayAt: time.Date(y, m, d+1, 0, 0, 0, 0, s.zone).UTC().Format(time.RFC3339),
 		Claims:    []Claim{}, WateredDays: []string{}, Inventory: []Item{}, History: []Change{},
-		Layout:              Layout{Background: "dusk", Placements: []Placement{}},
-		UnlockedBackgrounds: []string{"dusk"},
+		GrowthDays:          fullTreeGrowthDays,
+		Layout:              Layout{Background: "dusk", Placements: []Placement{}, Decor: &decor},
+		UnlockedBackgrounds: []string{"dusk", "aurora"},
+		UnlockedDecor:       defaultDecor,
 	}
 	player, err := q.GetNYPlayer(ctx, db.GetNYPlayerParams{Season: Season, UserID: user})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -167,35 +170,30 @@ func (s *Service) snapshot(ctx context.Context, q *db.Queries, user int64, now t
 	if err != nil {
 		return State{}, err
 	}
-	result.Enrolled, result.Water, result.Flakes = true, player.Water, player.Flakes
-	days, err := q.ListNYDays(ctx, db.ListNYDaysParams{Season: Season, UserID: user})
+	result.Enrolled, result.Flakes = true, player.Flakes
+	days, err := q.ListNYClaims(ctx, db.ListNYClaimsParams{Season: Season, UserID: user})
 	if err != nil {
 		return State{}, err
 	}
 	for _, day := range days {
-		if day.ClaimedItem.Valid {
-			result.Claims = append(result.Claims, Claim{Day: day.Day, ItemID: day.ClaimedItem.String})
-		}
-		if day.Watered != 0 {
-			result.WateredDays = append(result.WateredDays, day.Day)
-		}
-	}
-	result.GrowthDays = int64(len(result.WateredDays))
-	if result.GrowthDays >= 8 {
-		result.UnlockedBackgrounds = append(result.UnlockedBackgrounds, "aurora")
+		result.Claims = append(result.Claims, Claim{Day: day.Day, ItemID: day.ClaimedItem.String})
 	}
 	inventory, err := q.ListNYInventory(ctx, db.ListNYInventoryParams{Season: Season, UserID: user})
 	if err != nil {
 		return State{}, err
 	}
 	for _, item := range inventory {
+		if bit := decorBit(item.Item); bit != 0 {
+			result.UnlockedDecor |= bit
+			continue
+		}
 		result.Inventory = append(result.Inventory, Item{ItemID: item.Item, Qty: item.Qty})
 	}
 	placements, err := listPlacements(ctx, q, user)
 	if err != nil {
 		return State{}, err
 	}
-	result.Layout = Layout{Version: player.LayoutVersion, Background: player.Background, Placements: placements}
+	result.Layout = Layout{Version: player.LayoutVersion, Background: player.Background, Placements: placements, Decor: &player.Decor}
 	history, err := q.ListNYLedger(ctx, db.ListNYLedgerParams{Season: Season, UserID: user})
 	if err != nil {
 		return State{}, err
@@ -220,15 +218,11 @@ func (s *Service) Tree(ctx context.Context, target int64) (result TreeResponse, 
 		if err != nil {
 			return err
 		}
-		growth, err := q.CountNYWateredDays(ctx, db.CountNYWateredDaysParams{Season: Season, UserID: target})
-		if err != nil {
-			return err
-		}
 		placements, err := listPlacements(ctx, q, target)
 		if err != nil {
 			return err
 		}
-		result.Tree = &Tree{GrowthDays: growth, Background: player.Background, Placements: placements}
+		result.Tree = &Tree{GrowthDays: fullTreeGrowthDays, Background: player.Background, Placements: placements, Decor: player.Decor}
 		return nil
 	})
 	return result, eventError("read tree", err)

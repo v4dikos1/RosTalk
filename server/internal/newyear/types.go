@@ -1,10 +1,12 @@
 package newyear
 
 const (
-	Season     = "2026-12"
-	APIVersion = 1
-	SpinCost   = 6
-	SpinRefund = 2
+	Season       = "2026-12"
+	APIVersion   = 1
+	SpinCost     = 6
+	SpinRefund   = 2
+	defaultDecor = 1
+	allDecor     = 15
 )
 
 type Phase string
@@ -25,14 +27,11 @@ const (
 	ErrNotEnrolled        RuleError = "not_enrolled"
 	ErrDayChanged         RuleError = "day_changed"
 	ErrAlreadyClaimed     RuleError = "already_claimed"
-	ErrAlreadyWatered     RuleError = "already_watered"
-	ErrNoWater            RuleError = "no_water"
 	ErrInsufficientFlakes RuleError = "insufficient_flakes"
 	ErrLayoutConflict     RuleError = "layout_conflict"
 	ErrInvalidRequest     RuleError = "invalid_request"
 	ErrInvalidLayout      RuleError = "invalid_layout"
 	ErrNotOwned           RuleError = "not_owned"
-	ErrBackgroundLocked   RuleError = "background_locked"
 )
 
 type Support struct {
@@ -57,6 +56,7 @@ type State struct {
 	Inventory           []Item   `json:"inventory"`
 	Layout              Layout   `json:"layout"`
 	UnlockedBackgrounds []string `json:"unlockedBackgrounds"`
+	UnlockedDecor       int64    `json:"unlockedDecor"`
 	History             []Change `json:"history"`
 }
 
@@ -88,12 +88,14 @@ type Layout struct {
 	Version    int64       `json:"version"`
 	Background string      `json:"background"`
 	Placements []Placement `json:"placements"`
+	Decor      *int64      `json:"decor,omitempty"`
 }
 
 type Tree struct {
 	GrowthDays int64       `json:"growthDays"`
 	Background string      `json:"background"`
 	Placements []Placement `json:"placements"`
+	Decor      int64       `json:"decor"`
 }
 
 type TreeResponse struct {

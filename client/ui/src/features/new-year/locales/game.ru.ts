@@ -1,3 +1,5 @@
+import { artLabels } from "./art";
+
 export const gameRu = {
   title: "Новогодняя ёлка",
   titlePeer: "Ёлка: {{name}}",
@@ -9,6 +11,8 @@ export const gameRu = {
   dismiss: "Скрыть сообщение",
   loading: "Загрузка…",
   rarity: { common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная" },
+  collection: { title: "Коллекция", views: "Разделы события", count: "{{owned}} из {{total}}", filter: "Фильтр по редкости", all: "Все", locked: "Ещё не получена", owned: "В коллекции: {{count}}", hang: "Повесить на ёлку" },
+  decor: { title: "Оформление сцены", lights: "Огни и звезда", ...artLabels.ru.decor, motion: "Движение в сцене", place: "Поставить на сцену", remove: "Убрать со сцены", fromReel: "Выпадает в рулетке" },
   reel: { title: "Снежинки", source: "Снежинки дают за сообщения в текстовых каналах и время в голосовых, до 30 в день, даже когда игра закрыта", open: "Открыть за 6 снежинок", retry: "Повторить открытие", result: "Вы получили", duplicate: "Повтор, вернулось 2 снежинки", skip: "Пропустить" },
   flakes: { label: "Снежинки: {{count}}" },
   camera: { zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вся ёлка" },
@@ -31,7 +35,6 @@ export const gameRu = {
   },
   status: { missed: "пропущен", today: "сегодня", future: "впереди" },
   detail: { unknownRarity: "Неизвестная" },
-  tree: { waterAction: "Полить ёлку", watering: "Поливаем…" },
   history: {
     title: "Журнал",
     kind: { chat: "Сообщение в чате", voice: "Голосовой канал", spin: "Открытие", duplicate: "Возврат за повтор", other: "Прочее" },
@@ -52,8 +55,6 @@ export const gameRu = {
     event_closed: "Сейчас это действие недоступно: событие не идёт",
     not_enrolled: "Сначала нужно присоединиться к событию",
     already_claimed: "Игрушка за сегодня уже получена. Данные обновлены.",
-    already_watered: "Сегодня ёлка уже полита. Данные обновлены.",
-    no_water: "Нет воды для полива. Данные обновлены.",
     insufficient_flakes: "Не хватает снежинок. Данные обновлены.",
     day_changed: "Наступил новый день. Данные обновлены, повторите действие.",
     invalid_request: "Сервер не принял запрос",
