@@ -483,6 +483,8 @@ type ServerInfo struct {
 	ChatTyping bool `protobuf:"varint,12,opt,name=chat_typing,json=chatTyping,proto3" json:"chat_typing,omitempty"`
 	// True when the server stores and relays message reactions (stage P39).
 	ChatReactions bool `protobuf:"varint,13,opt,name=chat_reactions,json=chatReactions,proto3" json:"chat_reactions,omitempty"`
+	// True when the server stores and relays replies to chat messages.
+	ChatReplies   bool `protobuf:"varint,14,opt,name=chat_replies,json=chatReplies,proto3" json:"chat_replies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -604,6 +606,13 @@ func (x *ServerInfo) GetChatTyping() bool {
 func (x *ServerInfo) GetChatReactions() bool {
 	if x != nil {
 		return x.ChatReactions
+	}
+	return false
+}
+
+func (x *ServerInfo) GetChatReplies() bool {
+	if x != nil {
+		return x.ChatReplies
 	}
 	return false
 }
@@ -883,7 +892,10 @@ type ChannelMusic struct {
 	PositionMs uint64 `protobuf:"varint,4,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`
 	// Monotonically increasing revision of the channel music state. A client
 	// ignores any Channel.music with a revision not newer than the one it holds.
-	Revision      uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Revision uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Stable across seeks, pause and queue edits. Zero on older servers.
+	TrackId       uint64              `protobuf:"varint,6,opt,name=track_id,json=trackId,proto3" json:"track_id,omitempty"`
+	Queue         []*QueuedMusicTrack `protobuf:"bytes,7,rep,name=queue,proto3" json:"queue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -953,6 +965,80 @@ func (x *ChannelMusic) GetRevision() uint64 {
 	return 0
 }
 
+func (x *ChannelMusic) GetTrackId() uint64 {
+	if x != nil {
+		return x.TrackId
+	}
+	return 0
+}
+
+func (x *ChannelMusic) GetQueue() []*QueuedMusicTrack {
+	if x != nil {
+		return x.Queue
+	}
+	return nil
+}
+
+type QueuedMusicTrack struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	AddedBy       uint64                 `protobuf:"varint,3,opt,name=added_by,json=addedBy,proto3" json:"added_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueuedMusicTrack) Reset() {
+	*x = QueuedMusicTrack{}
+	mi := &file_rostalk_v1_state_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueuedMusicTrack) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueuedMusicTrack) ProtoMessage() {}
+
+func (x *QueuedMusicTrack) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_state_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueuedMusicTrack.ProtoReflect.Descriptor instead.
+func (*QueuedMusicTrack) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *QueuedMusicTrack) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *QueuedMusicTrack) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *QueuedMusicTrack) GetAddedBy() uint64 {
+	if x != nil {
+		return x.AddedBy
+	}
+	return 0
+}
+
 // User is an online user as seen by other clients. Users that are offline are
 // not part of the snapshot.
 type User struct {
@@ -997,7 +1083,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[5]
+	mi := &file_rostalk_v1_state_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1009,7 +1095,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[5]
+	mi := &file_rostalk_v1_state_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1022,7 +1108,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{5}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *User) GetId() uint64 {
@@ -1118,7 +1204,7 @@ type Member struct {
 
 func (x *Member) Reset() {
 	*x = Member{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[6]
+	mi := &file_rostalk_v1_state_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1130,7 +1216,7 @@ func (x *Member) String() string {
 func (*Member) ProtoMessage() {}
 
 func (x *Member) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[6]
+	mi := &file_rostalk_v1_state_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1143,7 +1229,7 @@ func (x *Member) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Member.ProtoReflect.Descriptor instead.
 func (*Member) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{6}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Member) GetId() uint64 {
@@ -1204,7 +1290,7 @@ type VoiceState struct {
 
 func (x *VoiceState) Reset() {
 	*x = VoiceState{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[7]
+	mi := &file_rostalk_v1_state_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1216,7 +1302,7 @@ func (x *VoiceState) String() string {
 func (*VoiceState) ProtoMessage() {}
 
 func (x *VoiceState) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[7]
+	mi := &file_rostalk_v1_state_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1229,7 +1315,7 @@ func (x *VoiceState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoiceState.ProtoReflect.Descriptor instead.
 func (*VoiceState) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{7}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *VoiceState) GetSelfMuted() bool {
@@ -1286,7 +1372,7 @@ type PermissionSet struct {
 
 func (x *PermissionSet) Reset() {
 	*x = PermissionSet{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[8]
+	mi := &file_rostalk_v1_state_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1298,7 +1384,7 @@ func (x *PermissionSet) String() string {
 func (*PermissionSet) ProtoMessage() {}
 
 func (x *PermissionSet) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[8]
+	mi := &file_rostalk_v1_state_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1311,7 +1397,7 @@ func (x *PermissionSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionSet.ProtoReflect.Descriptor instead.
 func (*PermissionSet) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{8}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PermissionSet) GetPermissions() []Permission {
@@ -1336,7 +1422,7 @@ type ChannelPermissions struct {
 
 func (x *ChannelPermissions) Reset() {
 	*x = ChannelPermissions{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[9]
+	mi := &file_rostalk_v1_state_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1434,7 @@ func (x *ChannelPermissions) String() string {
 func (*ChannelPermissions) ProtoMessage() {}
 
 func (x *ChannelPermissions) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[9]
+	mi := &file_rostalk_v1_state_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1447,7 @@ func (x *ChannelPermissions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelPermissions.ProtoReflect.Descriptor instead.
 func (*ChannelPermissions) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{9}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ChannelPermissions) GetChannelId() uint64 {
@@ -1394,7 +1480,7 @@ type MyPermissions struct {
 
 func (x *MyPermissions) Reset() {
 	*x = MyPermissions{}
-	mi := &file_rostalk_v1_state_proto_msgTypes[10]
+	mi := &file_rostalk_v1_state_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1492,7 @@ func (x *MyPermissions) String() string {
 func (*MyPermissions) ProtoMessage() {}
 
 func (x *MyPermissions) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_state_proto_msgTypes[10]
+	mi := &file_rostalk_v1_state_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1505,7 @@ func (x *MyPermissions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MyPermissions.ProtoReflect.Descriptor instead.
 func (*MyPermissions) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{10}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MyPermissions) GetServer() *PermissionSet {
@@ -1449,7 +1535,7 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"\x05users\x18\x04 \x03(\v2\x10.rostalk.v1.UserR\x05users\x12;\n" +
 	"\vpermissions\x18\x05 \x01(\v2\x19.rostalk.v1.MyPermissionsR\vpermissions\x12/\n" +
 	"\x06unread\x18\x06 \x01(\v2\x17.rostalk.v1.UnreadStateR\x06unread\x12,\n" +
-	"\amembers\x18\a \x03(\v2\x12.rostalk.v1.MemberR\amembers\"\xc6\x03\n" +
+	"\amembers\x18\a \x03(\v2\x12.rostalk.v1.MemberR\amembers\"\xe9\x03\n" +
 	"\n" +
 	"ServerInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
@@ -1468,7 +1554,8 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"gifEnabled\x12\x1f\n" +
 	"\vchat_typing\x18\f \x01(\bR\n" +
 	"chatTyping\x12%\n" +
-	"\x0echat_reactions\x18\r \x01(\bR\rchatReactions\"\xb3\x01\n" +
+	"\x0echat_reactions\x18\r \x01(\bR\rchatReactions\x12!\n" +
+	"\fchat_replies\x18\x0e \x01(\bR\vchatReplies\"\xb3\x01\n" +
 	"\x04Role\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -1492,7 +1579,7 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"\n" +
 	"user_count\x18\v \x01(\rR\tuserCount\x12\x10\n" +
 	"\x03afk\x18\f \x01(\bR\x03afk\x12.\n" +
-	"\x05music\x18\r \x01(\v2\x18.rostalk.v1.ChannelMusicR\x05music\"\x94\x01\n" +
+	"\x05music\x18\r \x01(\v2\x18.rostalk.v1.ChannelMusicR\x05music\"\xe3\x01\n" +
 	"\fChannelMusic\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1d\n" +
 	"\n" +
@@ -1500,7 +1587,13 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"\x06paused\x18\x03 \x01(\bR\x06paused\x12\x1f\n" +
 	"\vposition_ms\x18\x04 \x01(\x04R\n" +
 	"positionMs\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\x04R\brevision\"\xf1\x02\n" +
+	"\brevision\x18\x05 \x01(\x04R\brevision\x12\x19\n" +
+	"\btrack_id\x18\x06 \x01(\x04R\atrackId\x122\n" +
+	"\x05queue\x18\a \x03(\v2\x1c.rostalk.v1.QueuedMusicTrackR\x05queue\"O\n" +
+	"\x10QueuedMusicTrack\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\x12\x19\n" +
+	"\badded_by\x18\x03 \x01(\x04R\aaddedBy\"\xf1\x02\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1a\n" +
 	"\bnickname\x18\x02 \x01(\tR\bnickname\x12\x19\n" +
@@ -1597,7 +1690,7 @@ func file_rostalk_v1_state_proto_rawDescGZIP() []byte {
 }
 
 var file_rostalk_v1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_rostalk_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_rostalk_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_rostalk_v1_state_proto_goTypes = []any{
 	(LoginMode)(0),             // 0: rostalk.v1.LoginMode
 	(ChannelKind)(0),           // 1: rostalk.v1.ChannelKind
@@ -1608,37 +1701,39 @@ var file_rostalk_v1_state_proto_goTypes = []any{
 	(*Role)(nil),               // 6: rostalk.v1.Role
 	(*Channel)(nil),            // 7: rostalk.v1.Channel
 	(*ChannelMusic)(nil),       // 8: rostalk.v1.ChannelMusic
-	(*User)(nil),               // 9: rostalk.v1.User
-	(*Member)(nil),             // 10: rostalk.v1.Member
-	(*VoiceState)(nil),         // 11: rostalk.v1.VoiceState
-	(*PermissionSet)(nil),      // 12: rostalk.v1.PermissionSet
-	(*ChannelPermissions)(nil), // 13: rostalk.v1.ChannelPermissions
-	(*MyPermissions)(nil),      // 14: rostalk.v1.MyPermissions
-	(*UnreadState)(nil),        // 15: rostalk.v1.UnreadState
+	(*QueuedMusicTrack)(nil),   // 9: rostalk.v1.QueuedMusicTrack
+	(*User)(nil),               // 10: rostalk.v1.User
+	(*Member)(nil),             // 11: rostalk.v1.Member
+	(*VoiceState)(nil),         // 12: rostalk.v1.VoiceState
+	(*PermissionSet)(nil),      // 13: rostalk.v1.PermissionSet
+	(*ChannelPermissions)(nil), // 14: rostalk.v1.ChannelPermissions
+	(*MyPermissions)(nil),      // 15: rostalk.v1.MyPermissions
+	(*UnreadState)(nil),        // 16: rostalk.v1.UnreadState
 }
 var file_rostalk_v1_state_proto_depIdxs = []int32{
 	5,  // 0: rostalk.v1.ServerSnapshot.server:type_name -> rostalk.v1.ServerInfo
 	6,  // 1: rostalk.v1.ServerSnapshot.roles:type_name -> rostalk.v1.Role
 	7,  // 2: rostalk.v1.ServerSnapshot.channels:type_name -> rostalk.v1.Channel
-	9,  // 3: rostalk.v1.ServerSnapshot.users:type_name -> rostalk.v1.User
-	14, // 4: rostalk.v1.ServerSnapshot.permissions:type_name -> rostalk.v1.MyPermissions
-	15, // 5: rostalk.v1.ServerSnapshot.unread:type_name -> rostalk.v1.UnreadState
-	10, // 6: rostalk.v1.ServerSnapshot.members:type_name -> rostalk.v1.Member
+	10, // 3: rostalk.v1.ServerSnapshot.users:type_name -> rostalk.v1.User
+	15, // 4: rostalk.v1.ServerSnapshot.permissions:type_name -> rostalk.v1.MyPermissions
+	16, // 5: rostalk.v1.ServerSnapshot.unread:type_name -> rostalk.v1.UnreadState
+	11, // 6: rostalk.v1.ServerSnapshot.members:type_name -> rostalk.v1.Member
 	0,  // 7: rostalk.v1.ServerInfo.login_mode:type_name -> rostalk.v1.LoginMode
-	12, // 8: rostalk.v1.Role.permissions:type_name -> rostalk.v1.PermissionSet
+	13, // 8: rostalk.v1.Role.permissions:type_name -> rostalk.v1.PermissionSet
 	1,  // 9: rostalk.v1.Channel.kind:type_name -> rostalk.v1.ChannelKind
 	2,  // 10: rostalk.v1.Channel.voice_profile:type_name -> rostalk.v1.VoiceProfile
 	8,  // 11: rostalk.v1.Channel.music:type_name -> rostalk.v1.ChannelMusic
-	11, // 12: rostalk.v1.User.voice_state:type_name -> rostalk.v1.VoiceState
-	3,  // 13: rostalk.v1.PermissionSet.permissions:type_name -> rostalk.v1.Permission
-	12, // 14: rostalk.v1.ChannelPermissions.effective:type_name -> rostalk.v1.PermissionSet
-	12, // 15: rostalk.v1.MyPermissions.server:type_name -> rostalk.v1.PermissionSet
-	13, // 16: rostalk.v1.MyPermissions.channels:type_name -> rostalk.v1.ChannelPermissions
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	9,  // 12: rostalk.v1.ChannelMusic.queue:type_name -> rostalk.v1.QueuedMusicTrack
+	12, // 13: rostalk.v1.User.voice_state:type_name -> rostalk.v1.VoiceState
+	3,  // 14: rostalk.v1.PermissionSet.permissions:type_name -> rostalk.v1.Permission
+	13, // 15: rostalk.v1.ChannelPermissions.effective:type_name -> rostalk.v1.PermissionSet
+	13, // 16: rostalk.v1.MyPermissions.server:type_name -> rostalk.v1.PermissionSet
+	14, // 17: rostalk.v1.MyPermissions.channels:type_name -> rostalk.v1.ChannelPermissions
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_state_proto_init() }
@@ -1653,7 +1748,7 @@ func file_rostalk_v1_state_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rostalk_v1_state_proto_rawDesc), len(file_rostalk_v1_state_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -21,6 +21,7 @@ var (
 	ErrConflict = errors.New("the shared track belongs to another user")
 	// ErrForbidden means the caller is neither the starter nor a moderator.
 	ErrForbidden = errors.New("only the starter or a moderator may change the track")
+	ErrQueueFull = errors.New("the shared track queue is full")
 )
 
 // Actor is the participant issuing a music action.
@@ -44,6 +45,7 @@ const (
 	StopFinished
 	// StopFailed means the widget could not play the track.
 	StopFailed
+	StopSkipped
 )
 
 // Config wires a Service.
@@ -59,6 +61,7 @@ type Service struct {
 	mu       sync.Mutex
 	now      func() time.Time
 	channels map[uint64]*channelState
+	nextID   uint64
 }
 
 // channelState keeps the current track and the last revision of one channel.
@@ -67,15 +70,25 @@ type Service struct {
 type channelState struct {
 	track    *track
 	revision uint64
+	queue    []queuedTrack
 }
 
 type track struct {
+	id        uint64
 	url       string
 	startedBy int64
 	paused    bool
 	baseMS    uint64
 	anchor    time.Time
 }
+
+type queuedTrack struct {
+	id      uint64
+	url     string
+	addedBy int64
+}
+
+const QueueLimit = 20
 
 // New creates an empty service.
 func New(cfg Config) *Service {
@@ -93,6 +106,10 @@ func New(cfg Config) *Service {
 // playing, only its starter or a moderator may replace it; everyone else gets
 // ErrConflict. positionMS is the initial position, normally zero.
 func (s *Service) Start(channelID uint64, actor Actor, trackURL string, positionMS uint64) error {
+	return s.StartTrack(channelID, actor, trackURL, positionMS, false)
+}
+
+func (s *Service) StartTrack(channelID uint64, actor Actor, trackURL string, positionMS uint64, supportsQueue bool) error {
 	if channelID == 0 {
 		return ErrNoChannel
 	}
@@ -110,7 +127,51 @@ func (s *Service) Start(channelID uint64, actor Actor, trackURL string, position
 		baseMS:    positionMS,
 		anchor:    s.now(),
 	}
+	if supportsQueue {
+		s.nextID++
+		state.track.id = s.nextID
+	} else {
+		state.queue = nil
+	}
 	return nil
+}
+
+// Enqueue adds a canonical link to an active session in arrival order.
+func (s *Service) Enqueue(channelID uint64, actor Actor, trackURL string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.channelLocked(channelID)
+	if state.track == nil || state.track.id == 0 {
+		return ErrNoTrack
+	}
+	if len(state.queue) == QueueLimit {
+		return ErrQueueFull
+	}
+	state.revision++
+	s.nextID++
+	state.queue = append(state.queue, queuedTrack{id: s.nextID, url: trackURL, addedBy: actor.UserID})
+	return nil
+}
+
+// RemoveQueued allows the author or a controller to remove a waiting track.
+func (s *Service) RemoveQueued(channelID uint64, actor Actor, entryID uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.channelLocked(channelID)
+	if state.track != nil {
+		for i, entry := range state.queue {
+			if entry.id != entryID {
+				continue
+			}
+			if entry.addedBy != actor.UserID && !mayControl(state.track, actor) {
+				return ErrForbidden
+			}
+			state.queue = append(state.queue[:i], state.queue[i+1:]...)
+			state.revision++
+			return nil
+		}
+	}
+	return ErrNoTrack
 }
 
 // Pause freezes the current track. Pausing a paused track is a no-op.
@@ -178,6 +239,11 @@ func (s *Service) Seek(channelID uint64, actor Actor, positionMS uint64) error {
 // Stop removes the current track. FINISHED and FAILED are playback reports and
 // are accepted only from the starter; STOPPED is also allowed for a moderator.
 func (s *Service) Stop(channelID uint64, actor Actor, reason StopReason) error {
+	return s.StopTrack(channelID, actor, reason, 0)
+}
+
+// StopTrack guards playback reports against retries and delayed widget events.
+func (s *Service) StopTrack(channelID uint64, actor Actor, reason StopReason, trackID uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -188,11 +254,24 @@ func (s *Service) Stop(channelID uint64, actor Actor, reason StopReason) error {
 	if !mayControl(state.track, actor) {
 		return ErrForbidden
 	}
-	if reason != StopStopped && state.track.startedBy != actor.UserID {
+	if (reason == StopFinished || reason == StopFailed) && state.track.startedBy != actor.UserID {
 		return ErrConflict
 	}
-	state.track = nil
+	if trackID != 0 && trackID != state.track.id {
+		return ErrConflict
+	}
+	if (reason == StopFinished || reason == StopFailed || reason == StopSkipped) && state.track.id != trackID {
+		return ErrConflict
+	}
 	state.revision++
+	if (reason == StopFinished || reason == StopSkipped) && trackID != 0 && len(state.queue) > 0 {
+		next := state.queue[0]
+		state.queue = state.queue[1:]
+		state.track = &track{id: next.id, url: next.url, startedBy: state.track.startedBy, anchor: s.now()}
+		return nil
+	}
+	state.track = nil
+	state.queue = nil
 	return nil
 }
 
@@ -209,12 +288,18 @@ func (s *Service) ChannelMusic(channelID uint64) *rostalkv1.ChannelMusic {
 	if !ok || state.track == nil {
 		return nil
 	}
+	queue := make([]*rostalkv1.QueuedMusicTrack, 0, len(state.queue))
+	for _, entry := range state.queue {
+		queue = append(queue, &rostalkv1.QueuedMusicTrack{Id: entry.id, Url: entry.url, AddedBy: uint64(entry.addedBy)})
+	}
 	return &rostalkv1.ChannelMusic{
 		Url:        state.track.url,
 		StartedBy:  uint64(state.track.startedBy),
 		Paused:     state.track.paused,
 		PositionMs: s.positionLocked(state.track),
 		Revision:   state.revision,
+		TrackId:    state.track.id,
+		Queue:      queue,
 	}
 }
 
@@ -228,6 +313,7 @@ func (s *Service) Clear(channelID uint64) bool {
 		return false
 	}
 	state.track = nil
+	state.queue = nil
 	state.revision++
 	return true
 }
@@ -244,6 +330,7 @@ func (s *Service) ClearOwnedBy(channelID uint64, userID int64) bool {
 		return false
 	}
 	state.track = nil
+	state.queue = nil
 	state.revision++
 	return true
 }

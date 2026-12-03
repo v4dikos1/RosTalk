@@ -18,12 +18,23 @@ func (s *Service) SaveLayout(ctx context.Context, user int64, layout Layout) (St
 	if len(layout.Placements) > 20 {
 		return State{}, ErrInvalidLayout
 	}
+	top := false
+	items, err := s.ListCatalog(ctx)
+	if err != nil {
+		return State{}, err
+	}
 	for _, p := range layout.Placements {
-		if !knownItem(p.ItemID) {
+		if !slices.ContainsFunc(items, func(item CatalogItem) bool { return item.ID == p.ItemID }) {
 			return State{}, ErrInvalidRequest
 		}
 		if !fitsCrown(p) {
 			return State{}, ErrInvalidLayout
+		}
+		if p.Y == 0 {
+			if top {
+				return State{}, ErrInvalidLayout
+			}
+			top = true
 		}
 	}
 	result, err := s.mutate(ctx, user, func(q *db.Queries, _ time.Time) error {
@@ -32,12 +43,30 @@ func (s *Service) SaveLayout(ctx context.Context, user int64, layout Layout) (St
 	return result, eventError("save layout", err)
 }
 
+// Crown silhouette from tree-base.webp in 50-unit steps, mirrored in placement.ts.
+var crownEdges = [...][2]int64{
+	{447, 571}, {423, 617}, {340, 641}, {315, 672}, {345, 732},
+	{251, 674}, {193, 795}, {240, 720}, {190, 850}, {125, 778},
+	{162, 867}, {90, 811}, {82, 902}, {167, 844}, {56, 937},
+	{83, 865}, {55, 891}, {15, 975}, {80, 894},
+}
+
 func fitsCrown(p Placement) bool {
-	if p.Y < 140 || p.Y > 930 || p.Scale < 60 || p.Scale > 140 || p.Rotation < -45 || p.Rotation > 45 {
+	if p.Scale < 60 || p.Scale > 140 || p.Rotation < -45 || p.Rotation > 45 {
 		return false
 	}
-	inset := 42*p.Y/100 - 35
-	return p.X >= 500-inset && p.X <= 500+inset
+	if p.Y == 0 {
+		return p.ItemID == starTopper && p.X == 500
+	}
+	if p.Y < 50 || p.Y > 950 {
+		return false
+	}
+	index, remainder := (p.Y-50)/50, (p.Y-50)%50
+	from := crownEdges[index]
+	to := crownEdges[min(int64(len(crownEdges)-1), index+1)]
+	left := (from[0]*(50-remainder) + to[0]*remainder) / 50
+	right := (from[1]*(50-remainder) + to[1]*remainder) / 50
+	return p.X >= left && p.X <= right
 }
 
 func saveLayout(ctx context.Context, q *db.Queries, user int64, layout Layout) error {

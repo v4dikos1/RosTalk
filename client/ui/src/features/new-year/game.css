@@ -64,7 +64,6 @@
 .new-year-game .ny-flake svg { color: var(--muted-foreground); }
 .new-year-game .ny-flake[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-active); }
 .new-year-game .ny-refresh, .new-year-game.ny-dialog > button { color: var(--muted-foreground); }
-.new-year-game .ny-motion[aria-pressed="false"] { color: var(--faint-foreground); }
 .new-year-game.ny-dialog > button { z-index: 11; }
 
 /* Body: the stage and the panel sit side by side in the flow. */

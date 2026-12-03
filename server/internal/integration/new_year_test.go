@@ -1,10 +1,14 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"reflect"
@@ -15,6 +19,7 @@ import (
 
 	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
+	"github.com/v4dikos1/RosTalk/server/internal/control"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -86,6 +91,46 @@ func eventDecode[T any](t *testing.T, reply apiReply) T {
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestNewYearCatalogAdminUploadAndMemberRead(t *testing.T) {
+	app, _ := eventApp(t, eventTime(time.December, 3))
+	admin := connectAdmin(t, app)
+	member := connectAs(t, app, roles.MemberName, "catalog-member")
+	client := apiClient(t)
+	var sprite bytes.Buffer
+	source := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	source.SetNRGBA(10, 10, color.NRGBA{255, 0, 0, 255})
+	if err := png.Encode(&sprite, source); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{"id": "", "title": "New ornament", "rarity": "rare", "weight": 20, "image": sprite.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminToken, memberToken := admin.welcome.GetHttpToken(), member.welcome.GetHttpToken()
+	denied, _ := eventRequest(t, app, client, "PUT", "/catalog", memberToken, "application/json", bytes.NewReader(body))
+	expectEvent(t, denied, 403, "permission_denied")
+	reply, _ := eventRequest(t, app, client, "PUT", "/catalog", adminToken, "application/json", bytes.NewReader(body))
+	saved := eventDecode[newyear.CatalogItem](t, reply)
+	if saved.Title != "New ornament" || saved.Weight != 20 || saved.ImageHash == "" {
+		t.Fatalf("unexpected saved ornament: %+v", saved)
+	}
+	list, _ := eventRequest(t, app, client, "GET", "/catalog", memberToken, "", nil)
+	items := eventDecode[[]newyear.CatalogItem](t, list)
+	if len(items) != 17 || items[len(items)-1] != saved {
+		t.Fatalf("unexpected catalogue after upload: %+v", items)
+	}
+	path := "/catalog/images/" + saved.ImageHash
+	denied, _ = eventRequest(t, app, client, "GET", path, "", "", nil)
+	expectEvent(t, denied, 401, "unauthenticated")
+	media, headers := eventRequest(t, app, client, "GET", path, memberToken, "", nil)
+	if media.status != 200 || headers.Get("Content-Type") != "image/png" {
+		t.Fatalf("catalogue image = %d, %v", media.status, headers)
+	}
+	if _, err := png.Decode(bytes.NewReader(media.raw)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
@@ -214,13 +259,11 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 	if _, err := app.Hub.Move(int64(admin.welcome.GetSelfUserId()), uint64(hidden.ID), 0); err != nil {
 		t.Fatal(err)
 	}
-	hiddenReply := call("GET", adminTree, memberToken, "")
-	expectEvent(t, hiddenReply, 404, "not_found")
+	// Browsing a tree must not reveal that someone is in a hidden channel.
+	expectEvent(t, call("GET", adminTree, memberToken, ""), 404, "not_found")
 	expectEvent(t, call("GET", adminTree, adminToken, ""), 200, "")
 	unknown := call("GET", "/trees/9223372036854775807", memberToken, "")
-	if string(hiddenReply.raw) != string(unknown.raw) {
-		t.Fatal("a hidden tree and an unknown tree have different responses")
-	}
+	expectEvent(t, unknown, 404, "not_found")
 	admin.close()
 	waitFor(t, func() bool {
 		_, online := app.Hub.Presence(int64(admin.welcome.GetSelfUserId()))
@@ -230,9 +273,16 @@ func TestNewYearHTTPSSeasonAndPeerVisibility(t *testing.T) {
 		_, err := app.Tokens.Lookup(adminToken)
 		return err != nil
 	}, "admin token still valid after disconnect")
-	offline := call("GET", adminTree, memberToken, "")
-	if string(offline.raw) != string(unknown.raw) {
-		t.Fatal("an offline tree and an unknown tree have different responses")
+	// An enrolled tree stays readable after its owner disconnects.
+	expectEvent(t, call("GET", adminTree, memberToken, ""), 200, "")
+	// A key ban removes the target from the roster, offline or not.
+	if err := app.Control.CLIBan(ctx, control.BanParams{UserID: int64(admin.welcome.GetSelfUserId()), Reason: "tree visibility test"}); err != nil {
+		t.Fatalf("CLIBan: %v", err)
+	}
+	hiddenReply := call("GET", adminTree, memberToken, "")
+	expectEvent(t, hiddenReply, 404, "not_found")
+	if string(hiddenReply.raw) != string(unknown.raw) {
+		t.Fatal("a hidden tree and an unknown tree have different responses")
 	}
 	expectEvent(t, call("GET", "/support", adminToken, ""), 401, "unauthenticated")
 
@@ -331,7 +381,7 @@ func TestNewYearHTTPSRuleErrorsAndRollback(t *testing.T) {
 		{"PUT", "/me/enrollment", "{}", "", 200},
 		{"POST", "/me/water", `{"day":"2026-12-02"}`, "day_changed", 409},
 		{"POST", "/me/claim", `{"day":"2026-12-02"}`, "day_changed", 409},
-		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":524,"y":140,"scale":100,"rotation":0}]}`, "invalid_layout", 400},
+		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":903,"y":650,"scale":100,"rotation":0}]}`, "invalid_layout", 400},
 		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[{"itemId":"ball-red","x":523,"y":140,"scale":100,"rotation":0}]}`, "not_owned", 409},
 		{"PUT", "/me/layout", `{"version":0,"background":"dusk","placements":[],"decor":16}`, "invalid_layout", 400},
 		{"POST", "/me/claim", `{"day":"2026-12-01"}`, "internal", 500},

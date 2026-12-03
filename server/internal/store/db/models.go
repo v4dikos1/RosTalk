@@ -93,13 +93,14 @@ type Invite struct {
 }
 
 type Message struct {
-	ID          int64
-	ChannelID   sql.NullInt64
-	SenderID    int64
-	RecipientID sql.NullInt64
-	Body        string
-	CreatedAt   int64
-	EditedAt    sql.NullInt64
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
 }
 
 type MessageMention struct {
@@ -113,6 +114,15 @@ type MessageReaction struct {
 	Emoji     string
 	CreatedAt int64
 	Seq       sql.NullInt64
+}
+
+type NyCatalog struct {
+	ItemID    string
+	Title     string
+	Rarity    string
+	Weight    int64
+	Image     []byte
+	ImageHash string
 }
 
 type NyDay struct {

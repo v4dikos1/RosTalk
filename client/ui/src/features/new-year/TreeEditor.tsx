@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Moon, Waves } from "lucide-react";
+import { Moon, Waves, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
-import { DEFAULT_DECOR, itemName, MAX_PLACEMENTS, type Background, type GameState, type Placement } from "./api";
+import { DEFAULT_DECOR, MAX_PLACEMENTS, type Background, type GameState, type Placement } from "./api";
+import { useOrnamentCatalog } from "./catalog";
 import { isWithinCrown, Scene } from "./art/Scene";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
 import { GAME_NS } from "./locales/game";
 import type { LayoutDraft } from "./store";
-import { clampCrown, clampScale } from "./placement";
+import { clampCrown, clampScale, isTopper, TOPPER } from "./placement";
 import "./editor.css";
 
 /**
@@ -30,7 +31,9 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
   onReapply: () => void;
 }) {
   const { t } = useTranslation(GAME_NS, { lng: locale });
+  const { name: itemName } = useOrnamentCatalog();
   const editable = state.phase === "active";
+  const wideCrown = state.wideCrown === true;
   const current = (editable ? draft : null) ?? { baseVersion: state.layout.version, background: state.layout.background, placements: state.layout.placements, decor: state.layout.decor };
   const [item, setItem] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -45,27 +48,41 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
     saveHadFocus.current = false;
   }, [draft]);
   const update = (placements: Placement[]) => onDraft({ ...current, placements });
-  const move = (index: number, x: number, y: number) => update(current.placements.map((p, i) => i === index ? { ...p, ...clampCrown(x, y) } : p));
+  const canAttachTopper = (id: string, except = -1) =>
+    wideCrown && id === TOPPER.itemId && !current.placements.some((p, index) => index !== except && isTopper(p));
+  const nearTip = (x: number, y: number) =>
+    Math.abs(x - TOPPER.x) <= 65 && y >= -95 && y < 50;
+  const move = (index: number, x: number, y: number) => {
+    update(current.placements.map((p, i) => {
+      if (i !== index) return p;
+      const position = nearTip(x, y) && canAttachTopper(p.itemId, i)
+        ? { x: TOPPER.x, y: TOPPER.y }
+        : clampCrown(x, y, wideCrown);
+      return { ...p, ...position };
+    }));
+  };
   const point = (event: { clientX: number; clientY: number }) => {
     const box = crown.current?.getBoundingClientRect();
-    return box ? clampCrown((event.clientX - box.left) / box.width * 1000, (event.clientY - box.top) / box.height * 1000) : null;
+    return box?.width && box.height ? {
+      x: Math.round((event.clientX - box.left) / box.width * 1000),
+      y: Math.round((event.clientY - box.top) / box.height * 1000),
+    } : null;
   };
   /** A press places an ornament only when it lands on the crown itself. */
-  const add = (x = 500, y = 600) => {
+  const add = (position?: { x: number; y: number }) => {
     if (!item || !editable || current.placements.length >= MAX_PLACEMENTS) return;
     const owned = state.inventory.find((entry) => entry.itemId === item)?.qty ?? 0;
     if (current.placements.filter((p) => p.itemId === item).length >= owned) return;
-    update([...current.placements, { itemId: item, ...clampCrown(x, y), scale: 100, rotation: 0 }]);
+    const next = canAttachTopper(item) && (!position || nearTip(position.x, position.y))
+      ? { x: TOPPER.x, y: TOPPER.y } : position ?? { x: 500, y: 600 };
+    update([...current.placements, { itemId: item, ...next, scale: 100, rotation: 0 }]);
     setSelected(current.placements.length);
   };
   const place = (event: { clientX: number; clientY: number }) => {
-    const box = crown.current?.getBoundingClientRect();
-    if (!box || box.width === 0 || box.height === 0) return;
-    const x = Math.round((event.clientX - box.left) / box.width * 1000);
-    const y = Math.round((event.clientY - box.top) / box.height * 1000);
-    if (!isWithinCrown(x, y)) return;
-    const next = clampCrown(x, y);
-    add(next.x, next.y);
+    const position = point(event);
+    if (!position || !item) return;
+    if (isWithinCrown(position.x, position.y, wideCrown) ||
+      (canAttachTopper(item) && nearTip(position.x, position.y))) add(position);
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!editable) return;
@@ -78,7 +95,20 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const remove = (index: number) => { update(current.placements.filter((_, i) => i !== index)); setSelected(null); };
+  const closeInspector = () => {
+    const ornament = selected === null ? null : crown.current?.children[selected];
+    if (ornament instanceof HTMLElement) ornament.focus({ preventScroll: true });
+    setSelected(null);
+  };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
+    // The ornament controls are the top layer: Escape closes them before the
+    // window, keeping the draft and returning focus to the ornament.
+    if (event.key === "Escape" && active && editable) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeInspector();
+      return;
+    }
     const button = (event.target as HTMLElement).closest("button.ny-placement");
     if (!editable || !button || !crown.current?.contains(button)) return;
     const index = Array.from(crown.current.children).indexOf(button);
@@ -123,6 +153,7 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
         </div>
         <Slider aria-label={t("editor.rotation")} min="-45" max="45" value={active.rotation} onChange={(e) => edit({ rotation: Number(e.target.value) })} />
         <div className="ny-inspect-actions">
+          <Button variant="ghost" size="xs" className="ny-inspect-close" aria-label={t("close")} title={t("close")} onClick={closeInspector}><X size={14} aria-hidden="true" /></Button>
           <Button variant="ghost" size="xs" className="ny-remove" onClick={() => { if (selected !== null) remove(selected); }}>{t("editor.remove")}</Button>
         </div>
       </div>}

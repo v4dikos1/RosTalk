@@ -122,6 +122,14 @@ type Message struct {
 	MentionIDs     []int64
 	// Reactions are ordered by the first use of each emoji (stage P39).
 	Reactions []Reaction
+	Reply     *ReplyPreview
+}
+
+// ReplyPreview is derived from the original message at read time.
+type ReplyPreview struct {
+	MessageID      uint64 `json:"messageId"`
+	SenderNickname string `json:"senderNickname"`
+	Excerpt        string `json:"excerpt"`
 }
 
 // ConversationOf derives the conversation from the message as seen by viewer.
@@ -156,7 +164,7 @@ func (m Message) Proto() *rostalkv1.Message {
 	for _, reaction := range m.Reactions {
 		reactions = append(reactions, reaction.Proto())
 	}
-	return &rostalkv1.Message{
+	out := &rostalkv1.Message{
 		Id:              uint64(m.ID),
 		ChannelId:       m.ChannelID,
 		SenderId:        uint64(m.SenderID),
@@ -169,6 +177,12 @@ func (m Message) Proto() *rostalkv1.Message {
 		MentionUserIds:  mentions,
 		Reactions:       reactions,
 	}
+	if m.Reply != nil {
+		out.Reply = &rostalkv1.MessageReply{
+			MessageId: m.Reply.MessageID, SenderNickname: m.Reply.SenderNickname, Excerpt: m.Reply.Excerpt,
+		}
+	}
+	return out
 }
 
 // Attachment is one uploaded file.
@@ -328,6 +342,11 @@ func New(cfg Config) (*Service, error) {
 
 // Send stores a message, claims its attachments and broadcasts it.
 func (s *Service) Send(ctx context.Context, userID int64, conv Conversation, body string, attachmentIDs []uint64) (Message, error) {
+	return s.SendWithReply(ctx, userID, conv, body, attachmentIDs, 0)
+}
+
+// SendWithReply requires the original to belong to the same conversation.
+func (s *Service) SendWithReply(ctx context.Context, userID int64, conv Conversation, body string, attachmentIDs []uint64, replyTo uint64) (Message, error) {
 	if err := s.requireSend(ctx, userID, conv); err != nil {
 		return Message{}, err
 	}
@@ -373,6 +392,25 @@ func (s *Service) Send(ctx context.Context, userID int64, conv Conversation, bod
 			params.RecipientID = sql.NullInt64{Int64: conv.PeerID, Valid: true}
 		} else {
 			params.ChannelID = sql.NullInt64{Int64: int64(conv.ChannelID), Valid: true}
+		}
+		if replyTo != 0 {
+			original, lookupErr := q.GetMessage(ctx, int64(replyTo))
+			if errors.Is(lookupErr, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if lookupErr != nil {
+				return fmt.Errorf("get reply target: %w", lookupErr)
+			}
+			sameConversation := original.ChannelID == params.ChannelID
+			if conv.IsDM() {
+				sameConversation = !original.ChannelID.Valid &&
+					((original.SenderID == userID && original.RecipientID == params.RecipientID) ||
+						(original.SenderID == conv.PeerID && original.RecipientID.Valid && original.RecipientID.Int64 == userID))
+			}
+			if !sameConversation {
+				return ErrNotFound
+			}
+			params.ReplyToMessageID = sql.NullInt64{Int64: original.ID, Valid: true}
 		}
 		row, insertErr := q.InsertMessage(ctx, params)
 		if insertErr != nil {
@@ -913,7 +951,7 @@ func (s *Service) loadMessage(ctx context.Context, messageID int64) (Message, er
 		return Message{}, fmt.Errorf("get message: %w", err)
 	}
 	return s.decorateRow(ctx, row.ID, row.ChannelID, row.SenderID, row.RecipientID,
-		row.Body, row.CreatedAt, row.EditedAt, row.SenderNickname)
+		row.Body, row.CreatedAt, row.EditedAt, row.SenderNickname, row.ReplyToMessageID)
 }
 
 func (s *Service) decorate(ctx context.Context, messageID int64) (Message, error) {
@@ -930,6 +968,7 @@ func (s *Service) decorateRow(
 	createdAt int64,
 	editedAt sql.NullInt64,
 	nickname string,
+	replyTo sql.NullInt64,
 ) (Message, error) {
 	message := Message{
 		ID:             id,
@@ -946,6 +985,17 @@ func (s *Service) decorateRow(
 	}
 	if editedAt.Valid {
 		message.EditedAt = editedAt.Int64
+	}
+	if replyTo.Valid {
+		message.Reply = &ReplyPreview{MessageID: uint64(replyTo.Int64)}
+		original, err := s.store.Queries().GetMessageReplyPreview(ctx, replyTo.Int64)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Message{}, fmt.Errorf("get reply preview: %w", err)
+		}
+		if err == nil {
+			message.Reply.SenderNickname = original.Nickname
+			message.Reply.Excerpt = original.Excerpt
+		}
 	}
 	attachments, err := s.store.Queries().ListMessageAttachments(ctx, sql.NullInt64{Int64: id, Valid: true})
 	if err != nil {
@@ -1204,7 +1254,7 @@ func (s *Service) Export(ctx context.Context, userID int64, conv Conversation, e
 		}
 		for _, row := range rows {
 			message, loadErr := s.decorateRow(ctx, row.id, row.channelID, row.senderID,
-				row.recipientID, row.body, row.createdAt, row.editedAt, row.nickname)
+				row.recipientID, row.body, row.createdAt, row.editedAt, row.nickname, row.replyTo)
 			if loadErr != nil {
 				return loadErr
 			}
@@ -1233,6 +1283,7 @@ type exportRow struct {
 	createdAt   int64
 	editedAt    sql.NullInt64
 	nickname    string
+	replyTo     sql.NullInt64
 }
 
 func (s *Service) exportBatch(ctx context.Context, userID int64, conv Conversation, after int64, limit int) ([]exportRow, error) {
@@ -1253,7 +1304,7 @@ func (s *Service) exportBatch(ctx context.Context, userID int64, conv Conversati
 			out = append(out, exportRow{
 				id: row.ID, channelID: row.ChannelID, senderID: row.SenderID,
 				recipientID: row.RecipientID, body: row.Body, createdAt: row.CreatedAt,
-				editedAt: row.EditedAt, nickname: row.SenderNickname,
+				editedAt: row.EditedAt, nickname: row.SenderNickname, replyTo: row.ReplyToMessageID,
 			})
 		}
 		return out, nil
@@ -1271,7 +1322,7 @@ func (s *Service) exportBatch(ctx context.Context, userID int64, conv Conversati
 		out = append(out, exportRow{
 			id: row.ID, channelID: row.ChannelID, senderID: row.SenderID,
 			recipientID: row.RecipientID, body: row.Body, createdAt: row.CreatedAt,
-			editedAt: row.EditedAt, nickname: row.SenderNickname,
+			editedAt: row.EditedAt, nickname: row.SenderNickname, replyTo: row.ReplyToMessageID,
 		})
 	}
 	return out, nil

@@ -284,6 +284,7 @@ export const fixtureState: CoreState = {
     // reactions without a real server.
     chatTyping: true,
     chatReactions: true,
+    chatReplies: true,
   },
   roles,
   channels,

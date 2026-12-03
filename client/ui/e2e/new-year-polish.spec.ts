@@ -94,14 +94,14 @@ for (const { label, window: [width, height], scale } of sizes) {
         await fitInsidePanel(page);
         await dialog.screenshot({ path: info.outputPath(`flakes-history-${label}-${locale}.png`), animations: "disabled" });
 
-        // A repeated ornament: the result names the return, the journal shows both rows.
+        // A repeated ornament adds a copy; only the cost is added to the journal.
         await open(page, { locale, state: { flakes: 12, history, inventory: [{ itemId: "star-topper", qty: 1 }] } });
         await counterOf(page, locale, 12).click();
         await page.evaluate(() => { (window as unknown as FixtureWindow).nyFixture.server.rolls = ["star-topper"]; });
         await page.locator(".ny-reel-actions button").first().click();
         await expect(page.locator(".ny-reel-result")).toBeVisible();
-        await expect(page.locator(".ny-history li").first()).toContainText("+2");
-        await expect(page.locator(".ny-history li").nth(1)).toContainText("-6");
+        await expect(page.locator(".ny-history li")).toHaveCount(5);
+        await expect(page.locator(".ny-history li").first()).toContainText("-6");
         await fitInsidePanel(page);
         await dialog.screenshot({ path: info.outputPath(`flakes-result-${label}-${locale}.png`), animations: "disabled" });
       } finally {

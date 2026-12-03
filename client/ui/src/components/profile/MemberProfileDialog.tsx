@@ -1,3 +1,4 @@
+import { Maximize, MessageCircle, TreePine, Volume2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +9,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import type {
   ChannelView,
@@ -159,30 +161,61 @@ export function MemberProfileDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="w-[min(420px,92vw)]"
+        className="w-[min(448px,92vw)]"
+        closeLabel={t("common.close")}
         data-testid="member-profile"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           dmButton.current?.focus();
         }}
       >
-        <div className="min-h-0 overflow-y-auto p-5">
+        <div className="min-h-0 overflow-y-auto px-5 pt-5">
           <div className="flex items-start gap-4">
             <div className="shrink-0">
               {showPicture ? (
-                <img
-                  src={source}
-                  alt={t("avatar.viewer.imageAlt", { name: nickname })}
-                  width={88}
-                  height={88}
-                  draggable={false}
-                  data-testid="member-profile-avatar"
-                  className="size-22 rounded-sm object-cover"
-                  onError={() => setFailure({ source, attempt })}
-                />
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <button
+                      type="button"
+                      className="group relative block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      aria-label={t("avatar.viewer.open")}
+                      title={t("avatar.viewer.open")}
+                    >
+                      <img
+                        src={source}
+                        alt={t("avatar.viewer.imageAlt", { name: nickname })}
+                        width={96}
+                        height={96}
+                        draggable={false}
+                        data-testid="member-profile-avatar"
+                        className="size-24 rounded-lg object-cover"
+                        onError={() => setFailure({ source, attempt })}
+                      />
+                      <span className="absolute bottom-1 right-1 grid size-6 place-items-center rounded bg-scrim text-white" aria-hidden>
+                        <Maximize className="size-3.5" />
+                      </span>
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent
+                    className="h-[calc(94vh/var(--fixed-scale))] max-h-none w-[calc(96vw/var(--fixed-scale))] max-w-none bg-background p-3"
+                    closeLabel={t("common.close")}
+                    data-testid="member-profile-avatar-full"
+                  >
+                    <DialogTitle className="shrink-0 truncate pb-2 pr-9 text-sm font-medium">{nickname}</DialogTitle>
+                    <DialogDescription className="sr-only">
+                      {t("avatar.viewer.imageAlt", { name: nickname })}
+                    </DialogDescription>
+                    <img
+                      src={source}
+                      alt={t("avatar.viewer.imageAlt", { name: nickname })}
+                      className="min-h-0 w-full flex-1 object-contain"
+                      draggable={false}
+                    />
+                  </DialogContent>
+                </Dialog>
               ) : (
                 <Avatar
-                  className="size-22 rounded-sm"
+                  className="size-24 rounded-lg"
                   data-testid="member-profile-avatar-fallback"
                 >
                   <span
@@ -196,7 +229,7 @@ export function MemberProfileDialog({
             </div>
 
             <div className="min-w-0 flex-1 pt-0.5">
-              <DialogTitle className="truncate pr-8 text-[15px] font-semibold text-foreground">
+              <DialogTitle className="truncate pr-8 text-xl font-semibold text-foreground" title={nickname}>
                 {nickname}
               </DialogTitle>
               <DialogDescription className="sr-only">
@@ -231,7 +264,7 @@ export function MemberProfileDialog({
                 </span>
               ) : (
                 <span
-                  className="mt-2 flex flex-wrap gap-1"
+                  className="mt-3 flex flex-wrap gap-1"
                   data-testid="member-profile-roles"
                 >
                   {visibleRoles.map((role) => (
@@ -258,13 +291,14 @@ export function MemberProfileDialog({
           </div>
 
           {online ? (
-            <dl className="mt-4 space-y-1 border-t border-border pt-3 text-[12px]">
-              <div className="flex items-start gap-3">
-                <dt className="w-22 shrink-0 text-[11px] leading-5 text-faint">
+            <dl className="mt-4 space-y-2 rounded-lg bg-background/65 p-3 text-[12px]">
+              <div className="flex items-center gap-2">
+                <Volume2 className="size-4 shrink-0 text-muted" aria-hidden />
+                <dt className="sr-only">
                   {t("memberProfile.channel")}
                 </dt>
                 <dd
-                  className="min-w-0 flex-1 truncate text-muted"
+                  className="min-w-0 flex-1 truncate font-medium text-foreground"
                   data-testid="member-profile-channel"
                 >
                   {channel ? channel.name : t("members.noChannel")}
@@ -286,7 +320,7 @@ export function MemberProfileDialog({
             </dl>
           ) : null}
 
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <div className="mt-4 flex flex-wrap items-center gap-2 py-4">
             <Button
               ref={dmButton}
               size="sm"
@@ -297,6 +331,7 @@ export function MemberProfileDialog({
               }}
               data-testid="member-profile-dm"
             >
+              <MessageCircle className="size-3.5" aria-hidden />
               {t("chat.sendDirect")}
             </Button>
             {friendChannel ? (
@@ -313,11 +348,12 @@ export function MemberProfileDialog({
             {onOpenTree ? (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 className="ml-auto h-8"
                 onClick={onOpenTree}
                 data-testid="member-profile-tree"
               >
+                <TreePine className="size-3.5" aria-hidden />
                 {t("newYearShell.tree")}
               </Button>
             ) : null}

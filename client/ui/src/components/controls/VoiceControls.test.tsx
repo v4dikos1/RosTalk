@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -223,14 +223,36 @@ describe("VoiceControls", () => {
     expect(leaveVoiceChannel).toHaveBeenCalledTimes(1);
   });
 
-  it("shows no leave or divider and disables sharing outside a voice channel", () => {
+  it("keeps the leave button disabled outside a voice channel and drops the idle hint", () => {
     prepare({ channelId: 0, voice: voiceState({ channelId: 0 }) });
     renderControls();
 
-    expect(screen.queryByTestId("control-leave")).toBeNull();
-    expect(screen.queryByTestId("voice-divider")).toBeNull();
+    const leave = screen.getByTestId("control-leave");
+    expect(leave).toBeInTheDocument();
+    expect(leave).toBeDisabled();
+    expect(leave).toHaveAccessibleName("Покинуть канал");
+    expect(screen.getByTestId("voice-divider")).toBeInTheDocument();
     expect(screen.getByTestId("control-share")).toBeDisabled();
-    expect(screen.getByTestId("voice-idle")).toHaveTextContent("Не в канале");
+    expect(screen.queryByTestId("voice-idle")).toBeNull();
+    expect(screen.queryByText("Не в канале")).toBeNull();
+  });
+
+  it("disables the leave button while the leave request is in flight", async () => {
+    let finish!: () => void;
+    leaveVoiceChannel.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    prepare();
+    renderControls();
+
+    const leave = screen.getByTestId("control-leave");
+    await userEvent.click(leave);
+
+    expect(leaveVoiceChannel).toHaveBeenCalledTimes(1);
+    expect(leave).toBeDisabled();
+
+    finish();
+    await waitFor(() => expect(leave).toBeEnabled());
   });
 
   it("keeps microphone and sound configurable without a voice channel", () => {

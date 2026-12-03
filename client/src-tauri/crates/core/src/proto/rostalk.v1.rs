@@ -68,6 +68,22 @@ pub struct Message {
     /// does not support reactions, or for a message that was just deleted.
     #[prost(message, repeated, tag="11")]
     pub reactions: ::prost::alloc::vec::Vec<Reaction>,
+    /// The earlier message this replies to in the same conversation.
+    #[prost(message, optional, tag="12")]
+    pub reply: ::core::option::Option<MessageReply>,
+}
+/// MessageReply identifies the original and carries its current preview.
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MessageReply {
+    #[prost(uint64, tag="1")]
+    pub message_id: u64,
+    /// Empty when the original has been removed.
+    #[prost(string, tag="2")]
+    pub sender_nickname: ::prost::alloc::string::String,
+    /// Up to 160 characters. Empty for an attachment-only message.
+    #[prost(string, tag="3")]
+    pub excerpt: ::prost::alloc::string::String,
 }
 /// Reaction is one emoji on a message with the users who chose it.
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -130,6 +146,9 @@ pub struct ChatSend {
     /// owned by the caller, unclaimed and uploaded recently.
     #[prost(uint64, repeated, tag="3")]
     pub attachment_ids: ::prost::alloc::vec::Vec<u64>,
+    /// Earlier message in the same conversation, or 0 for an ordinary send.
+    #[prost(uint64, tag="4")]
+    pub reply_to_message_id: u64,
 }
 /// EditMessage replaces the body of an own message. Moderators with
 /// PERMISSION_MANAGE_MESSAGES may edit any channel message. Direct messages can
@@ -389,6 +408,9 @@ pub struct ServerInfo {
     /// True when the server stores and relays message reactions (stage P39).
     #[prost(bool, tag="13")]
     pub chat_reactions: bool,
+    /// True when the server stores and relays replies to chat messages.
+    #[prost(bool, tag="14")]
+    pub chat_replies: bool,
 }
 /// Role is a named set of permissions. A user may hold several roles; effective
 /// permissions are the union of their roles, modulated by channel overrides
@@ -494,6 +516,21 @@ pub struct ChannelMusic {
     /// ignores any Channel.music with a revision not newer than the one it holds.
     #[prost(uint64, tag="5")]
     pub revision: u64,
+    /// Stable across seeks, pause and queue edits. Zero on older servers.
+    #[prost(uint64, tag="6")]
+    pub track_id: u64,
+    #[prost(message, repeated, tag="7")]
+    pub queue: ::prost::alloc::vec::Vec<QueuedMusicTrack>,
+}
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct QueuedMusicTrack {
+    #[prost(uint64, tag="1")]
+    pub id: u64,
+    #[prost(string, tag="2")]
+    pub url: ::prost::alloc::string::String,
+    #[prost(uint64, tag="3")]
+    pub added_by: u64,
 }
 /// User is an online user as seen by other clients. Users that are offline are
 /// not part of the snapshot.
@@ -1738,7 +1775,7 @@ pub struct SetWatching {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SetChannelMusic {
     /// The requested change. Exactly one variant must be set.
-    #[prost(oneof="set_channel_music::Action", tags="1, 2, 3, 4, 5")]
+    #[prost(oneof="set_channel_music::Action", tags="1, 2, 3, 4, 5, 6, 7")]
     pub action: ::core::option::Option<set_channel_music::Action>,
 }
 /// Nested message and enum types in `SetChannelMusic`.
@@ -1764,7 +1801,23 @@ pub mod set_channel_music {
         /// user who started it.
         #[prost(message, tag="5")]
         Stop(super::MusicStop),
+        #[prost(message, tag="6")]
+        Enqueue(super::MusicEnqueue),
+        #[prost(message, tag="7")]
+        RemoveQueued(super::MusicRemoveQueued),
     }
+}
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MusicEnqueue {
+    #[prost(string, tag="1")]
+    pub url: ::prost::alloc::string::String,
+}
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct MusicRemoveQueued {
+    #[prost(uint64, tag="1")]
+    pub entry_id: u64,
 }
 /// MusicStart starts a track in the caller's voice channel.
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -1777,6 +1830,9 @@ pub struct MusicStart {
     /// Initial position in milliseconds, normally 0.
     #[prost(uint64, tag="2")]
     pub position_ms: u64,
+    /// The initiating client sends a track id with its playback reports.
+    #[prost(bool, tag="3")]
+    pub supports_queue: bool,
 }
 /// MusicPause pauses the current track.
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -1812,6 +1868,9 @@ pub struct MusicStop {
     /// moderator; FINISHED and FAILED are playback reports from the starter.
     #[prost(enumeration="MusicStopReason", tag="1")]
     pub reason: i32,
+    /// Playback generation observed by the widget. Zero is used by old clients.
+    #[prost(uint64, tag="2")]
+    pub track_id: u64,
 }
 /// RequestMediaCredentials asks for a media token without changing the channel.
 /// It is used for the screen-share participant, which is separate from the
@@ -1877,6 +1936,7 @@ pub enum MusicStopReason {
     Finished = 2,
     /// The widget could not play the track (removed, private or blocked).
     Failed = 3,
+    Skipped = 4,
 }
 impl MusicStopReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1889,6 +1949,7 @@ impl MusicStopReason {
             MusicStopReason::Stopped => "MUSIC_STOP_REASON_STOPPED",
             MusicStopReason::Finished => "MUSIC_STOP_REASON_FINISHED",
             MusicStopReason::Failed => "MUSIC_STOP_REASON_FAILED",
+            MusicStopReason::Skipped => "MUSIC_STOP_REASON_SKIPPED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1898,6 +1959,7 @@ impl MusicStopReason {
             "MUSIC_STOP_REASON_STOPPED" => Some(Self::Stopped),
             "MUSIC_STOP_REASON_FINISHED" => Some(Self::Finished),
             "MUSIC_STOP_REASON_FAILED" => Some(Self::Failed),
+            "MUSIC_STOP_REASON_SKIPPED" => Some(Self::Skipped),
             _ => None,
         }
     }

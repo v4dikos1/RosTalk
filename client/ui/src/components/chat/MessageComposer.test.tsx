@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { coreApi } from "@/core";
 import type { UserView } from "@/core/api";
+import { fixtureMessages } from "@/mock/chatFixtures";
 import { fixtureState } from "@/mock/fixtures";
 import { useCoreStore } from "@/store/coreStore";
 
@@ -108,6 +110,35 @@ describe("MessageComposer", () => {
     await user.click(screen.getByTestId("chat-input"));
     await user.keyboard("{Enter}");
     expect(state.clear).not.toHaveBeenCalled();
+  });
+
+  it("sends the original message id and clears the reply after sending", async () => {
+    const user = userEvent.setup();
+    const original = fixtureMessages[2]!;
+    const clearReply = vi.fn();
+    const send = vi.spyOn(coreApi, "sendMessage").mockResolvedValue(undefined);
+    try {
+      renderComposer(
+        <MessageComposer
+          target={target}
+          placeholder="Message"
+          canSend
+          canAttach
+          uploads={uploads()}
+          replyTo={original}
+          onClearReply={clearReply}
+        />,
+      );
+
+      expect(screen.getByTestId("reply-draft")).toHaveTextContent(original.senderNickname);
+      expect(screen.getByTestId("chat-input")).toHaveFocus();
+      await user.keyboard("Thanks{Enter}");
+
+      expect(send).toHaveBeenCalledWith(target, "Thanks", [], original.id);
+      expect(clearReply).toHaveBeenCalledWith(original.id);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it("disables writing when the channel does not allow it", () => {

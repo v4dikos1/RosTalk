@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/state.proto.
  */
 export const file_rostalk_v1_state: GenFile = /*@__PURE__*/
-  fileDesc("ChZyb3N0YWxrL3YxL3N0YXRlLnByb3RvEgpyb3N0YWxrLnYxIp8CCg5TZXJ2ZXJTbmFwc2hvdBImCgZzZXJ2ZXIYASABKAsyFi5yb3N0YWxrLnYxLlNlcnZlckluZm8SHwoFcm9sZXMYAiADKAsyEC5yb3N0YWxrLnYxLlJvbGUSJQoIY2hhbm5lbHMYAyADKAsyEy5yb3N0YWxrLnYxLkNoYW5uZWwSHwoFdXNlcnMYBCADKAsyEC5yb3N0YWxrLnYxLlVzZXISLgoLcGVybWlzc2lvbnMYBSABKAsyGS5yb3N0YWxrLnYxLk15UGVybWlzc2lvbnMSJwoGdW5yZWFkGAYgASgLMhcucm9zdGFsay52MS5VbnJlYWRTdGF0ZRIjCgdtZW1iZXJzGAcgAygLMhIucm9zdGFsay52MS5NZW1iZXIirgIKClNlcnZlckluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhgKEHByb3RvY29sX3ZlcnNpb24YAyABKA0SCgoCaWQYBCABKAwSKQoKbG9naW5fbW9kZRgFIAEoDjIVLnJvc3RhbGsudjEuTG9naW5Nb2RlEhEKCW1heF91c2VycxgGIAEoDRIUCgxvbmxpbmVfdXNlcnMYByABKA0SFAoMcGFzc3dvcmRfc2V0GAggASgIEhwKFG1heF9hdHRhY2htZW50X2J5dGVzGAkgASgEEhEKCWljb25faGFzaBgKIAEoCRITCgtnaWZfZW5hYmxlZBgLIAEoCBITCgtjaGF0X3R5cGluZxgMIAEoCBIWCg5jaGF0X3JlYWN0aW9ucxgNIAEoCCKCAQoEUm9sZRIKCgJpZBgBIAEoBBIMCgRuYW1lGAIgASgJEg0KBWNvbG9yGAMgASgNEhAKCHBvc2l0aW9uGAQgASgFEi4KC3Blcm1pc3Npb25zGAUgASgLMhkucm9zdGFsay52MS5QZXJtaXNzaW9uU2V0Eg8KB2J1aWx0aW4YBiABKAgivAIKB0NoYW5uZWwSCgoCaWQYASABKAQSEQoJcGFyZW50X2lkGAIgASgEEhAKCHBvc2l0aW9uGAMgASgFEgwKBG5hbWUYBCABKAkSDQoFdG9waWMYBSABKAkSJQoEa2luZBgGIAEoDjIXLnJvc3RhbGsudjEuQ2hhbm5lbEtpbmQSEgoKdXNlcl9saW1pdBgHIAEoDRIaChJwYXNzd29yZF9wcm90ZWN0ZWQYCCABKAgSLwoNdm9pY2VfcHJvZmlsZRgJIAEoDjIYLnJvc3RhbGsudjEuVm9pY2VQcm9maWxlEhEKCXRlbXBvcmFyeRgKIAEoCBISCgp1c2VyX2NvdW50GAsgASgNEgsKA2FmaxgMIAEoCBInCgVtdXNpYxgNIAEoCzIYLnJvc3RhbGsudjEuQ2hhbm5lbE11c2ljImYKDENoYW5uZWxNdXNpYxILCgN1cmwYASABKAkSEgoKc3RhcnRlZF9ieRgCIAEoBBIOCgZwYXVzZWQYAyABKAgSEwoLcG9zaXRpb25fbXMYBCABKAQSEAoIcmV2aXNpb24YBSABKAQi9QEKBFVzZXISCgoCaWQYASABKAQSEAoIbmlja25hbWUYAiABKAkSEAoIcm9sZV9pZHMYAyADKAQSEgoKY2hhbm5lbF9pZBgEIAEoBBIrCgt2b2ljZV9zdGF0ZRgFIAEoCzIWLnJvc3RhbGsudjEuVm9pY2VTdGF0ZRIRCglzdHJlYW1pbmcYBiABKAgSGwoTc3RyZWFtX3N5c3RlbV9hdWRpbxgKIAEoCBIcChRjb25uZWN0ZWRfYXRfdW5peF9tcxgHIAEoAxITCgthdmF0YXJfaGFzaBgIIAEoCRIZChF3YXRjaGluZ191c2VyX2lkcxgJIAMoBCJrCgZNZW1iZXISCgoCaWQYASABKAQSEAoIbmlja25hbWUYAiABKAkSEAoIcm9sZV9pZHMYAyADKAQSEwoLYXZhdGFyX2hhc2gYBCABKAkSHAoUbGFzdF9zZWVuX2F0X3VuaXhfbXMYBSABKAMijgEKClZvaWNlU3RhdGUSEgoKc2VsZl9tdXRlZBgBIAEoCBIVCg1zZWxmX2RlYWZlbmVkGAIgASgIEhQKDHNlcnZlcl9tdXRlZBgDIAEoCBIXCg9zZXJ2ZXJfZGVhZmVuZWQYBCABKAgSDAoEYXdheRgFIAEoCBIYChBwcmlvcml0eV9zcGVha2VyGAYgASgIIjwKDVBlcm1pc3Npb25TZXQSKwoLcGVybWlzc2lvbnMYASADKA4yFi5yb3N0YWxrLnYxLlBlcm1pc3Npb24iVgoSQ2hhbm5lbFBlcm1pc3Npb25zEhIKCmNoYW5uZWxfaWQYASABKAQSLAoJZWZmZWN0aXZlGAIgASgLMhkucm9zdGFsay52MS5QZXJtaXNzaW9uU2V0ImwKDU15UGVybWlzc2lvbnMSKQoGc2VydmVyGAEgASgLMhkucm9zdGFsay52MS5QZXJtaXNzaW9uU2V0EjAKCGNoYW5uZWxzGAIgAygLMh4ucm9zdGFsay52MS5DaGFubmVsUGVybWlzc2lvbnMqbAoJTG9naW5Nb2RlEhoKFkxPR0lOX01PREVfVU5TUEVDSUZJRUQQABIVChFMT0dJTl9NT0RFX0lOVklURRABEhcKE0xPR0lOX01PREVfUEFTU1dPUkQQAhITCg9MT0dJTl9NT0RFX09QRU4QAypaCgtDaGFubmVsS2luZBIcChhDSEFOTkVMX0tJTkRfVU5TUEVDSUZJRUQQABIWChJDSEFOTkVMX0tJTkRfVk9JQ0UQARIVChFDSEFOTkVMX0tJTkRfVEVYVBACKnsKDFZvaWNlUHJvZmlsZRIdChlWT0lDRV9QUk9GSUxFX1VOU1BFQ0lGSUVEEAASFwoTVk9JQ0VfUFJPRklMRV9WT0lDRRABEhoKFlZPSUNFX1BST0ZJTEVfVk9JQ0VfSFEQAhIXChNWT0lDRV9QUk9GSUxFX01VU0lDEAMq8wUKClBlcm1pc3Npb24SGgoWUEVSTUlTU0lPTl9VTlNQRUNJRklFRBAAEhwKGFBFUk1JU1NJT05fTUFOQUdFX1NFUlZFUhABEhsKF1BFUk1JU1NJT05fTUFOQUdFX1JPTEVTEAISHgoaUEVSTUlTU0lPTl9NQU5BR0VfQ0hBTk5FTFMQAxIdChlQRVJNSVNTSU9OX01BTkFHRV9JTlZJVEVTEAQSHQoZUEVSTUlTU0lPTl9WSUVXX0FVRElUX0xPRxAFEhMKD1BFUk1JU1NJT05fS0lDSxAGEhIKDlBFUk1JU1NJT05fQkFOEAcSGwoXUEVSTUlTU0lPTl9NT1ZFX01FTUJFUlMQCBIbChdQRVJNSVNTSU9OX01VVEVfTUVNQkVSUxAJEh0KGVBFUk1JU1NJT05fREVBRkVOX01FTUJFUlMQChIbChdQRVJNSVNTSU9OX1ZJRVdfQ0hBTk5FTBAUEhsKF1BFUk1JU1NJT05fSk9JTl9DSEFOTkVMEBUSFAoQUEVSTUlTU0lPTl9TUEVBSxAWEiMKH1BFUk1JU1NJT05fVVNFX1ZPSUNFX0FDVElWQVRJT04QFxIfChtQRVJNSVNTSU9OX1BSSU9SSVRZX1NQRUFLRVIQGBIgChxQRVJNSVNTSU9OX0JZUEFTU19VU0VSX0xJTUlUEBkSJgoiUEVSTUlTU0lPTl9CWVBBU1NfQ0hBTk5FTF9QQVNTV09SRBAaEhUKEVBFUk1JU1NJT05fU1RSRUFNEB4SGAoUUEVSTUlTU0lPTl9TVFJFQU1fSFEQHxIiCh5QRVJNSVNTSU9OX0NSRUFURV9URU1QX0NIQU5ORUwQKBIeChpQRVJNSVNTSU9OX0NIQU5HRV9OSUNLTkFNRRApEhwKGFBFUk1JU1NJT05fU0VORF9NRVNTQUdFUxAyEhsKF1BFUk1JU1NJT05fQVRUQUNIX0ZJTEVTEDMSHgoaUEVSTUlTU0lPTl9NQU5BR0VfTUVTU0FHRVMQNEI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM", [file_rostalk_v1_chat]);
+  fileDesc("ChZyb3N0YWxrL3YxL3N0YXRlLnByb3RvEgpyb3N0YWxrLnYxIp8CCg5TZXJ2ZXJTbmFwc2hvdBImCgZzZXJ2ZXIYASABKAsyFi5yb3N0YWxrLnYxLlNlcnZlckluZm8SHwoFcm9sZXMYAiADKAsyEC5yb3N0YWxrLnYxLlJvbGUSJQoIY2hhbm5lbHMYAyADKAsyEy5yb3N0YWxrLnYxLkNoYW5uZWwSHwoFdXNlcnMYBCADKAsyEC5yb3N0YWxrLnYxLlVzZXISLgoLcGVybWlzc2lvbnMYBSABKAsyGS5yb3N0YWxrLnYxLk15UGVybWlzc2lvbnMSJwoGdW5yZWFkGAYgASgLMhcucm9zdGFsay52MS5VbnJlYWRTdGF0ZRIjCgdtZW1iZXJzGAcgAygLMhIucm9zdGFsay52MS5NZW1iZXIixAIKClNlcnZlckluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhgKEHByb3RvY29sX3ZlcnNpb24YAyABKA0SCgoCaWQYBCABKAwSKQoKbG9naW5fbW9kZRgFIAEoDjIVLnJvc3RhbGsudjEuTG9naW5Nb2RlEhEKCW1heF91c2VycxgGIAEoDRIUCgxvbmxpbmVfdXNlcnMYByABKA0SFAoMcGFzc3dvcmRfc2V0GAggASgIEhwKFG1heF9hdHRhY2htZW50X2J5dGVzGAkgASgEEhEKCWljb25faGFzaBgKIAEoCRITCgtnaWZfZW5hYmxlZBgLIAEoCBITCgtjaGF0X3R5cGluZxgMIAEoCBIWCg5jaGF0X3JlYWN0aW9ucxgNIAEoCBIUCgxjaGF0X3JlcGxpZXMYDiABKAgiggEKBFJvbGUSCgoCaWQYASABKAQSDAoEbmFtZRgCIAEoCRINCgVjb2xvchgDIAEoDRIQCghwb3NpdGlvbhgEIAEoBRIuCgtwZXJtaXNzaW9ucxgFIAEoCzIZLnJvc3RhbGsudjEuUGVybWlzc2lvblNldBIPCgdidWlsdGluGAYgASgIIrwCCgdDaGFubmVsEgoKAmlkGAEgASgEEhEKCXBhcmVudF9pZBgCIAEoBBIQCghwb3NpdGlvbhgDIAEoBRIMCgRuYW1lGAQgASgJEg0KBXRvcGljGAUgASgJEiUKBGtpbmQYBiABKA4yFy5yb3N0YWxrLnYxLkNoYW5uZWxLaW5kEhIKCnVzZXJfbGltaXQYByABKA0SGgoScGFzc3dvcmRfcHJvdGVjdGVkGAggASgIEi8KDXZvaWNlX3Byb2ZpbGUYCSABKA4yGC5yb3N0YWxrLnYxLlZvaWNlUHJvZmlsZRIRCgl0ZW1wb3JhcnkYCiABKAgSEgoKdXNlcl9jb3VudBgLIAEoDRILCgNhZmsYDCABKAgSJwoFbXVzaWMYDSABKAsyGC5yb3N0YWxrLnYxLkNoYW5uZWxNdXNpYyKlAQoMQ2hhbm5lbE11c2ljEgsKA3VybBgBIAEoCRISCgpzdGFydGVkX2J5GAIgASgEEg4KBnBhdXNlZBgDIAEoCBITCgtwb3NpdGlvbl9tcxgEIAEoBBIQCghyZXZpc2lvbhgFIAEoBBIQCgh0cmFja19pZBgGIAEoBBIrCgVxdWV1ZRgHIAMoCzIcLnJvc3RhbGsudjEuUXVldWVkTXVzaWNUcmFjayI9ChBRdWV1ZWRNdXNpY1RyYWNrEgoKAmlkGAEgASgEEgsKA3VybBgCIAEoCRIQCghhZGRlZF9ieRgDIAEoBCL1AQoEVXNlchIKCgJpZBgBIAEoBBIQCghuaWNrbmFtZRgCIAEoCRIQCghyb2xlX2lkcxgDIAMoBBISCgpjaGFubmVsX2lkGAQgASgEEisKC3ZvaWNlX3N0YXRlGAUgASgLMhYucm9zdGFsay52MS5Wb2ljZVN0YXRlEhEKCXN0cmVhbWluZxgGIAEoCBIbChNzdHJlYW1fc3lzdGVtX2F1ZGlvGAogASgIEhwKFGNvbm5lY3RlZF9hdF91bml4X21zGAcgASgDEhMKC2F2YXRhcl9oYXNoGAggASgJEhkKEXdhdGNoaW5nX3VzZXJfaWRzGAkgAygEImsKBk1lbWJlchIKCgJpZBgBIAEoBBIQCghuaWNrbmFtZRgCIAEoCRIQCghyb2xlX2lkcxgDIAMoBBITCgthdmF0YXJfaGFzaBgEIAEoCRIcChRsYXN0X3NlZW5fYXRfdW5peF9tcxgFIAEoAyKOAQoKVm9pY2VTdGF0ZRISCgpzZWxmX211dGVkGAEgASgIEhUKDXNlbGZfZGVhZmVuZWQYAiABKAgSFAoMc2VydmVyX211dGVkGAMgASgIEhcKD3NlcnZlcl9kZWFmZW5lZBgEIAEoCBIMCgRhd2F5GAUgASgIEhgKEHByaW9yaXR5X3NwZWFrZXIYBiABKAgiPAoNUGVybWlzc2lvblNldBIrCgtwZXJtaXNzaW9ucxgBIAMoDjIWLnJvc3RhbGsudjEuUGVybWlzc2lvbiJWChJDaGFubmVsUGVybWlzc2lvbnMSEgoKY2hhbm5lbF9pZBgBIAEoBBIsCgllZmZlY3RpdmUYAiABKAsyGS5yb3N0YWxrLnYxLlBlcm1pc3Npb25TZXQibAoNTXlQZXJtaXNzaW9ucxIpCgZzZXJ2ZXIYASABKAsyGS5yb3N0YWxrLnYxLlBlcm1pc3Npb25TZXQSMAoIY2hhbm5lbHMYAiADKAsyHi5yb3N0YWxrLnYxLkNoYW5uZWxQZXJtaXNzaW9ucypsCglMb2dpbk1vZGUSGgoWTE9HSU5fTU9ERV9VTlNQRUNJRklFRBAAEhUKEUxPR0lOX01PREVfSU5WSVRFEAESFwoTTE9HSU5fTU9ERV9QQVNTV09SRBACEhMKD0xPR0lOX01PREVfT1BFThADKloKC0NoYW5uZWxLaW5kEhwKGENIQU5ORUxfS0lORF9VTlNQRUNJRklFRBAAEhYKEkNIQU5ORUxfS0lORF9WT0lDRRABEhUKEUNIQU5ORUxfS0lORF9URVhUEAIqewoMVm9pY2VQcm9maWxlEh0KGVZPSUNFX1BST0ZJTEVfVU5TUEVDSUZJRUQQABIXChNWT0lDRV9QUk9GSUxFX1ZPSUNFEAESGgoWVk9JQ0VfUFJPRklMRV9WT0lDRV9IURACEhcKE1ZPSUNFX1BST0ZJTEVfTVVTSUMQAyrzBQoKUGVybWlzc2lvbhIaChZQRVJNSVNTSU9OX1VOU1BFQ0lGSUVEEAASHAoYUEVSTUlTU0lPTl9NQU5BR0VfU0VSVkVSEAESGwoXUEVSTUlTU0lPTl9NQU5BR0VfUk9MRVMQAhIeChpQRVJNSVNTSU9OX01BTkFHRV9DSEFOTkVMUxADEh0KGVBFUk1JU1NJT05fTUFOQUdFX0lOVklURVMQBBIdChlQRVJNSVNTSU9OX1ZJRVdfQVVESVRfTE9HEAUSEwoPUEVSTUlTU0lPTl9LSUNLEAYSEgoOUEVSTUlTU0lPTl9CQU4QBxIbChdQRVJNSVNTSU9OX01PVkVfTUVNQkVSUxAIEhsKF1BFUk1JU1NJT05fTVVURV9NRU1CRVJTEAkSHQoZUEVSTUlTU0lPTl9ERUFGRU5fTUVNQkVSUxAKEhsKF1BFUk1JU1NJT05fVklFV19DSEFOTkVMEBQSGwoXUEVSTUlTU0lPTl9KT0lOX0NIQU5ORUwQFRIUChBQRVJNSVNTSU9OX1NQRUFLEBYSIwofUEVSTUlTU0lPTl9VU0VfVk9JQ0VfQUNUSVZBVElPThAXEh8KG1BFUk1JU1NJT05fUFJJT1JJVFlfU1BFQUtFUhAYEiAKHFBFUk1JU1NJT05fQllQQVNTX1VTRVJfTElNSVQQGRImCiJQRVJNSVNTSU9OX0JZUEFTU19DSEFOTkVMX1BBU1NXT1JEEBoSFQoRUEVSTUlTU0lPTl9TVFJFQU0QHhIYChRQRVJNSVNTSU9OX1NUUkVBTV9IURAfEiIKHlBFUk1JU1NJT05fQ1JFQVRFX1RFTVBfQ0hBTk5FTBAoEh4KGlBFUk1JU1NJT05fQ0hBTkdFX05JQ0tOQU1FECkSHAoYUEVSTUlTU0lPTl9TRU5EX01FU1NBR0VTEDISGwoXUEVSTUlTU0lPTl9BVFRBQ0hfRklMRVMQMxIeChpQRVJNSVNTSU9OX01BTkFHRV9NRVNTQUdFUxA0Qj9aPWdpdGh1Yi5jb20vdjRkaWtvczEvUm9zVGFsay9wcm90by9nZW4vZ28vcm9zdGFsay92MTtyb3N0YWxrdjFiBnByb3RvMw", [file_rostalk_v1_chat]);
 
 /**
  * ServerSnapshot is the complete client-visible state of the server.
@@ -191,6 +191,13 @@ export type ServerInfo = Message<"rostalk.v1.ServerInfo"> & {
    * @generated from field: bool chat_reactions = 13;
    */
   chatReactions: boolean;
+
+  /**
+   * True when the server stores and relays replies to chat messages.
+   *
+   * @generated from field: bool chat_replies = 14;
+   */
+  chatReplies: boolean;
 };
 
 /**
@@ -419,6 +426,18 @@ export type ChannelMusic = Message<"rostalk.v1.ChannelMusic"> & {
    * @generated from field: uint64 revision = 5;
    */
   revision: bigint;
+
+  /**
+   * Stable across seeks, pause and queue edits. Zero on older servers.
+   *
+   * @generated from field: uint64 track_id = 6;
+   */
+  trackId: bigint;
+
+  /**
+   * @generated from field: repeated rostalk.v1.QueuedMusicTrack queue = 7;
+   */
+  queue: QueuedMusicTrack[];
 };
 
 /**
@@ -427,6 +446,33 @@ export type ChannelMusic = Message<"rostalk.v1.ChannelMusic"> & {
  */
 export const ChannelMusicSchema: GenMessage<ChannelMusic> = /*@__PURE__*/
   messageDesc(file_rostalk_v1_state, 4);
+
+/**
+ * @generated from message rostalk.v1.QueuedMusicTrack
+ */
+export type QueuedMusicTrack = Message<"rostalk.v1.QueuedMusicTrack"> & {
+  /**
+   * @generated from field: uint64 id = 1;
+   */
+  id: bigint;
+
+  /**
+   * @generated from field: string url = 2;
+   */
+  url: string;
+
+  /**
+   * @generated from field: uint64 added_by = 3;
+   */
+  addedBy: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.QueuedMusicTrack.
+ * Use `create(QueuedMusicTrackSchema)` to create a new message.
+ */
+export const QueuedMusicTrackSchema: GenMessage<QueuedMusicTrack> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_state, 5);
 
 /**
  * User is an online user as seen by other clients. Users that are offline are
@@ -525,7 +571,7 @@ export type User = Message<"rostalk.v1.User"> & {
  * Use `create(UserSchema)` to create a new message.
  */
 export const UserSchema: GenMessage<User> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 5);
+  messageDesc(file_rostalk_v1_state, 6);
 
 /**
  * Member is one non-banned user known to the server, online or offline. It is
@@ -578,7 +624,7 @@ export type Member = Message<"rostalk.v1.Member"> & {
  * Use `create(MemberSchema)` to create a new message.
  */
 export const MemberSchema: GenMessage<Member> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 6);
+  messageDesc(file_rostalk_v1_state, 7);
 
 /**
  * VoiceState holds the flags shown next to a user. Speaking is not part of it:
@@ -636,7 +682,7 @@ export type VoiceState = Message<"rostalk.v1.VoiceState"> & {
  * Use `create(VoiceStateSchema)` to create a new message.
  */
 export const VoiceStateSchema: GenMessage<VoiceState> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 7);
+  messageDesc(file_rostalk_v1_state, 8);
 
 /**
  * PermissionSet is a set of granted permissions.
@@ -658,7 +704,7 @@ export type PermissionSet = Message<"rostalk.v1.PermissionSet"> & {
  * Use `create(PermissionSetSchema)` to create a new message.
  */
 export const PermissionSetSchema: GenMessage<PermissionSet> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 8);
+  messageDesc(file_rostalk_v1_state, 9);
 
 /**
  * ChannelPermissions is the caller's effective permission set in one channel.
@@ -688,7 +734,7 @@ export type ChannelPermissions = Message<"rostalk.v1.ChannelPermissions"> & {
  * Use `create(ChannelPermissionsSchema)` to create a new message.
  */
 export const ChannelPermissionsSchema: GenMessage<ChannelPermissions> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 9);
+  messageDesc(file_rostalk_v1_state, 10);
 
 /**
  * MyPermissions is the caller's own permission view. It is advisory for the UI:
@@ -719,7 +765,7 @@ export type MyPermissions = Message<"rostalk.v1.MyPermissions"> & {
  * Use `create(MyPermissionsSchema)` to create a new message.
  */
 export const MyPermissionsSchema: GenMessage<MyPermissions> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_state, 10);
+  messageDesc(file_rostalk_v1_state, 11);
 
 /**
  * LoginMode is the server admission policy.

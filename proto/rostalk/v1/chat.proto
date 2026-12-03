@@ -68,6 +68,18 @@ message Message {
   // of each emoji (stage P39). Empty when nobody reacted, when the server
   // does not support reactions, or for a message that was just deleted.
   repeated Reaction reactions = 11;
+
+  // The earlier message this replies to in the same conversation.
+  MessageReply reply = 12;
+}
+
+// MessageReply identifies the original and carries its current preview.
+message MessageReply {
+  uint64 message_id = 1;
+  // Empty when the original has been removed.
+  string sender_nickname = 2;
+  // Up to 160 characters. Empty for an attachment-only message.
+  string excerpt = 3;
 }
 
 // Reaction is one emoji on a message with the users who chose it.
@@ -123,6 +135,9 @@ message ChatSend {
   // Ids returned by POST /api/v1/chat/attachments. Each attachment must be
   // owned by the caller, unclaimed and uploaded recently.
   repeated uint64 attachment_ids = 3;
+
+  // Earlier message in the same conversation, or 0 for an ordinary send.
+  uint64 reply_to_message_id = 4;
 }
 
 // EditMessage replaces the body of an own message. Moderators with

@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/set-state-in-effect -- data screens synchronise with the core through async requests */
 import { GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -56,6 +55,7 @@ export function RoleEditor({
   const [dragging, setDragging] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const dragId = useRef<number | null>(null);
+  const syncedSnapshot = useRef<string | null>(null);
 
   const ordered = useMemo(
     () => roles.slice().sort((a, b) => b.position - a.position || b.id - a.id),
@@ -64,11 +64,26 @@ export function RoleEditor({
   const selected = roles.find((role) => role.id === selectedId) ?? null;
 
   useEffect(() => {
-    if (selected) {
-      setDraftName(selected.name);
-      setDraftColor(colorToHex(selected.color));
-      setDraftPermissions([...selected.permissions]);
+    if (!selected) {
+      return;
     }
+    // The role list is rebuilt on every state refresh. Reset the draft only
+    // when the selected role or its confirmed values change, so an unrelated
+    // refresh keeps unsaved edits and a late save of another role cannot
+    // overwrite this one.
+    const snapshot = [
+      selected.id,
+      selected.name,
+      selected.color,
+      selected.permissions.join(","),
+    ].join("\u0000");
+    if (syncedSnapshot.current === snapshot) {
+      return;
+    }
+    syncedSnapshot.current = snapshot;
+    setDraftName(selected.name);
+    setDraftColor(colorToHex(selected.color));
+    setDraftPermissions([...selected.permissions]);
   }, [selected]);
 
   function canEdit(role: AdminRole): boolean {

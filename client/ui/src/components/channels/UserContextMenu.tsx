@@ -285,7 +285,7 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
         <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
           <span className="min-w-0">
             <span className="block truncate text-[12px] font-semibold text-foreground">
-              {isSelf ? t("users.you") : user.nickname}
+              {user.nickname}
             </span>
             {status ? (
               <span className="block truncate text-[10px] text-faint">

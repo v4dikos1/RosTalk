@@ -1326,6 +1326,7 @@ mod tests {
                             paused: false,
                             position_ms: 1_000 * revision,
                             revision,
+                            ..Default::default()
                         }),
                         ..Default::default()
                     }),
@@ -1420,6 +1421,7 @@ mod tests {
             gif_enabled: false,
             chat_typing: false,
             chat_reactions: false,
+            chat_replies: false,
         }
     }
 

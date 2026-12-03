@@ -3,7 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ChannelView, ChatTarget, UserView } from "@/core/api";
-import { conversationKey, DEFAULT_MAX_UPLOAD_BYTES, mentionCandidates } from "@/lib/chat";
+import {
+  conversationKey,
+  DEFAULT_MAX_UPLOAD_BYTES,
+  mentionCandidates,
+} from "@/lib/chat";
 import { hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/store/chatStore";
@@ -41,6 +45,10 @@ export function ChatPanel({
   const proxy = useChatStore((store) => store.proxy);
   const setActive = useChatStore((store) => store.setActive);
   const [dragging, setDragging] = useState(false);
+  const [replyDraft, setReplyDraft] = useState<{
+    scope: string;
+    messageId: number;
+  } | null>(null);
   const dragDepth = useRef(0);
 
   const channelPermissions = useMemo(() => {
@@ -71,6 +79,16 @@ export function ChatPanel({
 
   const permissions = target.kind === "channel" ? channelPermissions : directPermissions;
   const canSend = hasPermission(permissions, "sendMessages");
+  const canReply =
+    canSend && state?.connection === "connected" && state.server?.chatReplies === true;
+  const replyScope = `${state?.server?.id ?? ""}:${key}`;
+  const replyTo = useChatStore((store) =>
+    canReply && replyDraft?.scope === replyScope
+      ? store.conversations[key]?.messages.find(
+          (message) => message.id === replyDraft.messageId,
+        )
+      : undefined,
+  );
   const canAttach = hasPermission(permissions, "attachFiles");
   const mentionOptions = useMemo(
     () => mentionCandidates(state?.users ?? [], target, state?.selfUserId ?? 0),
@@ -153,6 +171,11 @@ export function ChatPanel({
         target={target}
         canManage={canManage}
         active={active}
+        onReply={
+          canReply
+            ? (message) => setReplyDraft({ scope: replyScope, messageId: message.id })
+            : undefined
+        }
       />
       <TypingIndicator target={target} />
       <MessageComposer
@@ -162,6 +185,14 @@ export function ChatPanel({
         canAttach={canAttach}
         mentionCandidates={mentionOptions}
         uploads={uploads}
+        replyTo={replyTo}
+        onClearReply={(messageId) =>
+          setReplyDraft((current) =>
+            current?.scope === replyScope && current.messageId === messageId
+              ? null
+              : current,
+          )
+        }
       />
       <div
         aria-hidden={!dragging}

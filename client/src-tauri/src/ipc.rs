@@ -186,8 +186,10 @@ pub async fn send_message(
     target: ChatTarget,
     body: String,
     attachment_ids: Vec<u64>,
+    reply_to_message_id: Option<u64>,
 ) -> Result<(), CoreError> {
-    core.send_message(target, body, attachment_ids).await
+    core.send_message(target, body, attachment_ids, reply_to_message_id)
+        .await
 }
 
 /// Replaces the body of a message.

@@ -34,6 +34,32 @@ test("keyboard placement and public tree", async ({ page }, testInfo) => {
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("peer.png"), animations: "disabled" });
 });
 
+test("the first earned star can top the tree and Escape closes the ornament editor", async ({ page }, info) => {
+  await page.goto("http://127.0.0.1:1431/");
+  await page.evaluate(() => { document.body.innerHTML = ""; });
+  await page.addScriptTag({ type: "module", url: "/src/features/new-year/GameRoot.fixture.tsx" });
+  await page.waitForFunction(() => "nyFixture" in window);
+  await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({
+    state: { inventory: [{ itemId: "star-topper", qty: 2 }, { itemId: "deer-gold", qty: 1 }] },
+  }));
+  const tree = page.getByTestId("new-year-game");
+  await expect(tree.locator("[data-topper]")).toHaveCount(0);
+  const star = tree.getByRole("button", { name: /Star topper/i }).last();
+  await star.click();
+  await star.focus();
+  await page.keyboard.press("Enter");
+  const topper = tree.locator("[data-topper]");
+  await expect(topper).toHaveCount(1);
+  await expect(topper.getByRole("img")).toHaveAttribute("src", /\/decor\/star\.webp(?:\?|$)/);
+  await tree.getByRole("spinbutton", { name: "Scale" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(tree).toBeVisible();
+  await expect(tree.getByRole("spinbutton", { name: "Scale" })).toHaveCount(0);
+  await expect(topper).toBeFocused();
+  await expect(topper).toHaveCSS("outline-style", "none");
+  await tree.screenshot({ path: info.outputPath("earned-star.png"), animations: "disabled" });
+});
+
 test("arrow and Delete target the ornament reached by Tab", async ({ page }, testInfo) => {
   await page.goto("http://127.0.0.1:1431/");
   await page.evaluate(() => { document.body.innerHTML = ""; });
@@ -68,7 +94,7 @@ test("reel reveals the receipt", async ({ page }, testInfo) => {
   await page.evaluate(() => (window as unknown as FixtureWindow).nyFixture.mount({ state: { flakes: 6 } }));
   await page.getByRole("button", { name: "Snowflakes: 6" }).click();
   await page.getByRole("button", { name: "Open for 6 snowflakes" }).click();
-  await expect(page.getByText(/You received:/)).toBeVisible();
+  await expect(page.locator(".ny-reel-result")).toBeVisible();
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("reel.png"), animations: "disabled" });
 });
 
@@ -110,7 +136,8 @@ test("the collection hangs owned ornaments and unlocks scene decorations from th
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.locator(".ny-snowman")).toHaveCount(1);
   await expect(page.locator(".ny-placement")).toHaveCount(1);
-  await page.getByRole("button", { name: "Scene motion" }).click();
-  await expect(page.locator(".ny-snow")).toHaveCSS("animation-name", "none");
+  await expect(page.getByRole("button", { name: "Scene motion" })).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".ny-snow").first()).toHaveCSS("animation-name", "none");
   await page.getByTestId("new-year-game").screenshot({ path: testInfo.outputPath("aurora-collection.png"), animations: "disabled" });
 });

@@ -92,3 +92,19 @@ UPDATE ny_seasons SET zone = zone WHERE season = ?;
 
 -- name: GetNYDay :one
 SELECT * FROM ny_days WHERE season = ? AND user_id = ? AND day = ?;
+
+-- name: ListNYCatalog :many
+SELECT item_id, title, rarity, weight, image_hash FROM ny_catalog ORDER BY item_id;
+
+-- name: GetNYCatalogImage :one
+SELECT image FROM ny_catalog WHERE image_hash = ? AND image_hash <> '' LIMIT 1;
+
+-- name: PutNYCatalogItem :exec
+INSERT INTO ny_catalog (item_id, title, rarity, weight, image, image_hash)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(item_id) DO UPDATE SET
+    title = excluded.title,
+    rarity = excluded.rarity,
+    weight = excluded.weight,
+    image = COALESCE(excluded.image, ny_catalog.image),
+    image_hash = CASE WHEN excluded.image_hash = '' THEN ny_catalog.image_hash ELSE excluded.image_hash END;

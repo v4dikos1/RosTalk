@@ -173,7 +173,8 @@ describe("UserContextMenu", () => {
     useAppStore.setState({ userMenu: { userId: 1, x: 120, y: 80 } });
     render(<UserContextMenu />);
 
-    expect(screen.getByText("Вы")).toBeInTheDocument();
+    expect(screen.getByText("Alex")).toBeInTheDocument();
+    expect(screen.queryByText("Вы")).toBeNull();
     expect(screen.queryByTestId("user-menu-volume")).not.toBeInTheDocument();
     expect(screen.queryByTestId("user-menu-slider")).not.toBeInTheDocument();
     expect(screen.queryByTestId("user-menu-mute")).not.toBeInTheDocument();

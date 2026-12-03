@@ -85,6 +85,21 @@ describe("MemberProfileDialog", () => {
     expect(chips[1]?.getAttribute("style")).toContain("#8ab4f8");
   });
 
+  it("opens a full-window avatar and returns focus to the profile on Escape", async () => {
+    const user = userEvent.setup();
+    const peer = structuredClone(fixtureState.users.find((entry) => entry.id === 2)!);
+    peer.avatarHash = "a".repeat(64);
+    renderProfile({ user: peer });
+
+    const trigger = screen.getByRole("button", { name: "Открыть аватар" });
+    await user.click(trigger);
+    expect(screen.getByTestId("member-profile-avatar-full")).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("member-profile-avatar-full")).toBeNull();
+    expect(screen.getByTestId("member-profile")).toBeVisible();
+    expect(trigger).toHaveFocus();
+  });
+
   it("says so when the member has no roles", () => {
     const maxim = structuredClone(fixtureState.users.find((user) => user.id === 3)!);
     maxim.roleIds = [];

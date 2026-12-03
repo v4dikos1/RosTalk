@@ -7,7 +7,7 @@
  *
  * The bridge protocol is the one A4 defines:
  *   in:  load/play/pause/seek/volume/query
- *   out: ready/play/pause/finish/seek/error/sound/position
+ *   out: ready/loaded/play/pause/finish/seek/error/sound/position
  *
  * `window.__fakeWidget` is the Playwright control surface. It is not part of
  * any production bundle.
@@ -72,11 +72,11 @@
         state.url = String(message.url || "");
         state.position = 0;
         state.paused = true;
-        emit("ready");
         if (unavailable()) {
           emit("error", { kind: "invalid_url" });
           return;
         }
+        emit("loaded");
         publishSound();
         publishPosition();
         return;

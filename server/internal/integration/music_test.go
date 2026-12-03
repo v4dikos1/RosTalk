@@ -134,6 +134,48 @@ func TestChannelMusicReachesEveryListenerAndALateJoiner(t *testing.T) {
 	waitMusic(t, late, channelID, nil)
 }
 
+func TestChannelMusicQueueFromAnotherParticipant(t *testing.T) {
+	app := newChannelsTestApp(t)
+	channelID := uint64(app.Channels.List()[0].ID)
+	starter := connectTestClient(t, app, "queue-starter")
+	listener := connectTestClient(t, app, "queue-listener")
+	ctx, cancel := connectContext(t)
+	defer cancel()
+	for _, client := range []*testClient{starter, listener} {
+		if err := client.join(ctx, channelID, ""); err != nil {
+			t.Fatalf("join lobby: %v", err)
+		}
+	}
+	start := musicStart(sharedTrack)
+	start.GetStart().SupportsQueue = true
+	if reply := requestMusic(t, starter, start); reply.GetAck() == nil {
+		t.Fatalf("start: %v", reply.GetError())
+	}
+	const nextURL = "https://soundcloud.com/artist/queued-track"
+	enqueue := &rostalkv1.SetChannelMusic{Action: &rostalkv1.SetChannelMusic_Enqueue{
+		Enqueue: &rostalkv1.MusicEnqueue{Url: nextURL},
+	}}
+	if reply := requestMusic(t, listener, enqueue); reply.GetAck() == nil {
+		t.Fatalf("enqueue: %v", reply.GetError())
+	}
+	waitMusic(t, starter, channelID, func(current *rostalkv1.ChannelMusic) bool {
+		queue := current.GetQueue()
+		return len(queue) == 1 && queue[0].GetUrl() == nextURL &&
+			queue[0].GetAddedBy() == listener.conn.welcome.GetSelfUserId()
+	})
+	finish := &rostalkv1.SetChannelMusic{Action: &rostalkv1.SetChannelMusic_Stop{
+		Stop: &rostalkv1.MusicStop{
+			Reason:  rostalkv1.MusicStopReason_MUSIC_STOP_REASON_FINISHED,
+			TrackId: starter.musicOf(channelID).GetTrackId(),
+		},
+	}}
+	if reply := requestMusic(t, starter, finish); reply.GetAck() == nil {
+		t.Fatalf("finish: %v", reply.GetError())
+	}
+	waitMusicTrack(t, listener, channelID, nextURL, starter.conn.welcome.GetSelfUserId())
+	requireMusicError(t, requestMusic(t, starter, finish), rostalkv1.ErrorCode_ERROR_CODE_REJECTED)
+}
+
 // TestChannelMusicRejectsPrivateLinks pins the privacy decision: an
 // unlisted `/s-<secret>` link is refused before it can reach the Welcome
 // snapshot or a ChannelUpdated that every viewer of the channel receives.

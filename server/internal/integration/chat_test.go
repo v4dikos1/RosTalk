@@ -189,6 +189,64 @@ func TestChatMessagesHistoryAndPermissions(t *testing.T) {
 	}
 }
 
+func TestChatRepliesStayInTheirConversation(t *testing.T) {
+	app := newTestApp(t, nil)
+	channelID := chatChannel(t, app)
+	admin := connectAdmin(t, app)
+	member := connectAs(t, app, roles.MemberName, "replier")
+	other := connectAs(t, app, roles.MemberName, "unrelated")
+	channel := channelTarget(channelID)
+	to := func(session *testSession) *rostalkv1.ChatTarget {
+		return &rostalkv1.ChatTarget{Target: &rostalkv1.ChatTarget_PeerUserId{PeerUserId: session.welcome.GetSelfUserId()}}
+	}
+
+	requestID := uint64(10)
+	request := func(session *testSession, payload any) *rostalkv1.ServerFrame {
+		requestID++
+		return sendChat(t, session, requestID, payload)
+	}
+	send := func(session *testSession, target *rostalkv1.ChatTarget, body string, original uint64) *rostalkv1.ServerFrame {
+		return request(session, &rostalkv1.ChatSend{Target: target, Body: body, ReplyToMessageId: original})
+	}
+
+	original := send(admin, channel, "question in the channel", 0).GetMessage()
+	if original == nil {
+		t.Fatal("original message was not stored")
+	}
+	reply := send(member, channel, "answer in the channel", original.GetId()).GetMessage().GetReply()
+	if reply.GetMessageId() != original.GetId() || reply.GetSenderNickname() != original.GetSenderNickname() ||
+		reply.GetExcerpt() != original.GetBody() {
+		t.Fatalf("channel reply = %+v, original = %+v", reply, original)
+	}
+	if got := send(member, to(admin), "cross-conversation reply", original.GetId()).GetError().GetCode(); got != rostalkv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("quoting a channel message in a DM = %v, want NOT_FOUND", got)
+	}
+
+	private := send(admin, to(member), "a private question", 0).GetMessage()
+	if private == nil {
+		t.Fatal("private message was not stored")
+	}
+	dm := send(member, to(admin), "private answer", private.GetId()).GetMessage().GetReply()
+	if dm.GetMessageId() != private.GetId() || dm.GetExcerpt() != private.GetBody() {
+		t.Fatalf("private reply = %+v, original = %+v", dm, private)
+	}
+	if got := send(other, to(admin), "unrelated DM reply", private.GetId()).GetError().GetCode(); got != rostalkv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("quoting a message in an unrelated DM = %v, want NOT_FOUND", got)
+	}
+
+	if result := request(admin, &rostalkv1.DeleteMessage{MessageId: original.GetId()}); result.GetError() != nil {
+		t.Fatalf("delete original: %v", result.GetError())
+	}
+	history := request(member, &rostalkv1.ChatHistoryRequest{Target: channel, Limit: 5}).GetChatHistory().GetMessages()
+	if len(history) != 1 {
+		t.Fatalf("channel history = %+v, want only the reply", history)
+	}
+	unavailable := history[0].GetReply()
+	if unavailable.GetMessageId() != original.GetId() || unavailable.GetSenderNickname() != "" || unavailable.GetExcerpt() != "" {
+		t.Fatalf("reply to deleted message = %+v", unavailable)
+	}
+}
+
 func TestChatRateLimit(t *testing.T) {
 	app := newTestApp(t, nil)
 	channelID := chatChannel(t, app)

@@ -95,7 +95,17 @@ message SetChannelMusic {
     // Stop the current track. FINISHED and FAILED are accepted only from the
     // user who started it.
     MusicStop stop = 5;
+    MusicEnqueue enqueue = 6;
+    MusicRemoveQueued remove_queued = 7;
   }
+}
+
+message MusicEnqueue {
+  string url = 1;
+}
+
+message MusicRemoveQueued {
+  uint64 entry_id = 1;
 }
 
 // MusicStart starts a track in the caller's voice channel.
@@ -106,6 +116,8 @@ message MusicStart {
 
   // Initial position in milliseconds, normally 0.
   uint64 position_ms = 2;
+  // The initiating client sends a track id with its playback reports.
+  bool supports_queue = 3;
 }
 
 // MusicPause pauses the current track.
@@ -133,6 +145,8 @@ message MusicStop {
   // Why the track stopped. STOPPED is a normal stop by the starter or a
   // moderator; FINISHED and FAILED are playback reports from the starter.
   MusicStopReason reason = 1;
+  // Playback generation observed by the widget. Zero is used by old clients.
+  uint64 track_id = 2;
 }
 
 // MusicStopReason explains the end of a shared track.
@@ -145,6 +159,7 @@ enum MusicStopReason {
   MUSIC_STOP_REASON_FINISHED = 2;
   // The widget could not play the track (removed, private or blocked).
   MUSIC_STOP_REASON_FAILED = 3;
+  MUSIC_STOP_REASON_SKIPPED = 4;
 }
 
 // RequestMediaCredentials asks for a media token without changing the channel.

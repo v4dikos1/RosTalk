@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
 )
 
@@ -66,11 +69,74 @@ func (s *Server) Handler() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p := r.URL.Path; p == newYearBase || strings.HasPrefix(p, newYearBase+"/") {
+			if suffix := strings.TrimPrefix(r.URL.EscapedPath(), newYearBase); suffix == "/catalog" || strings.HasPrefix(suffix, "/catalog/images/") {
+				s.serveNewYearCatalog(w, r, suffix)
+				return
+			}
 			s.serveNewYear(w, r)
 			return
 		}
 		s.mux.ServeHTTP(w, r)
 	})
+}
+
+var newYearImageHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (s *Server) serveNewYearCatalog(w http.ResponseWriter, r *http.Request, suffix string) {
+	p, authErr := s.requireChatUser(r)
+	if authErr != nil {
+		writeAPIError(w, authErr)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		writeError(w, http.StatusNotFound, "not_found", "the endpoint does not exist")
+		return
+	}
+	switch {
+	case suffix == "/catalog" && r.Method == http.MethodGet:
+		items, err := s.newYear.ListCatalog(r.Context())
+		s.writeNewYear(w, items, err)
+	case suffix == "/catalog" && r.Method == http.MethodPut:
+		if !s.plane.SubjectCan(p.subject, rostalkv1.Permission_PERMISSION_MANAGE_SERVER, 0) {
+			writeError(w, http.StatusForbidden, "permission_denied", "editing the catalogue requires manage_server")
+			return
+		}
+		if !s.newYearAllow(p.userID) {
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many New Year requests")
+			return
+		}
+		var body struct {
+			newyear.CatalogItem
+			Image []byte `json:"image"`
+		}
+		if !decodeNewYear(w, r, 3<<20, &body) {
+			return
+		}
+		item, err := s.newYear.SaveCatalogItem(r.Context(), body.CatalogItem, body.Image)
+		s.writeNewYear(w, item, err)
+	case strings.HasPrefix(suffix, "/catalog/images/") && r.Method == http.MethodGet:
+		hash := strings.TrimPrefix(suffix, "/catalog/images/")
+		if !newYearImageHash.MatchString(hash) {
+			writeError(w, http.StatusNotFound, "not_found", "the image does not exist")
+			return
+		}
+		data, err := s.newYear.CatalogImage(r.Context(), hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "the image does not exist")
+			return
+		}
+		if err != nil {
+			s.writeNewYear(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+		_, _ = w.Write(data)
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "the endpoint does not exist")
+	}
 }
 
 func matchNewYear(r *http.Request) (newYearRoute, int64, bool) {
@@ -132,7 +198,7 @@ func (s *Server) serveNewYear(w http.ResponseWriter, r *http.Request) {
 		state, err := s.newYear.Me(ctx, p.userID)
 		s.writeNewYear(w, state, err)
 	case nyTree:
-		if !s.newYearCanSee(p.userID, peer) {
+		if !s.newYearCanSee(ctx, p.userID, peer) {
 			writeError(w, http.StatusNotFound, "not_found", "the object does not exist")
 			return
 		}
@@ -285,11 +351,11 @@ func writeNewYearError(w http.ResponseWriter, rule newyear.RuleError) {
 	writeError(w, status, string(rule), newYearMessages[string(rule)])
 }
 
-func (s *Server) newYearCanSee(viewer, target int64) bool {
+func (s *Server) newYearCanSee(ctx context.Context, viewer, target int64) bool {
 	if viewer == target {
 		return true
 	}
-	return s.newYearVisible != nil && s.newYearVisible(viewer, target)
+	return s.newYearVisible != nil && s.newYearVisible(ctx, viewer, target)
 }
 
 func (s *Server) newYearAllow(user int64) bool {

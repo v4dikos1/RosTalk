@@ -14,6 +14,8 @@ type Rarity struct {
 	Items  []string
 }
 
+const starTopper = "star-topper"
+
 var sceneRewards = map[string]struct {
 	item string
 	bit  int64
@@ -38,7 +40,7 @@ func Catalog() []Rarity {
 		{"common", 60, []string{"ball-red", "ball-gold", "ball-blue", "candy-cane", "pine-cone", "snowflake"}},
 		{"rare", 25, []string{"ball-glass-house", "bell-gold", "ribbon-bow", "icicle-silver"}},
 		{"epic", 12, []string{"ball-aurora", "snow-globe", "gingerbread-house"}},
-		{"legendary", 3, []string{"star-topper", "deer-gold", "clock-midnight"}},
+		{"legendary", 3, []string{starTopper, "deer-gold", "clock-midnight"}},
 	}
 }
 
@@ -59,14 +61,25 @@ func secureDraw(bound int) (int, error) {
 	return int(n.Int64()), nil
 }
 
-func (s *Service) drawItem(includeDecor bool) (string, error) {
+func (s *Service) drawItem(availableDecor int64) (string, error) {
 	roll, err := s.boundedDraw(100)
 	if err != nil {
 		return "", err
 	}
 	for _, rarity := range Catalog() {
 		if roll < rarity.Weight {
-			if reward, ok := sceneRewards[rarity.Name]; includeDecor && ok {
+			// A quarter of one percent overall: 3% legendary tier times 1/12.
+			if rarity.Name == "legendary" {
+				ticket, err := s.boundedDraw(12)
+				if err != nil {
+					return "", err
+				}
+				if ticket == 0 {
+					return starTopper, nil
+				}
+				rarity.Items = rarity.Items[1:]
+			}
+			if reward, ok := sceneRewards[rarity.Name]; ok && availableDecor&reward.bit != 0 {
 				rarity.Items = append(rarity.Items, reward.item)
 			}
 			index, err := s.boundedDraw(len(rarity.Items))

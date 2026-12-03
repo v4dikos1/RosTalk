@@ -207,15 +207,16 @@ func TestSpinSpendReplayRefundAndRollback(t *testing.T) {
 	}, nil)
 	for range 2 {
 		reply := <-replies
-		if reply.Receipt.ItemID != "ball-red" || !reply.Receipt.Duplicate || reply.Receipt.Refund != 2 ||
-			reply.State.Flakes != 2 || reply.State.Inventory[0].Qty != 1 || len(reply.State.History) != 3 {
+		if reply.Receipt.ItemID != "ball-red" || !reply.Receipt.Duplicate || reply.Receipt.Refund != 0 ||
+			reply.State.Flakes != 0 || reply.State.Inventory[0].Qty != 2 || len(reply.State.History) != 2 {
 			t.Fatalf("incorrect duplicate receipt: %+v", reply)
 		}
 	}
 	now = now.AddDate(0, 1, 0)
 	replay, err := s.Spin(ctx, user, id(2), false)
 	check(t, err)
-	if replay.Receipt.RequestID != id(2) || replay.State.Phase != Gallery || replay.State.Flakes != 2 {
+	if replay.Receipt.RequestID != id(2) || replay.State.Phase != Gallery || replay.State.Flakes != 0 ||
+		replay.State.Inventory[0].Qty != 2 {
 		t.Fatalf("gallery receipt changed: %+v", replay)
 	}
 	_, err = s.Spin(ctx, user, id(3), false)
@@ -267,11 +268,11 @@ func TestNewYearDecorRewards(t *testing.T) {
 	}
 	const duplicateID = "f2d19398-48d3-4c89-a3a6-000000000003"
 	for _, includeDecor := range []bool{true, false} {
-		duplicate, err := s.Spin(ctx, user, duplicateID, includeDecor)
+		reply, err := s.Spin(ctx, user, duplicateID, includeDecor)
 		check(t, err)
-		if duplicate.Receipt.ItemID != "scene-deer" || !duplicate.Receipt.Duplicate ||
-			duplicate.Receipt.Refund != SpinRefund || duplicate.State.Flakes != SpinRefund {
-			t.Fatalf("duplicate or replay changed the wrong balance: %+v", duplicate)
+		if reply.Receipt.ItemID != "clock-midnight" || reply.Receipt.Duplicate ||
+			reply.Receipt.Refund != 0 || reply.State.Flakes != 0 || len(reply.State.Inventory) != 1 {
+			t.Fatalf("owned decor appeared in the reward pool: %+v", reply)
 		}
 	}
 }
@@ -297,8 +298,9 @@ func TestLayoutAndTreeProjection(t *testing.T) {
 
 	point := Placement{ItemID: "ball-red", X: 523, Y: 140, Scale: 100}
 	for _, p := range []Placement{
-		{X: 524, Y: 140, Scale: 100}, {X: 476, Y: 140, Scale: 100},
-		{X: 500, Y: 139, Scale: 100}, {X: 500, Y: 931, Scale: 100},
+		{X: 903, Y: 650, Scale: 100}, {X: 81, Y: 650, Scale: 100},
+		{X: 500, Y: 49, Scale: 100}, {X: 500, Y: 951, Scale: 100},
+		{X: 500, Y: 0, Scale: 100},
 		{X: 500, Y: 140, Scale: 59}, {X: 500, Y: 140, Scale: 141},
 		{X: 500, Y: 140, Scale: 100, Rotation: 46}, {X: 500, Y: 140, Scale: 100, Rotation: -46},
 	} {
@@ -341,7 +343,7 @@ func TestCatalogWeightBoundaries(t *testing.T) {
 			}
 			return 0, nil
 		}}
-		item, err := s.drawItem(false)
+		item, err := s.drawItem(0)
 		check(t, err)
 		if item != tc.item {
 			t.Fatalf("roll %d = %s, want %s", tc.roll, item, tc.item)

@@ -477,7 +477,7 @@ export function MembersPane({
         roles={roles}
         channels={channels}
         locale={locale}
-        onOpenTree={profileUser && connected && gameOpen ? () => { treeRestore.current = profileRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: profileUser.id, nickname: profileUser.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setProfileView(null); } : undefined}
+        onOpenTree={connected && gameOpen && (profileUser ?? profileMember) ? () => { const peer = profileUser ?? profileMember; if (!peer) return; treeRestore.current = profileRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: peer.id, nickname: peer.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setProfileView(null); } : undefined}
       />
     </aside>
   );
@@ -515,7 +515,7 @@ function MemberRow({
     .sort((a, b) => b.position - a.position)[0];
   const showRole = highestRole !== undefined && highestRole.position > 1;
   const roleLabel = roleName(highestRole, t);
-  const displayName = isSelf ? t("users.you") : user.nickname;
+  const displayName = user.nickname;
 
   function showMenu(row: HTMLButtonElement) {
     const rect = row.getBoundingClientRect();
@@ -649,6 +649,7 @@ function OfflineMemberRow({
         serverId={serverId}
         userId={member.id}
         avatarHash={member.avatarHash}
+        size="sm"
       />
       <span className="min-w-0 flex-1">
         <span

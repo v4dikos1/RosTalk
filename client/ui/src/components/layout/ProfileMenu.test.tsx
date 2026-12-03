@@ -1,7 +1,8 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { ServerSwitcher } from "@/components/servers/ServerSwitcher";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
@@ -80,6 +81,38 @@ describe("ProfileMenu", () => {
     await userEvent.click(screen.getByTestId("profile-panel"));
     await userEvent.click(screen.getByTestId("profile-menu-switch-server"));
     expect(useAppStore.getState().serverListOpen).toBe(true);
+  });
+
+  it("keeps the saved-server list open until Escape and reopens it", async () => {
+    render(
+      <>
+        <ProfileMenu />
+        <ServerSwitcher />
+      </>,
+    );
+    await userEvent.click(screen.getByTestId("profile-panel"));
+    await userEvent.click(screen.getByTestId("profile-menu-switch-server"));
+
+    expect(await screen.findByTestId("server-menu")).toBeInTheDocument();
+    // Radix restores focus from the closed menu on a 0 ms timer; the list must
+    // survive that tick instead of being dismissed as a focus-outside.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(useAppStore.getState().serverListOpen).toBe(true);
+    expect(screen.getByTestId("server-menu")).toBeInTheDocument();
+    expect(screen.queryByTestId("profile-menu")).toBeNull();
+    // Focus went to the list, not back to the trigger of the closed menu.
+    expect(document.activeElement).not.toBe(screen.getByTestId("profile-panel"));
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByTestId("server-menu")).toBeNull(),
+    );
+    expect(useAppStore.getState().serverListOpen).toBe(false);
+
+    await userEvent.click(screen.getByTestId("server-switcher"));
+    expect(await screen.findByTestId("server-menu")).toBeInTheDocument();
   });
 
   it("quits through the window API", async () => {

@@ -1,5 +1,5 @@
 import { create } from "@bufbuild/protobuf";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,11 @@ import {
   type AdminRole,
   type AdminUser,
 } from "@/lib/admin";
-import { AdminResultSchema, type AdminAction } from "@/proto/rostalk/v1/admin_pb";
+import {
+  AdminResultSchema,
+  type AdminAction,
+  type AdminResult,
+} from "@/proto/rostalk/v1/admin_pb";
 import type { ChannelView } from "@/core/api";
 import { fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
@@ -171,6 +175,186 @@ describe("admin UI", () => {
     expect(action.action?.case).toBe("roleUpdate");
   });
 
+  it("keeps each role's grants apart and preserves the open draft on a refresh", async () => {
+    const view = renderWithProviders(
+      <RoleEditor
+        roles={roles}
+        members={members}
+        actorHighest={100}
+        actorPermissions={["manageServer"]}
+        manageServer
+        canManageRoles
+        onRolesChanged={() => {}}
+        onMembersChanged={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("role-select-3"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Moderator"),
+    );
+    expect(screen.getByTestId("permission-kick")).toBeChecked();
+    expect(screen.getByTestId("permission-speak")).not.toBeChecked();
+
+    fireEvent.click(screen.getByTestId("role-select-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Member"),
+    );
+    expect(screen.getByTestId("permission-kick")).not.toBeChecked();
+    expect(screen.getByTestId("permission-speak")).toBeChecked();
+
+    fireEvent.click(screen.getByTestId("permission-kick"));
+    fireEvent.change(screen.getByTestId("role-name"), {
+      target: { value: "Member draft" },
+    });
+
+    // A state refresh rebuilds every role object; only the open role's own
+    // confirmed values may reset its draft.
+    const refreshed = roles.map((role) =>
+      role.id === 5 ? { ...role, name: "Guest renamed" } : { ...role },
+    );
+    view.rerender(
+      <TooltipProvider>
+        <RoleEditor
+          roles={refreshed}
+          members={members}
+          actorHighest={100}
+          actorPermissions={["manageServer"]}
+          manageServer
+          canManageRoles
+          onRolesChanged={() => {}}
+          onMembersChanged={() => {}}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByTestId("role-name")).toHaveValue("Member draft");
+    expect(screen.getByTestId("permission-kick")).toBeChecked();
+    expect(screen.getByTestId("permission-speak")).toBeChecked();
+  });
+
+  it("synchronizes the draft with the confirmed values of the saved role", async () => {
+    const view = renderWithProviders(
+      <RoleEditor
+        roles={roles}
+        members={members}
+        actorHighest={100}
+        actorPermissions={["manageServer"]}
+        manageServer
+        canManageRoles
+        onRolesChanged={() => {}}
+        onMembersChanged={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("role-select-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Member"),
+    );
+    fireEvent.click(screen.getByTestId("permission-kick"));
+    fireEvent.click(screen.getByTestId("role-save"));
+    await waitFor(() => expect(sendAdmin).toHaveBeenCalled());
+
+    // The server kept only what it confirmed, not the local draft.
+    const confirmed = roles.map((role) =>
+      role.id === 2
+        ? { ...role, name: "Member confirmed", permissions: ["speak"] }
+        : { ...role },
+    );
+    view.rerender(
+      <TooltipProvider>
+        <RoleEditor
+          roles={confirmed}
+          members={members}
+          actorHighest={100}
+          actorPermissions={["manageServer"]}
+          manageServer
+          canManageRoles
+          onRolesChanged={() => {}}
+          onMembersChanged={() => {}}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Member confirmed"),
+    );
+    expect(screen.getByTestId("permission-kick")).not.toBeChecked();
+  });
+
+  it("does not apply a late save of one role to the role selected afterwards", async () => {
+    let resolveSave!: (result: AdminResult) => void;
+    vi.mocked(sendAdmin).mockImplementationOnce(
+      () =>
+        new Promise<AdminResult>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const onRolesChanged = vi.fn();
+    const view = renderWithProviders(
+      <RoleEditor
+        roles={roles}
+        members={members}
+        actorHighest={100}
+        actorPermissions={["manageServer"]}
+        manageServer
+        canManageRoles
+        onRolesChanged={onRolesChanged}
+        onMembersChanged={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("role-select-3"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Moderator"),
+    );
+    fireEvent.click(screen.getByTestId("role-save"));
+    await waitFor(() => expect(sendAdmin).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByTestId("role-select-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Member"),
+    );
+    fireEvent.click(screen.getByTestId("permission-speak"));
+
+    const confirmed = roles.map((role) =>
+      role.id === 3
+        ? {
+            ...role,
+            name: "Moderator saved",
+            permissions: ["kick", "manageRoles", "speak"],
+          }
+        : { ...role },
+    );
+    view.rerender(
+      <TooltipProvider>
+        <RoleEditor
+          roles={confirmed}
+          members={members}
+          actorHighest={100}
+          actorPermissions={["manageServer"]}
+          manageServer
+          canManageRoles
+          onRolesChanged={onRolesChanged}
+          onMembersChanged={() => {}}
+        />
+      </TooltipProvider>,
+    );
+
+    await act(async () => {
+      resolveSave(okResult());
+    });
+
+    await waitFor(() => expect(onRolesChanged).toHaveBeenCalled());
+    const action = vi.mocked(sendAdmin).mock.calls[0]![0] as AdminAction;
+    expect(action.action?.case).toBe("roleUpdate");
+    if (action.action?.case === "roleUpdate") {
+      expect(Number(action.action.value.roleId)).toBe(3);
+    }
+    expect(screen.getByTestId("role-name")).toHaveValue("Member");
+    expect(screen.getByTestId("permission-speak")).not.toBeChecked();
+  });
+
   it("reorders roles by dragging and sends every id ascending", async () => {
     renderWithProviders(
       <RoleEditor
@@ -218,6 +402,12 @@ describe("admin UI", () => {
       />,
     );
     fireEvent.click(screen.getByTestId("role-select-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("role-name")).toHaveValue("Member"),
+    );
+    fireEvent.change(screen.getByTestId("role-name"), {
+      target: { value: "Member draft" },
+    });
     fireEvent.click(screen.getByTestId("role-save"));
     await waitFor(() =>
       expect(
@@ -226,6 +416,7 @@ describe("admin UI", () => {
         ).length,
       ).toBeGreaterThan(0),
     );
+    expect(screen.getByTestId("role-name")).toHaveValue("Member draft");
   });
 
   it("validates a new channel name and creates one with a password", async () => {

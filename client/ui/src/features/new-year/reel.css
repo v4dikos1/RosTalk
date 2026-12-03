@@ -79,7 +79,7 @@
   35% { transform: scale(1.12); opacity: 1; }
   to { transform: none; opacity: 1; }
 }
-.new-year-game .ny-shell:is([data-hidden], [data-motion-off]) :is(.ny-reel-reveal, .ny-result-reveal) { animation: none; }
+.new-year-game .ny-shell[data-hidden] :is(.ny-reel-reveal, .ny-result-reveal) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .new-year-game .ny-reel-reveal, .new-year-game .ny-reel-result[data-rarity="legendary"] .ny-result-reveal { animation: none; }
 }

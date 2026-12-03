@@ -1,4 +1,4 @@
-import { Copy, Download, Loader2, Music2, Pencil, Trash2, X } from "lucide-react";
+import { Copy, Download, Loader2, Music2, Pencil, Reply, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -60,6 +60,8 @@ export interface MessageItemProps {
   canManage: boolean;
   /** The row above is this author's message within five minutes (stage P9). */
   continued?: boolean;
+  onReply?: ((message: MessageView) => void) | undefined;
+  replyOriginal?: MessageView | undefined;
   onEdit: (messageId: number, body: string) => Promise<void>;
   onDelete: (messageId: number) => Promise<void>;
 }
@@ -77,6 +79,8 @@ export function MessageItem({
   proxy,
   canManage,
   continued = false,
+  onReply,
+  replyOriginal,
   onEdit,
   onDelete,
 }: MessageItemProps) {
@@ -190,13 +194,18 @@ export function MessageItem({
     }
   }
 
+  const hasActions =
+    editable || deletable || reactionsEnabled || canStartMusic || Boolean(onReply);
+  const replyName = message.reply?.senderNickname;
+  const replyExcerpt = replyOriginal?.body ?? message.reply?.excerpt;
+
   return (
     <article
       data-testid="message"
       data-message-id={message.id}
       tabIndex={-1}
       onContextMenu={(event) => {
-        if (editable || deletable || reactionsEnabled || canStartMusic) {
+        if (hasActions) {
           event.preventDefault();
           revealActions();
         }
@@ -205,7 +214,7 @@ export function MessageItem({
         if (
           event.shiftKey &&
           event.key === "F10" &&
-          (editable || deletable || reactionsEnabled || canStartMusic)
+          hasActions
         ) {
           event.preventDefault();
           revealActions();
@@ -284,6 +293,23 @@ export function MessageItem({
           </div>
         )}
 
+        {message.reply ? (
+          <div
+            className="my-1 flex min-w-0 items-baseline gap-2 border-l-2 border-accent/50 pl-2 text-[12px] text-muted"
+            data-testid="message-reply-preview"
+          >
+            {replyName ? (
+              <>
+                <span className="max-w-[40%] shrink-0 truncate font-medium text-foreground">
+                  {replyName}
+                </span>
+                <span className="min-w-0 truncate">
+                  {replyExcerpt || t("chat.replyAttachment")}
+                </span>
+              </>
+            ) : t("chat.replyUnavailable")}
+          </div>
+        ) : null}
         {editing ? (
           <div className="mt-1 space-y-1">
             <textarea
@@ -404,7 +430,7 @@ export function MessageItem({
         <MessageReactions message={message} selfUserId={selfUserId} />
       </div>
 
-      {editable || deletable || reactionsEnabled || canStartMusic ? (
+      {hasActions ? (
         <div
           ref={toolbarRef}
           role="toolbar"
@@ -477,6 +503,19 @@ export function MessageItem({
                 <Trash2 className="size-3" aria-hidden />
               </Button>
             )
+          ) : null}
+          {onReply && !confirming ? (
+            <Button
+              size="icon-sm"
+              className="size-6"
+              variant="ghost"
+              aria-label={t("chat.reply")}
+              title={t("chat.reply")}
+              onClick={() => onReply(message)}
+              data-testid="message-reply"
+            >
+              <Reply className="size-3.5" aria-hidden />
+            </Button>
           ) : null}
           {reactionsEnabled && !confirming ? (
             <EmojiPicker
@@ -677,11 +716,11 @@ function ImageAttachment({
             alt={attachment.fileName}
             loading="lazy"
             className="max-h-56 w-full object-contain"
-            style={
-              attachment.width > 0 && attachment.height > 0
-                ? { aspectRatio: `${attachment.width} / ${attachment.height}` }
-                : undefined
-            }
+            style={{
+              aspectRatio: attachment.width > 0 && attachment.height > 0
+                ? `${attachment.width} / ${attachment.height}`
+                : "4 / 3",
+            }}
           />
         </button>
         <figcaption className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px] text-faint">

@@ -207,9 +207,6 @@ export function MembersPanel({
                   />
                   <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">
                     {user.nickname}
-                    {user.id === actor.selfId ? (
-                      <span className="ml-1 text-[10px] text-faint">({t("users.you")})</span>
-                    ) : null}
                   </span>
                   {user.channelId !== 0 ? (
                     <span className="shrink-0 text-[10px] text-faint">{channelName(user.channelId)}</span>

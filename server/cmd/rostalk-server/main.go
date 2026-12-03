@@ -90,6 +90,7 @@ Every flag has an environment variable equivalent:
 Secrets are read from the environment only, never from a flag (arguments are
 visible in ps and service managers):
   ROSTALK_GIF_API_KEY    KLIPY API key for the server GIF catalogue
+  ROSTALK_SOUNDCLOUD_CLIENT_ID and ROSTALK_SOUNDCLOUD_CLIENT_SECRET enable track search
 `
 
 func main() {
@@ -735,6 +736,8 @@ func runServer(cfg runConfig, stdout, stderr io.Writer) error {
 		NewYearDisabled:         cfg.newYearDisabled,
 		NewYearTZ:               cfg.newYearTZ,
 		GIFAPIKey:               cfg.gifAPIKey,
+		SoundCloudClientID:      envString("ROSTALK_SOUNDCLOUD_CLIENT_ID", ""),
+		SoundCloudClientSecret:  envString("ROSTALK_SOUNDCLOUD_CLIENT_SECRET", ""),
 	})
 	if err != nil {
 		return err

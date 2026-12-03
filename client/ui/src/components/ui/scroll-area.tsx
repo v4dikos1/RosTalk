@@ -16,8 +16,16 @@ export const ScrollArea = forwardRef<
     className={cn("relative overflow-hidden", className)}
     {...props}
   >
-    <ScrollAreaPrimitive.Viewport className="size-full rounded-[inherit]">
-      {children}
+    <ScrollAreaPrimitive.Viewport
+      className="size-full rounded-[inherit]"
+      disableImplicitContentElement
+    >
+      {/* Radix's content box is a `display: table` so it can measure overflow,
+          but inside a fixed column it grows to the longest row and defeats
+          `truncate`. A block box keeps the width of the column. */}
+      <ScrollAreaPrimitive.Content style={{ display: "block" }}>
+        {children}
+      </ScrollAreaPrimitive.Content>
     </ScrollAreaPrimitive.Viewport>
     <ScrollAreaPrimitive.Scrollbar
       orientation="vertical"

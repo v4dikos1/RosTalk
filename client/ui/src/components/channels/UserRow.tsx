@@ -61,7 +61,7 @@ export function UserRow({
 }: UserRowProps) {
   const { t } = useTranslation();
   const levels = useVoiceStore((voice) => voice.levels);
-  const displayName = isSelf ? t("users.you") : user.nickname;
+  const displayName = user.nickname;
   const highestRole = roles
     .filter((role) => user.roleIds.includes(role.id))
     .sort((a, b) => b.position - a.position)[0];

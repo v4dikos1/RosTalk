@@ -134,7 +134,9 @@ type Config struct {
 	NewYearDraw func(bound int) (int, error)
 	// GIFAPIKey is ROSTALK_GIF_API_KEY: the KLIPY key read once at startup. It
 	// wins over <data>/gif-api-key and is never logged or stored in settings.
-	GIFAPIKey string
+	GIFAPIKey              string
+	SoundCloudClientID     string
+	SoundCloudClientSecret string
 	// GIFBaseURL, GIFAllowedHosts, GIFRootCAs, GIFAllowPrivate and
 	// GIFAllowNonStandardPort point the GIF catalogue at a mock provider in
 	// tests. Production leaves them empty for the release provider.
@@ -507,17 +509,29 @@ func (a *App) Start(ctx context.Context) error {
 	}
 
 	a.HTTPAPI, err = httpapi.New(httpapi.Config{
-		Plane:    a.Control,
-		Store:    a.Store,
-		Chat:     a.Chat,
-		Avatars:  a.Avatars,
-		Sessions: a.Tokens,
-		Logger:   a.logger,
-		NewYear:  a.NewYear,
-		GIFs:     a.GIFs,
-		NewYearVisible: func(viewer, target int64) bool {
-			presence, ok := a.Hub.Presence(target)
-			return ok && a.Roles.CanView(viewer, presence.ChannelID)
+		Plane:       a.Control,
+		Store:       a.Store,
+		Chat:        a.Chat,
+		Avatars:     a.Avatars,
+		Sessions:    a.Tokens,
+		Logger:      a.logger,
+		NewYear:     a.NewYear,
+		GIFs:        a.GIFs,
+		MusicSearch: music.NewSearcher(a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret),
+		// Offline trees follow the roster ban policy in ADR 0041.
+		NewYearVisible: func(ctx context.Context, viewer, target int64) bool {
+			user, err := a.Store.UserByID(ctx, target)
+			if err != nil {
+				return false
+			}
+			bans, err := a.Store.ListActiveBanKeysAndIPs(ctx, time.Now())
+			if err != nil || bans.KeyBanned(user) {
+				return false
+			}
+			if presence, online := a.Hub.Presence(target); online {
+				return a.Roles.CanView(viewer, presence.ChannelID)
+			}
+			return !bans.AddressBanned(user)
 		},
 	})
 	if err != nil {

@@ -133,7 +133,7 @@ describe("musicReducer", () => {
 describe("widgetVolume", () => {
   it("applies the slider, ducking and deafen rules", () => {
     expect(widgetVolume(70, true, false, false)).toBe(70);
-    expect(widgetVolume(70, true, false, true)).toBe(28);
+    expect(widgetVolume(70, true, false, true)).toBe(53);
     expect(widgetVolume(70, false, false, true)).toBe(70);
     expect(widgetVolume(70, true, true, false)).toBe(0);
     expect(widgetVolume(70, true, true, true)).toBe(0);

@@ -141,7 +141,7 @@ for (const { width, height, scale } of narrowWindows) {
     await expect(remove).toBeVisible();
     await page.getByRole("button", { name: "Claim ornament" }).click();
     expect(await calls(page, "POST", "/me/claim")).toBe(1);
-    await expect(page.getByText("You received: Red bauble")).toBeVisible();
+    await expect(page.locator(".ny-reel-result")).toContainText("Red bauble");
     await remove.click();
     await expect(ornament).toHaveCount(0);
   });

@@ -734,12 +734,30 @@ impl CoreHandle {
         target: ChatTarget,
         body: String,
         attachment_ids: Vec<u64>,
+        reply_to_message_id: Option<u64>,
     ) -> Result<(), CoreError> {
+        let reply_to_message_id = reply_to_message_id.unwrap_or(0);
+        if reply_to_message_id != 0
+            && !self
+                .inner
+                .state
+                .read()
+                .state()
+                .server
+                .as_ref()
+                .is_some_and(|server| server.chat_replies)
+        {
+            return Err(CoreError::new(
+                CoreErrorCode::InvalidRequest,
+                "The server does not support message replies",
+            ));
+        }
         self.request(
             proto::client_frame::Payload::ChatSend(proto::ChatSend {
                 target: Some(chat_target(target)),
                 body,
                 attachment_ids,
+                reply_to_message_id,
             }),
             RequestKind::Generic,
         )
@@ -916,7 +934,7 @@ impl CoreHandle {
     /// in a `ChannelUpdated` delta.
     pub async fn set_channel_music(&self, request: ChannelMusicRequest) -> Result<(), CoreError> {
         let action = match request.action {
-            ChannelMusicAction::Start => {
+            ChannelMusicAction::Start | ChannelMusicAction::Enqueue => {
                 let url = request.url.trim().to_owned();
                 if url.is_empty() {
                     return Err(CoreError::new(
@@ -924,9 +942,19 @@ impl CoreHandle {
                         "a SoundCloud track link is required",
                     ));
                 }
-                proto::set_channel_music::Action::Start(proto::MusicStart {
-                    url,
-                    position_ms: request.position_ms,
+                if request.action == ChannelMusicAction::Enqueue {
+                    proto::set_channel_music::Action::Enqueue(proto::MusicEnqueue { url })
+                } else {
+                    proto::set_channel_music::Action::Start(proto::MusicStart {
+                        url,
+                        position_ms: request.position_ms,
+                        supports_queue: true,
+                    })
+                }
+            }
+            ChannelMusicAction::RemoveQueued => {
+                proto::set_channel_music::Action::RemoveQueued(proto::MusicRemoveQueued {
+                    entry_id: request.entry_id,
                 })
             }
             ChannelMusicAction::Pause => {
@@ -947,7 +975,9 @@ impl CoreHandle {
                     MusicStopReason::Stopped => proto::MusicStopReason::Stopped as i32,
                     MusicStopReason::Finished => proto::MusicStopReason::Finished as i32,
                     MusicStopReason::Failed => proto::MusicStopReason::Failed as i32,
+                    MusicStopReason::Skipped => proto::MusicStopReason::Skipped as i32,
                 },
+                track_id: request.track_id,
             }),
         };
         self.request(

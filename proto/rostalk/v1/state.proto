@@ -87,6 +87,9 @@ message ServerInfo {
 
   // True when the server stores and relays message reactions (stage P39).
   bool chat_reactions = 13;
+
+  // True when the server stores and relays replies to chat messages.
+  bool chat_replies = 14;
 }
 
 // LoginMode is the server admission policy.
@@ -198,6 +201,15 @@ message ChannelMusic {
   // Monotonically increasing revision of the channel music state. A client
   // ignores any Channel.music with a revision not newer than the one it holds.
   uint64 revision = 5;
+  // Stable across seeks, pause and queue edits. Zero on older servers.
+  uint64 track_id = 6;
+  repeated QueuedMusicTrack queue = 7;
+}
+
+message QueuedMusicTrack {
+  uint64 id = 1;
+  string url = 2;
+  uint64 added_by = 3;
 }
 
 // ChannelKind distinguishes voice rooms from text channels.

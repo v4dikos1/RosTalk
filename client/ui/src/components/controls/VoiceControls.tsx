@@ -107,9 +107,11 @@ function ControlButton({
  * Microphone, transmission mode, sound, screen sharing and sound settings
  * live together in the sidebar footer. Since P33 leaving is the last control
  * of the same row: the same size, tooltip and spacing as the others, with the
- * destructive accent at rest. Leaving asks the core, which knows the voice
- * channel the user is actually connected to — not the channel currently open
- * in the centre pane (playtest-2, complaints 14–15).
+ * destructive accent at rest. It stays in place outside a voice channel and
+ * while the request is in flight, disabled instead of disappearing. Leaving
+ * asks the core, which knows the voice channel the user is actually connected
+ * to — not the channel currently open in the centre pane (playtest-2,
+ * complaints 14–15).
  */
 export function VoiceControls({ className }: { className?: string }) {
   const { t } = useTranslation();
@@ -122,6 +124,7 @@ export function VoiceControls({ className }: { className?: string }) {
   const openSettings = useAppStore((app) => app.openSettings);
   const streaming = useStreamStore((stream) => stream.local.streaming);
   const [gateOpen, setGateOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const connected = state?.connection === "connected";
   const self = state?.users.find((user) => user.id === state.selfUserId);
@@ -182,6 +185,18 @@ export function VoiceControls({ className }: { className?: string }) {
           }
         : { mode };
     void runCoreAction(() => coreApi.setVoiceGate(next));
+  }
+
+  async function leave() {
+    if (!inVoice || leaving) {
+      return;
+    }
+    setLeaving(true);
+    try {
+      await leaveVoiceChannel();
+    } finally {
+      setLeaving(false);
+    }
   }
 
   return (
@@ -327,33 +342,21 @@ export function VoiceControls({ className }: { className?: string }) {
           testId="control-sound-settings"
         />
 
-        {inVoice ? (
-          <span
-            aria-hidden
-            data-testid="voice-divider"
-            className="mx-1 h-6 w-px shrink-0 bg-border"
-          />
-        ) : null}
-        {inVoice ? (
-          <ControlButton
-            icon={LogOut}
-            label={leaveLabel}
-            destructive
-            className="ml-auto"
-            onClick={() => void leaveVoiceChannel()}
-            testId="control-leave"
-          />
-        ) : null}
+        <span
+          aria-hidden
+          data-testid="voice-divider"
+          className="mx-1 h-6 w-px shrink-0 bg-border"
+        />
+        <ControlButton
+          icon={LogOut}
+          label={leaveLabel}
+          destructive
+          disabled={!inVoice || leaving}
+          className="ml-auto"
+          onClick={() => void leave()}
+          testId="control-leave"
+        />
       </div>
-
-      {inVoice ? null : (
-        <p
-          data-testid="voice-idle"
-          className="mt-1 truncate px-1 text-[11px] text-faint"
-        >
-          {t("controls.notConnected")}
-        </p>
-      )}
     </div>
   );
 }

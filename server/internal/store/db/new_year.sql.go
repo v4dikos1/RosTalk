@@ -244,6 +244,17 @@ func (q *Queries) EnsureNYDay(ctx context.Context, arg EnsureNYDayParams) (int64
 	return result.RowsAffected()
 }
 
+const getNYCatalogImage = `-- name: GetNYCatalogImage :one
+SELECT image FROM ny_catalog WHERE image_hash = ? AND image_hash <> '' LIMIT 1
+`
+
+func (q *Queries) GetNYCatalogImage(ctx context.Context, imageHash string) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getNYCatalogImage, imageHash)
+	var image []byte
+	err := row.Scan(&image)
+	return image, err
+}
+
 const getNYDay = `-- name: GetNYDay :one
 SELECT season, user_id, day, claimed_item, watered, voice_flakes, chat_flakes FROM ny_days WHERE season = ? AND user_id = ? AND day = ?
 `
@@ -382,6 +393,47 @@ func (q *Queries) InsertNYSeason(ctx context.Context, arg InsertNYSeasonParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listNYCatalog = `-- name: ListNYCatalog :many
+SELECT item_id, title, rarity, weight, image_hash FROM ny_catalog ORDER BY item_id
+`
+
+type ListNYCatalogRow struct {
+	ItemID    string
+	Title     string
+	Rarity    string
+	Weight    int64
+	ImageHash string
+}
+
+func (q *Queries) ListNYCatalog(ctx context.Context) ([]ListNYCatalogRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNYCatalog)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNYCatalogRow{}
+	for rows.Next() {
+		var i ListNYCatalogRow
+		if err := rows.Scan(
+			&i.ItemID,
+			&i.Title,
+			&i.Rarity,
+			&i.Weight,
+			&i.ImageHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listNYClaims = `-- name: ListNYClaims :many
@@ -596,6 +648,38 @@ func (q *Queries) MarkNYChatReward(ctx context.Context, arg MarkNYChatRewardPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const putNYCatalogItem = `-- name: PutNYCatalogItem :exec
+INSERT INTO ny_catalog (item_id, title, rarity, weight, image, image_hash)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(item_id) DO UPDATE SET
+    title = excluded.title,
+    rarity = excluded.rarity,
+    weight = excluded.weight,
+    image = COALESCE(excluded.image, ny_catalog.image),
+    image_hash = CASE WHEN excluded.image_hash = '' THEN ny_catalog.image_hash ELSE excluded.image_hash END
+`
+
+type PutNYCatalogItemParams struct {
+	ItemID    string
+	Title     string
+	Rarity    string
+	Weight    int64
+	Image     []byte
+	ImageHash string
+}
+
+func (q *Queries) PutNYCatalogItem(ctx context.Context, arg PutNYCatalogItemParams) error {
+	_, err := q.db.ExecContext(ctx, putNYCatalogItem,
+		arg.ItemID,
+		arg.Title,
+		arg.Rarity,
+		arg.Weight,
+		arg.Image,
+		arg.ImageHash,
+	)
+	return err
 }
 
 const spendNYFlakes = `-- name: SpendNYFlakes :execrows

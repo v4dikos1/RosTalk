@@ -104,8 +104,11 @@ export const tauriCoreApi: CoreApi = {
     target: ChatTarget,
     body: string,
     attachmentIds: number[],
+    replyToMessageId?: number,
   ): Promise<void> {
-    await commands.sendMessage(toBindingTarget(target), body, attachmentIds);
+    await commands.sendMessage(
+      toBindingTarget(target), body, attachmentIds, replyToMessageId ?? null,
+    );
   },
 
   async editMessage(messageId: number, body: string): Promise<void> {

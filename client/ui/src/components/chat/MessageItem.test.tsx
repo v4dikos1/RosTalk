@@ -694,7 +694,10 @@ describe("MessageItem reactions", () => {
 
     const mine = screen.getByTestId("reaction-chip-👍");
     expect(mine).toHaveAttribute("aria-pressed", "true");
+    expect(mine).toHaveClass("h-6");
+    expect(within(mine).getByText("👍")).toHaveClass("text-sm");
     expect(within(mine).getByTestId("reaction-count")).toHaveTextContent("2");
+    expect(screen.getByTestId("message-reactions")).toHaveClass("flex-wrap");
     expect(screen.getByTestId("reaction-chip-🔥")).toHaveAttribute(
       "aria-pressed",
       "false",

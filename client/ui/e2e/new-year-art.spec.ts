@@ -17,6 +17,10 @@ test("scene backgrounds, overlap, narrow layout and unknown item", async ({ page
     await page.evaluate((value) => (window as unknown as { renderArt: (background: "dusk" | "aurora") => void }).renderArt(value), background);
     await expect(page.locator(".ny-scene")).toHaveAttribute("data-background", background);
     await expect(page.getByRole("img", { name: "Unknown ornament" })).toBeVisible();
+    const needles = page.locator(".ny-foreground-needles");
+    const masks = await needles.evaluate((element) => getComputedStyle(element).maskImage);
+    expect(masks.match(/radial-gradient\(/g)).toHaveLength(7);
+    await expect(needles).toHaveCSS("pointer-events", "none");
     await page.locator(".ny-scene img").evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
     const glyph = await page.locator(".ny-placement").nth(1).evaluate((el) => ({ box: (el as HTMLElement).offsetWidth / (el.closest(".ny-crown") as HTMLElement).offsetWidth, rotated: el.getBoundingClientRect().width / el.closest(".ny-crown")!.getBoundingClientRect().width }));
     expect(glyph.box).toBeGreaterThan(0.06);

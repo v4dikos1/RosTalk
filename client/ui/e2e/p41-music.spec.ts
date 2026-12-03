@@ -121,6 +121,7 @@ async function fakeWidgetFrame(page: Page): Promise<Frame> {
   if (!frame) {
     throw new Error("the fake music host frame did not load");
   }
+  await expect.poll(() => frame.evaluate(() => window.__fakeWidget?.url)).toBeTruthy();
   return frame;
 }
 
@@ -147,6 +148,7 @@ test.describe("P41 shared music", () => {
       "Включил Alex",
     );
     await expect(page.getByTestId("music-copy")).toBeVisible();
+    await expect(page.getByTestId("control-bar").getByTestId("music-widget")).toBeVisible();
     await expect(page.getByTestId("music-widget")).toBeVisible();
     await expect(page.getByTestId("music-widget")).toHaveCSS("opacity", "1");
 
@@ -207,20 +209,31 @@ test.describe("P41 shared music", () => {
       .toBe(false);
   });
 
-  test("FINISH and stop remove the card for everyone", async ({ page }) => {
+  test("FINISH advances to the queued track and stop removes the card", async ({ page }) => {
     const session = musicSession();
     await installFakeSoundCloud(page.context());
     await openApp(page, session);
     await startTrack(page);
 
+    const nextTrack = "https://soundcloud.com/artist/next-track";
+    await page.getByTestId("start-music").click();
+    const dialog = page.getByRole("dialog", { name: "Треки SoundCloud" });
+    await expect(dialog).toBeVisible();
+    const input = dialog.getByTestId("music-start-input");
+    await input.fill(nextTrack);
+    await expect(input).toHaveValue(nextTrack);
+    await dialog.getByRole("button", { name: "В очередь" }).click();
+    await expect(page.getByText("artist/next-track", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
     const frame = await fakeWidgetFrame(page);
     await frame.evaluate(() => window.__fakeWidget?.finish());
-    await expect(page.getByTestId("music-card")).toBeHidden();
     await expect
-      .poll(async () => (await storedMusic(page, session))?.music)
-      .toBeNull();
-
-    await startTrack(page);
+      .poll(async () => (await storedMusic(page, session))?.music?.url)
+      .toBe(nextTrack);
+    const next = await fakeWidgetFrame(page);
+    await expect.poll(() => next.evaluate(() => window.__fakeWidget?.url)).toBe(nextTrack);
+    await expect(page.getByTestId("music-widget")).toBeVisible();
     await page.getByTestId("music-stop").click();
     await expect(page.getByTestId("music-card")).toBeHidden();
     await expect
@@ -271,7 +284,9 @@ test.describe("P41 shared music", () => {
 
     const slider = second.getByTestId("music-volume");
     await slider.focus();
-    await slider.press("ArrowRight");
+    const sliderBefore = Number(await slider.inputValue());
+    await slider.press("ArrowLeft");
+    await expect(slider).toHaveValue(String(sliderBefore - 1));
     await expect
       .poll(() => secondFrame.evaluate(() => window.__fakeWidget?.volume))
       .not.toBe(secondBefore);

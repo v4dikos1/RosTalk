@@ -197,7 +197,7 @@ components:
           items: { $ref: '#/components/schemas/NewYearPlacement' }
     NewYearState:
       type: object
-      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, history]
+      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, wideCrown, history]
       example:
         season: '2026-12'
         phase: active
@@ -210,6 +210,7 @@ components:
         claims: [{ day: '2026-12-01', itemId: ball-red }]
         wateredDays: []
         growthDays: 31
+        wideCrown: true
         inventory: [{ itemId: ball-red, qty: 1 }]
         layout: { version: 0, background: dusk, placements: [], decor: 1 }
         unlockedDecor: 1
@@ -222,6 +223,7 @@ components:
         day: { type: string, format: date, description: Current season-local day. }
         nextDayAt: { type: string, format: date-time, description: UTC instant of the next server midnight. }
         enrolled: { type: boolean }
+        wideCrown: { type: boolean, description: Enables the wider placement contour and the star at x 500 and y 0. }
         water: { type: integer, description: Legacy field. Always zero. }
         flakes: { type: integer }
         claims:
@@ -270,7 +272,7 @@ components:
         requestId: { type: string }
         itemId: { type: string }
         duplicate: { type: boolean }
-        refund: { type: integer, description: 2 for a duplicate, otherwise 0. }
+        refund: { type: integer, description: 0 on new receipts. Historical refunds retain their original value. }
         cost: { type: integer, enum: [6] }
     NewYearClaimReply:
       type: object
@@ -304,12 +306,12 @@ components:
     NewYearCatalog:
       type: object
       description: |
-        Contract example of catalog v1. The server owns the weights and the
-        price; a different catalog or price needs a new negotiated major
-        version. A roll in [0,99] selects the rarity by cumulative weight and
-        then one item of that rarity uniformly. An item the player already
-        owns converts the spin to `duplicateRefund` snowflakes.
-      example: {"rarities":[{"name":"common","weight":60,"items":["ball-red","ball-gold","ball-blue","candy-cane","pine-cone","snowflake"]},{"name":"rare","weight":25,"items":["ball-glass-house","bell-gold","ribbon-bow","icicle-silver"]},{"name":"epic","weight":12,"items":["ball-aurora","snow-globe","gingerbread-house"]},{"name":"legendary","weight":3,"items":["star-topper","deer-gold","clock-midnight"]}],"spinCost":6,"duplicateRefund":2}
+        A roll in [0,99] selects the rarity by cumulative weight. The topper
+        takes one of twelve legendary draws, for a 0.25% overall chance.
+        The rest of the drawn tier is uniform among the remaining items
+        available to the player. A duplicate ornament adds a copy.
+        Historical receipts keep their original refund.
+      example: {"rarities":[{"name":"common","weight":60,"items":["ball-red","ball-gold","ball-blue","candy-cane","pine-cone","snowflake"]},{"name":"rare","weight":25,"items":["ball-glass-house","bell-gold","ribbon-bow","icicle-silver"]},{"name":"epic","weight":12,"items":["ball-aurora","snow-globe","gingerbread-house"]},{"name":"legendary","weight":3,"items":["star-topper","deer-gold","clock-midnight"]}],"spinCost":6,"duplicateRefund":0}
     ChatAttachment:
       type: object
       properties:
@@ -337,6 +339,13 @@ components:
         mentionUserIds:
           type: array
           items: { type: integer, format: int64 }
+        reply:
+          type: object
+          required: [messageId, senderNickname, excerpt]
+          properties:
+            messageId: { type: integer, format: int64 }
+            senderNickname: { type: string, description: Empty if the original was deleted. }
+            excerpt: { type: string, description: The first 160 characters of the original text. }
     GifItem:
       type: object
       properties:
@@ -888,6 +897,50 @@ paths:
               schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /events/new-year/catalog:
+    get:
+      summary: Read the server's ornament catalogue.
+      responses:
+        '200': { description: The catalogue, with optional image hashes and drop weights. }
+        '401': { description: A connected user's session token is required. }
+    put:
+      summary: Add or update an ornament with the manage_server permission.
+      description: An empty id creates an ornament. Image is optional when updating and required when creating.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, title, rarity, weight]
+              properties:
+                id: { type: string }
+                title: { type: string, maxLength: 100 }
+                rarity: { type: string, enum: [common, rare, epic, legendary] }
+                weight: { type: integer, minimum: 0, maximum: 1000000 }
+                image: { type: string, format: byte }
+      responses:
+        '200': { description: The saved ornament. }
+        '400': { description: Invalid ornament or image. }
+        '403': { description: The manage_server permission is required. }
+        '413': { description: Request body too large. }
+        '429': { description: Rate limit reached. }
+  /events/new-year/catalog/images/{hash}:
+    get:
+      summary: Read a catalogue image by SHA-256 hash.
+      parameters:
+        - in: path
+          name: hash
+          required: true
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: The normalized ornament image.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { description: A connected user's session token is required. }
+        '404': { description: Image unavailable. }
   /events/new-year/support:
     get:
       summary: Discover the built-in New Year event
@@ -1132,6 +1185,33 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /music/search:
+    get:
+      summary: Search for playable SoundCloud tracks.
+      description: Requires a connected user's session token and server-side SoundCloud application credentials.
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        '200':
+          description: Up to 12 tracks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [url, title, author]
+                  properties:
+                    url: { type: string, format: uri }
+                    title: { type: string }
+                    author: { type: string }
+        '401': { description: A connected user's session token is required. }
+        '429': { description: Search rate limit reached. }
+        '501': { description: SoundCloud search is unavailable on this server. }
+        '502': { description: The SoundCloud API request failed. }
   /gifs/trending:
     get:
       summary: List trending GIFs

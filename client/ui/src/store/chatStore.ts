@@ -553,9 +553,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ...state.conversations,
           [key]: {
             ...conversation,
-            messages: conversation.messages.filter(
-              (message) => message.id !== delta.messageId,
-            ),
+            messages: conversation.messages
+              .filter((message) => message.id !== delta.messageId)
+              .map((message) =>
+                message.reply?.messageId === delta.messageId
+                  ? {
+                      ...message,
+                      reply: { messageId: delta.messageId, senderNickname: "", excerpt: "" },
+                    }
+                  : message,
+              ),
           },
         },
       };

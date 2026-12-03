@@ -2,7 +2,8 @@ import { Lock } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { CATALOG, DEFAULT_DECOR, itemName, SCENE_DECOR, SCENE_REWARDS, type GameState, type Rarity } from "./api";
+import { DEFAULT_DECOR, SCENE_DECOR, SCENE_REWARDS, type GameState, type Rarity } from "./api";
+import { useOrnamentCatalog } from "./catalog";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
 import { GAME_NS } from "./locales/game";
@@ -19,6 +20,7 @@ export function Collection({ state, decor, locale, busy, onDecor, onHang, availa
   available: (id: string) => boolean;
 }) {
   const { t } = useTranslation(GAME_NS);
+  const { items: ornaments, name: itemName } = useOrnamentCatalog();
   const [filter, setFilter] = useState<Rarity | null>(null);
   const [picked, setPicked] = useState("clock-midnight");
   const owned = new Map(state.inventory.map(({ itemId, qty }) => [itemId, qty]));
@@ -26,12 +28,13 @@ export function Collection({ state, decor, locale, busy, onDecor, onHang, availa
   for (const reward of SCENE_REWARDS) {
     if (unlocked & SCENE_DECOR[reward.decor]) owned.set(reward.id, 1);
   }
-  const catalog = state.unlockedDecor === undefined ? CATALOG : [...CATALOG, ...SCENE_REWARDS];
+  const catalog = state.unlockedDecor === undefined ? ornaments : [...ornaments, ...SCENE_REWARDS];
   const items = catalog.filter(({ rarity }) => filter === null || filter === rarity);
-  const selected = items.find(({ id }) => id === picked) ?? items[0]!;
-  const selectedName = itemName(selected.id, locale);
-  const qty = owned.get(selected.id) ?? 0;
-  const sceneReward = SCENE_REWARDS.find(({ id }) => id === selected.id);
+  const selected = items.find(({ id }) => id === picked) ?? items[0];
+  const selectedId = selected?.id ?? "";
+  const selectedName = itemName(selectedId, locale);
+  const qty = owned.get(selectedId) ?? 0;
+  const sceneReward = SCENE_REWARDS.find(({ id }) => id === selectedId);
   const sceneBit = sceneReward ? SCENE_DECOR[sceneReward.decor] : 0;
   const editable = state.phase === "active" && !busy;
 
@@ -56,7 +59,7 @@ export function Collection({ state, decor, locale, busy, onDecor, onHang, availa
         </Button>)}
       </div>
     </details>}
-    <div className="ny-collection-detail" data-rarity={selected.rarity}>
+    {selected && <div className="ny-collection-detail" data-rarity={selected.rarity}>
       <span className="ny-collection-preview"><Ornament itemId={selected.id} locale={locale} /></span>
       <div>
         <span className={`ny-rarity-text ny-rarity-${selected.rarity}`}>{t(`rarity.${selected.rarity}`)}</span>
@@ -68,11 +71,11 @@ export function Collection({ state, decor, locale, busy, onDecor, onHang, availa
           </Button>
           : <Button size="sm" disabled={!editable || !available(selected.id)} onClick={() => onHang(selected.id)}>{t("collection.hang")}</Button>)}
       </div>
-    </div>
+    </div>}
     <ul className="ny-collection-grid">
       {items.map(({ id, rarity }) => <li key={id}>
         <button type="button" className="ny-collection-tile" data-rarity={rarity} data-locked={!owned.has(id) || undefined}
-          aria-pressed={selected.id === id} onClick={() => setPicked(id)}>
+          aria-pressed={selectedId === id} onClick={() => setPicked(id)}>
           <span className="ny-collection-tile-art" aria-hidden="true"><Ornament itemId={id} locale={locale} /></span>
           {!owned.has(id) && <Lock className="ny-collection-lock" size={12} aria-label={t("collection.locked")} />}
           <span className={`ny-collection-badge ny-rarity-${rarity}`}>{t(`rarity.${rarity}`)}</span>

@@ -1056,7 +1056,23 @@ export const fixtureCoreApi: CoreApi = {
           paused: false,
           positionMs: request.positionMs ?? 0,
           revision,
+          trackId: revision,
+          queue: current?.queue ?? [],
         };
+        break;
+      case "enqueue":
+        if (current && request.url) {
+          next = {
+            ...current,
+            revision,
+            queue: [...(current.queue ?? []), { id: revision, url: request.url, addedBy: fixtureState.selfUserId }],
+          };
+        }
+        break;
+      case "removeQueued":
+        if (current) {
+          next = { ...current, revision, queue: current.queue?.filter((entry) => entry.id !== request.entryId) ?? [] };
+        }
         break;
       case "pause":
         next = current
@@ -1088,7 +1104,20 @@ export const fixtureCoreApi: CoreApi = {
           : null;
         break;
       case "stop":
-        next = null;
+        if (request.trackId && request.trackId !== current?.trackId) return;
+        if (current && (request.reason === "finished" || request.reason === "skipped") && current.queue?.[0]) {
+          next = {
+            ...current,
+            url: current.queue[0].url,
+            queue: current.queue.slice(1),
+            positionMs: 0,
+            paused: false,
+            revision,
+            trackId: revision,
+          };
+        } else {
+          next = null;
+        }
         break;
     }
     setFixtureMusic(channelId, next, true);

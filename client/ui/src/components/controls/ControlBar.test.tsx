@@ -113,7 +113,7 @@ describe("ControlBar push-to-talk status", () => {
 
     // The nickname is known before connecting; the state is named once.
     expect(screen.getAllByText("Нет связи")).toHaveLength(1);
-    expect(screen.getByText("Не в канале")).toBeInTheDocument();
+    expect(screen.queryByText("Не в канале")).not.toBeInTheDocument();
     expect(screen.queryByText("Не подключено")).not.toBeInTheDocument();
   });
 

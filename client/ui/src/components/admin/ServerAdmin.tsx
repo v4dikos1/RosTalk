@@ -7,9 +7,10 @@ import {
   ScrollText,
   Shield,
   Ticket,
+  TreePine,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
@@ -39,6 +40,7 @@ import { RoleEditor } from "./RoleEditor";
 import { ServerGeneral } from "./ServerGeneral";
 
 type AdminTab = AdminTabId;
+const CatalogAdmin = lazy(() => import("@/features/new-year/CatalogAdmin"));
 
 const TAB_ICONS = {
   general: BadgeCheck,
@@ -49,6 +51,7 @@ const TAB_ICONS = {
   audit: ScrollText,
   tokens: KeyRound,
   gif: Film,
+  newYear: TreePine,
 } as const;
 
 /**
@@ -71,6 +74,7 @@ export function ServerAdmin() {
       "audit",
       "tokens",
       "gif",
+      "newYear",
     ];
     return allowed.includes(requested as AdminTab)
       ? (requested as AdminTab)
@@ -217,6 +221,7 @@ export function ServerAdmin() {
           <ApiTokensPanel roles={roles} actorHighest={actorHighest} manageServer={manageServer} />
         ) : null}
         {tab === "gif" ? <GifPanel /> : null}
+        {tab === "newYear" ? <Suspense fallback={null}><CatalogAdmin /></Suspense> : null}
       </div>
     </div>
   );

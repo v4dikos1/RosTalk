@@ -417,6 +417,7 @@ func (p *Plane) Snapshot(self *state.Session, users []state.Presence, prepared *
 		// (A4, A5).
 		ChatTyping:    true,
 		ChatReactions: true,
+		ChatReplies:   true,
 	}
 
 	roleList := p.roles.Roles()
@@ -846,7 +847,7 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 	var action string
 	var err error
 	switch payload := req.GetAction().(type) {
-	case *rostalkv1.SetChannelMusic_Start:
+	case *rostalkv1.SetChannelMusic_Start, *rostalkv1.SetChannelMusic_Enqueue:
 		action = "start"
 		// A screen share that publishes the unfiltered WebView system audio
 		// would carry the widget playback back to its viewers (stage P41).
@@ -861,7 +862,12 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 				"you may not start shared listening in this channel")
 			return
 		}
-		link, parseErr := music.ParseTrackURL(payload.Start.GetUrl())
+		url := req.GetStart().GetUrl()
+		if queued := req.GetEnqueue(); queued != nil {
+			action = "enqueue"
+			url = queued.GetUrl()
+		}
+		link, parseErr := music.ParseTrackURL(url)
 		if parseErr != nil {
 			if errors.Is(parseErr, music.ErrPrivateURL) {
 				p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
@@ -872,7 +878,15 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 				"paste a full SoundCloud track link; short links, sets and profiles are not supported")
 			return
 		}
-		err = p.music.Start(channelID, actor, link, payload.Start.GetPositionMs())
+		if action == "enqueue" {
+			err = p.music.Enqueue(channelID, actor, link)
+		} else {
+			start := req.GetStart()
+			err = p.music.StartTrack(channelID, actor, link, start.GetPositionMs(), start.GetSupportsQueue())
+		}
+	case *rostalkv1.SetChannelMusic_RemoveQueued:
+		action = "removeQueued"
+		err = p.music.RemoveQueued(channelID, actor, payload.RemoveQueued.GetEntryId())
 	case *rostalkv1.SetChannelMusic_Pause:
 		action = "pause"
 		err = p.music.Pause(channelID, actor)
@@ -884,7 +898,7 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 		err = p.music.Seek(channelID, actor, payload.Seek.GetPositionMs())
 	case *rostalkv1.SetChannelMusic_Stop:
 		action = "stop"
-		err = p.music.Stop(channelID, actor, stopReason(payload.Stop.GetReason()))
+		err = p.music.StopTrack(channelID, actor, stopReason(payload.Stop.GetReason()), payload.Stop.GetTrackId())
 	default:
 		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
 			"set_channel_music needs exactly one action")
@@ -895,6 +909,9 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 		case errors.Is(err, music.ErrNoChannel), errors.Is(err, music.ErrForbidden):
 			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED,
 				"you may not change the shared track")
+		case errors.Is(err, music.ErrQueueFull):
+			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
+				"the shared track queue is full")
 		case errors.Is(err, music.ErrNoTrack), errors.Is(err, music.ErrConflict):
 			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
 				"the shared track cannot be changed right now")
@@ -921,6 +938,8 @@ func stopReason(reason rostalkv1.MusicStopReason) music.StopReason {
 		return music.StopFinished
 	case rostalkv1.MusicStopReason_MUSIC_STOP_REASON_FAILED:
 		return music.StopFailed
+	case rostalkv1.MusicStopReason_MUSIC_STOP_REASON_SKIPPED:
+		return music.StopSkipped
 	default:
 		return music.StopStopped
 	}

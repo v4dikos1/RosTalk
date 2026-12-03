@@ -439,7 +439,7 @@ export function MainScreen() {
   // while the reader browses a text channel or a direct message. A room the
   // caller has not joined never plays music locally.
   const musicChannel =
-    presenceChannel?.kind === "voice" ? presenceChannel : undefined;
+    connected && presenceChannel?.kind === "voice" ? presenceChannel : undefined;
   const streamingUsers =
     state && channel
       ? state.users.filter(
@@ -618,15 +618,6 @@ export function MainScreen() {
                   <X className="size-4" aria-hidden />
                 </Button>
               </header>
-              {musicChannel ? (
-                <ErrorBoundary name="music" className="shrink-0">
-                  <MusicCard
-                    channel={musicChannel}
-                    speakingUserIds={speaking}
-                    canStop={canStopMusic}
-                  />
-                </ErrorBoundary>
-              ) : null}
               <ErrorBoundary name="chat" className="flex-1">
                 <ChatPanel
                   key={conversationKey(chatTarget)}
@@ -663,15 +654,6 @@ export function MainScreen() {
                 streamsCount={streamingUsers.length}
                 onChange={setView}
               />
-              {musicChannel ? (
-                <ErrorBoundary name="music" className="shrink-0">
-                  <MusicCard
-                    channel={musicChannel}
-                    speakingUserIds={speaking}
-                    canStop={canStopMusic}
-                  />
-                </ErrorBoundary>
-              ) : null}
               {view === "streams" && channel.kind === "voice" ? (
                 <ErrorBoundary name="streams" className="flex-1">
                   <StreamsPanel channel={channel} />
@@ -743,7 +725,16 @@ export function MainScreen() {
         ) : null}
       </div>
 
-      <ControlBar />
+      <ControlBar musicPlayer={musicChannel?.music ? (
+        <ErrorBoundary name="music" className="w-full max-w-[740px]">
+          <MusicCard
+            key={`${state?.server?.id ?? ""}:${musicChannel.id}`}
+            channel={musicChannel}
+            speakingUserIds={speaking}
+            canStop={canStopMusic}
+          />
+        </ErrorBoundary>
+      ) : null} />
       <CoreErrorNotice />
       {presenceChannel && presenceChannel.kind === "voice" ? (
         <StreamStartDialog

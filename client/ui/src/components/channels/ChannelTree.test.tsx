@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,6 +52,36 @@ describe("ChannelTree", () => {
     expect(screen.getByTestId("user-2")).toHaveAttribute("role", "treeitem");
     expect(screen.getByTestId("user-2")).toHaveAttribute("aria-level", "3");
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("shows the caller's nickname instead of a self label", () => {
+    renderTree();
+
+    const self = screen.getByTestId("user-1");
+    expect(self).toHaveTextContent("Alex");
+    expect(self).not.toHaveTextContent("Вы");
+  });
+
+  it("keeps the full channel name in the tooltip when the row truncates it", () => {
+    const name = "very-long-channel-name-without-any-spaces-to-force-ellipsis";
+    const channels = structuredClone(fixtureState.channels).map((channel) =>
+      channel.id === 2 ? { ...channel, name, topic: "" } : channel,
+    );
+    render(
+      <ChannelTree
+        channels={channels}
+        users={fixtureState.users}
+        roles={fixtureState.roles}
+        selfUserId={fixtureState.selfUserId}
+        selectedChannelId={2}
+        onSelectChannel={vi.fn()}
+        serverId="fixture-server"
+      />,
+    );
+
+    const row = screen.getByTestId("channel-2");
+    expect(row).toHaveAttribute("title", name);
+    expect(within(row).getByText(name)).toHaveClass("truncate");
   });
 
   it("marks the selected channel and expands categories", async () => {

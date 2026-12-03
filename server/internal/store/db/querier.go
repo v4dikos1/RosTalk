@@ -60,7 +60,9 @@ type Querier interface {
 	GetInviteByHash(ctx context.Context, tokenHash []byte) (Invite, error)
 	GetInviteByID(ctx context.Context, id int64) (Invite, error)
 	GetMessage(ctx context.Context, id int64) (Message, error)
+	GetMessageReplyPreview(ctx context.Context, id int64) (GetMessageReplyPreviewRow, error)
 	GetMessageView(ctx context.Context, id int64) (GetMessageViewRow, error)
+	GetNYCatalogImage(ctx context.Context, imageHash string) ([]byte, error)
 	GetNYDay(ctx context.Context, arg GetNYDayParams) (NyDay, error)
 	GetNYPlayer(ctx context.Context, arg GetNYPlayerParams) (NyPlayer, error)
 	GetNYSeason(ctx context.Context, season string) (string, error)
@@ -122,6 +124,7 @@ type Querier interface {
 	// service groups the rows into Reaction entries; the first appearance of an
 	// emoji therefore fixes its position.
 	ListMessageReactions(ctx context.Context, messageID int64) ([]MessageReaction, error)
+	ListNYCatalog(ctx context.Context) ([]ListNYCatalogRow, error)
 	ListNYClaims(ctx context.Context, arg ListNYClaimsParams) ([]ListNYClaimsRow, error)
 	ListNYInventory(ctx context.Context, arg ListNYInventoryParams) ([]ListNYInventoryRow, error)
 	ListNYLayout(ctx context.Context, arg ListNYLayoutParams) ([]ListNYLayoutRow, error)
@@ -137,6 +140,7 @@ type Querier interface {
 	MarkNYChatReward(ctx context.Context, arg MarkNYChatRewardParams) (int64, error)
 	MaxChannelMessageID(ctx context.Context, channelID sql.NullInt64) (int64, error)
 	MaxDMMessageID(ctx context.Context, arg MaxDMMessageIDParams) (int64, error)
+	PutNYCatalogItem(ctx context.Context, arg PutNYCatalogItemParams) error
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) error
 	RevokeBootstrapInvites(ctx context.Context, revokedAt sql.NullInt64) error
 	RevokeInvite(ctx context.Context, arg RevokeInviteParams) error

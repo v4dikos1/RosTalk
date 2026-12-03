@@ -19,6 +19,7 @@ export interface MusicState {
   needsClick: boolean;
   /** Last accepted room revision. */
   revision: number;
+  trackId: number;
   url: string | null;
   startedBy: number;
   /** Room position at the frame the store last accepted. */
@@ -40,6 +41,7 @@ export const initialMusicState: MusicState = {
   error: null,
   needsClick: false,
   revision: 0,
+  trackId: 0,
   url: null,
   startedBy: 0,
   positionMs: 0,
@@ -58,7 +60,7 @@ export type MusicAction =
   | { type: "play" }
   | { type: "pause" }
   | { type: "position"; ms: number }
-  | { type: "error"; kind: MusicErrorKind }
+  | { type: "error"; kind: MusicErrorKind | null }
   | { type: "needsClick"; needed: boolean }
   | { type: "mute"; muted: boolean }
   | { type: "reset" };
@@ -85,8 +87,9 @@ export function musicReducer(state: MusicState, action: MusicAction): MusicState
         }
         return initialMusicState;
       }
-      const sameTrack = state.url === music.url;
-      if (sameTrack && music.revision <= state.revision) {
+      const trackId = music.trackId ?? 0;
+      const sameTrack = state.url === music.url && state.trackId === trackId;
+      if (state.url !== null && music.revision <= state.revision) {
         return state;
       }
       // A new track starts in loading on every listener. A later revision of
@@ -98,8 +101,9 @@ export function musicReducer(state: MusicState, action: MusicAction): MusicState
       return {
         ...state,
         phase,
-        error: null,
+        error: sameTrack ? state.error : null,
         revision: music.revision,
+        trackId,
         url: music.url,
         startedBy: music.startedBy,
         positionMs: music.positionMs,
@@ -107,7 +111,7 @@ export function musicReducer(state: MusicState, action: MusicAction): MusicState
         // "Mute" lasts until the next track, not until the next revision.
         localMuted: sameTrack ? state.localMuted : false,
         needsClick: sameTrack ? state.needsClick : false,
-        localPositionMs: sameTrack ? state.localPositionMs : music.positionMs,
+        localPositionMs: sameTrack ? state.localPositionMs : 0,
         permalink: sameTrack ? state.permalink : null,
       };
     }
@@ -179,7 +183,7 @@ export function musicReducer(state: MusicState, action: MusicAction): MusicState
 /**
  * Widget volume from the listener's slider and current local conditions.
  *
- * Deafen wins over everything, ducking scales the slider to 40 %, and the
+ * Deafen wins over everything, ducking scales the slider to 75 %, and the
  * result is a whole percent because `SC.Widget.setVolume` takes 0..100.
  */
 export function widgetVolume(
@@ -194,12 +198,13 @@ export function widgetVolume(
   const slider = Number.isFinite(volume)
     ? Math.min(100, Math.max(0, Math.round(volume)))
     : 70;
-  return Math.round(slider * (ducking && ducked ? 0.4 : 1));
+  return Math.round(slider * (ducking && ducked ? 0.75 : 1));
 }
 
 /** Events the host page sends from A4's bridge. */
 export type MusicWidgetEvent =
   | { type: "ready" }
+  | { type: "loaded" }
   | { type: "play" }
   | { type: "pause" }
   | { type: "finish" }
@@ -224,7 +229,7 @@ interface MusicStore extends MusicState {
   play: () => void;
   pause: () => void;
   position: (ms: number) => void;
-  setError: (kind: MusicErrorKind) => void;
+  setError: (kind: MusicErrorKind | null) => void;
   setNeedsClick: (needed: boolean) => void;
   setMuted: (muted: boolean) => void;
   widgetEvent: (event: MusicWidgetEvent) => void;
@@ -249,6 +254,8 @@ export const useMusicStore = create<MusicStore>()((set) => ({
       switch (event.type) {
         case "ready":
           return musicReducer(state, { type: "ready" });
+        case "loaded":
+          return musicReducer(state, { type: "loaded" });
         case "play":
           return musicReducer(state, { type: "play" });
         case "pause":

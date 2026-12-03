@@ -37,7 +37,7 @@ func (p *Plane) handleSendMessage(ctx context.Context, session *state.Session, r
 			"the message target must be a channel or a user")
 		return
 	}
-	message, err := p.chat.Send(ctx, session.UserID(), conversation, req.GetBody(), req.GetAttachmentIds())
+	message, err := p.chat.SendWithReply(ctx, session.UserID(), conversation, req.GetBody(), req.GetAttachmentIds(), req.GetReplyToMessageId())
 	if err != nil {
 		p.replyChatError(session, requestID, err)
 		return

@@ -40,7 +40,8 @@ const (
 	// The widget reported that the track played to its end.
 	MusicStopReason_MUSIC_STOP_REASON_FINISHED MusicStopReason = 2
 	// The widget could not play the track (removed, private or blocked).
-	MusicStopReason_MUSIC_STOP_REASON_FAILED MusicStopReason = 3
+	MusicStopReason_MUSIC_STOP_REASON_FAILED  MusicStopReason = 3
+	MusicStopReason_MUSIC_STOP_REASON_SKIPPED MusicStopReason = 4
 )
 
 // Enum value maps for MusicStopReason.
@@ -50,12 +51,14 @@ var (
 		1: "MUSIC_STOP_REASON_STOPPED",
 		2: "MUSIC_STOP_REASON_FINISHED",
 		3: "MUSIC_STOP_REASON_FAILED",
+		4: "MUSIC_STOP_REASON_SKIPPED",
 	}
 	MusicStopReason_value = map[string]int32{
 		"MUSIC_STOP_REASON_UNSPECIFIED": 0,
 		"MUSIC_STOP_REASON_STOPPED":     1,
 		"MUSIC_STOP_REASON_FINISHED":    2,
 		"MUSIC_STOP_REASON_FAILED":      3,
+		"MUSIC_STOP_REASON_SKIPPED":     4,
 	}
 )
 
@@ -430,6 +433,8 @@ type SetChannelMusic struct {
 	//	*SetChannelMusic_Resume
 	//	*SetChannelMusic_Seek
 	//	*SetChannelMusic_Stop
+	//	*SetChannelMusic_Enqueue
+	//	*SetChannelMusic_RemoveQueued
 	Action        isSetChannelMusic_Action `protobuf_oneof:"action"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -517,6 +522,24 @@ func (x *SetChannelMusic) GetStop() *MusicStop {
 	return nil
 }
 
+func (x *SetChannelMusic) GetEnqueue() *MusicEnqueue {
+	if x != nil {
+		if x, ok := x.Action.(*SetChannelMusic_Enqueue); ok {
+			return x.Enqueue
+		}
+	}
+	return nil
+}
+
+func (x *SetChannelMusic) GetRemoveQueued() *MusicRemoveQueued {
+	if x != nil {
+		if x, ok := x.Action.(*SetChannelMusic_RemoveQueued); ok {
+			return x.RemoveQueued
+		}
+	}
+	return nil
+}
+
 type isSetChannelMusic_Action interface {
 	isSetChannelMusic_Action()
 }
@@ -548,6 +571,14 @@ type SetChannelMusic_Stop struct {
 	Stop *MusicStop `protobuf:"bytes,5,opt,name=stop,proto3,oneof"`
 }
 
+type SetChannelMusic_Enqueue struct {
+	Enqueue *MusicEnqueue `protobuf:"bytes,6,opt,name=enqueue,proto3,oneof"`
+}
+
+type SetChannelMusic_RemoveQueued struct {
+	RemoveQueued *MusicRemoveQueued `protobuf:"bytes,7,opt,name=remove_queued,json=removeQueued,proto3,oneof"`
+}
+
 func (*SetChannelMusic_Start) isSetChannelMusic_Action() {}
 
 func (*SetChannelMusic_Pause) isSetChannelMusic_Action() {}
@@ -558,6 +589,98 @@ func (*SetChannelMusic_Seek) isSetChannelMusic_Action() {}
 
 func (*SetChannelMusic_Stop) isSetChannelMusic_Action() {}
 
+func (*SetChannelMusic_Enqueue) isSetChannelMusic_Action() {}
+
+func (*SetChannelMusic_RemoveQueued) isSetChannelMusic_Action() {}
+
+type MusicEnqueue struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MusicEnqueue) Reset() {
+	*x = MusicEnqueue{}
+	mi := &file_rostalk_v1_channels_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MusicEnqueue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MusicEnqueue) ProtoMessage() {}
+
+func (x *MusicEnqueue) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_channels_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MusicEnqueue.ProtoReflect.Descriptor instead.
+func (*MusicEnqueue) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *MusicEnqueue) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+type MusicRemoveQueued struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EntryId       uint64                 `protobuf:"varint,1,opt,name=entry_id,json=entryId,proto3" json:"entry_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MusicRemoveQueued) Reset() {
+	*x = MusicRemoveQueued{}
+	mi := &file_rostalk_v1_channels_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MusicRemoveQueued) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MusicRemoveQueued) ProtoMessage() {}
+
+func (x *MusicRemoveQueued) ProtoReflect() protoreflect.Message {
+	mi := &file_rostalk_v1_channels_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MusicRemoveQueued.ProtoReflect.Descriptor instead.
+func (*MusicRemoveQueued) Descriptor() ([]byte, []int) {
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MusicRemoveQueued) GetEntryId() uint64 {
+	if x != nil {
+		return x.EntryId
+	}
+	return 0
+}
+
 // MusicStart starts a track in the caller's voice channel.
 type MusicStart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -565,14 +688,16 @@ type MusicStart struct {
 	// short links, sets, profiles and non-SoundCloud hosts are rejected.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// Initial position in milliseconds, normally 0.
-	PositionMs    uint64 `protobuf:"varint,2,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`
+	PositionMs uint64 `protobuf:"varint,2,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`
+	// The initiating client sends a track id with its playback reports.
+	SupportsQueue bool `protobuf:"varint,3,opt,name=supports_queue,json=supportsQueue,proto3" json:"supports_queue,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MusicStart) Reset() {
 	*x = MusicStart{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[6]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -584,7 +709,7 @@ func (x *MusicStart) String() string {
 func (*MusicStart) ProtoMessage() {}
 
 func (x *MusicStart) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[6]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -597,7 +722,7 @@ func (x *MusicStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MusicStart.ProtoReflect.Descriptor instead.
 func (*MusicStart) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{6}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *MusicStart) GetUrl() string {
@@ -614,6 +739,13 @@ func (x *MusicStart) GetPositionMs() uint64 {
 	return 0
 }
 
+func (x *MusicStart) GetSupportsQueue() bool {
+	if x != nil {
+		return x.SupportsQueue
+	}
+	return false
+}
+
 // MusicPause pauses the current track.
 type MusicPause struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -626,7 +758,7 @@ type MusicPause struct {
 
 func (x *MusicPause) Reset() {
 	*x = MusicPause{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[7]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +770,7 @@ func (x *MusicPause) String() string {
 func (*MusicPause) ProtoMessage() {}
 
 func (x *MusicPause) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[7]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +783,7 @@ func (x *MusicPause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MusicPause.ProtoReflect.Descriptor instead.
 func (*MusicPause) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{7}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *MusicPause) GetPositionMs() uint64 {
@@ -673,7 +805,7 @@ type MusicResume struct {
 
 func (x *MusicResume) Reset() {
 	*x = MusicResume{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[8]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -685,7 +817,7 @@ func (x *MusicResume) String() string {
 func (*MusicResume) ProtoMessage() {}
 
 func (x *MusicResume) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[8]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -698,7 +830,7 @@ func (x *MusicResume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MusicResume.ProtoReflect.Descriptor instead.
 func (*MusicResume) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{8}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *MusicResume) GetPositionMs() uint64 {
@@ -719,7 +851,7 @@ type MusicSeek struct {
 
 func (x *MusicSeek) Reset() {
 	*x = MusicSeek{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[9]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -731,7 +863,7 @@ func (x *MusicSeek) String() string {
 func (*MusicSeek) ProtoMessage() {}
 
 func (x *MusicSeek) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[9]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -744,7 +876,7 @@ func (x *MusicSeek) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MusicSeek.ProtoReflect.Descriptor instead.
 func (*MusicSeek) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{9}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MusicSeek) GetPositionMs() uint64 {
@@ -759,14 +891,16 @@ type MusicStop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Why the track stopped. STOPPED is a normal stop by the starter or a
 	// moderator; FINISHED and FAILED are playback reports from the starter.
-	Reason        MusicStopReason `protobuf:"varint,1,opt,name=reason,proto3,enum=rostalk.v1.MusicStopReason" json:"reason,omitempty"`
+	Reason MusicStopReason `protobuf:"varint,1,opt,name=reason,proto3,enum=rostalk.v1.MusicStopReason" json:"reason,omitempty"`
+	// Playback generation observed by the widget. Zero is used by old clients.
+	TrackId       uint64 `protobuf:"varint,2,opt,name=track_id,json=trackId,proto3" json:"track_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MusicStop) Reset() {
 	*x = MusicStop{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[10]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -778,7 +912,7 @@ func (x *MusicStop) String() string {
 func (*MusicStop) ProtoMessage() {}
 
 func (x *MusicStop) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[10]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -791,7 +925,7 @@ func (x *MusicStop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MusicStop.ProtoReflect.Descriptor instead.
 func (*MusicStop) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{10}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *MusicStop) GetReason() MusicStopReason {
@@ -799,6 +933,13 @@ func (x *MusicStop) GetReason() MusicStopReason {
 		return x.Reason
 	}
 	return MusicStopReason_MUSIC_STOP_REASON_UNSPECIFIED
+}
+
+func (x *MusicStop) GetTrackId() uint64 {
+	if x != nil {
+		return x.TrackId
+	}
+	return 0
 }
 
 // RequestMediaCredentials asks for a media token without changing the channel.
@@ -817,7 +958,7 @@ type RequestMediaCredentials struct {
 
 func (x *RequestMediaCredentials) Reset() {
 	*x = RequestMediaCredentials{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[11]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -829,7 +970,7 @@ func (x *RequestMediaCredentials) String() string {
 func (*RequestMediaCredentials) ProtoMessage() {}
 
 func (x *RequestMediaCredentials) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[11]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -842,7 +983,7 @@ func (x *RequestMediaCredentials) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestMediaCredentials.ProtoReflect.Descriptor instead.
 func (*RequestMediaCredentials) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{11}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RequestMediaCredentials) GetChannelId() uint64 {
@@ -893,7 +1034,7 @@ type MediaCredentials struct {
 
 func (x *MediaCredentials) Reset() {
 	*x = MediaCredentials{}
-	mi := &file_rostalk_v1_channels_proto_msgTypes[12]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -905,7 +1046,7 @@ func (x *MediaCredentials) String() string {
 func (*MediaCredentials) ProtoMessage() {}
 
 func (x *MediaCredentials) ProtoReflect() protoreflect.Message {
-	mi := &file_rostalk_v1_channels_proto_msgTypes[12]
+	mi := &file_rostalk_v1_channels_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -918,7 +1059,7 @@ func (x *MediaCredentials) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaCredentials.ProtoReflect.Descriptor instead.
 func (*MediaCredentials) Descriptor() ([]byte, []int) {
-	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{12}
+	return file_rostalk_v1_channels_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *MediaCredentials) GetUrl() string {
@@ -999,19 +1140,26 @@ const file_rostalk_v1_channels_proto_rawDesc = "" +
 	"\x0e_self_deafenedB\a\n" +
 	"\x05_away\"0\n" +
 	"\vSetWatching\x12!\n" +
-	"\fstreamer_ids\x18\x01 \x03(\x04R\vstreamerIds\"\x88\x02\n" +
+	"\fstreamer_ids\x18\x01 \x03(\x04R\vstreamerIds\"\x84\x03\n" +
 	"\x0fSetChannelMusic\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.rostalk.v1.MusicStartH\x00R\x05start\x12.\n" +
 	"\x05pause\x18\x02 \x01(\v2\x16.rostalk.v1.MusicPauseH\x00R\x05pause\x121\n" +
 	"\x06resume\x18\x03 \x01(\v2\x17.rostalk.v1.MusicResumeH\x00R\x06resume\x12+\n" +
 	"\x04seek\x18\x04 \x01(\v2\x15.rostalk.v1.MusicSeekH\x00R\x04seek\x12+\n" +
-	"\x04stop\x18\x05 \x01(\v2\x15.rostalk.v1.MusicStopH\x00R\x04stopB\b\n" +
-	"\x06action\"?\n" +
+	"\x04stop\x18\x05 \x01(\v2\x15.rostalk.v1.MusicStopH\x00R\x04stop\x124\n" +
+	"\aenqueue\x18\x06 \x01(\v2\x18.rostalk.v1.MusicEnqueueH\x00R\aenqueue\x12D\n" +
+	"\rremove_queued\x18\a \x01(\v2\x1d.rostalk.v1.MusicRemoveQueuedH\x00R\fremoveQueuedB\b\n" +
+	"\x06action\" \n" +
+	"\fMusicEnqueue\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\".\n" +
+	"\x11MusicRemoveQueued\x12\x19\n" +
+	"\bentry_id\x18\x01 \x01(\x04R\aentryId\"f\n" +
 	"\n" +
 	"MusicStart\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1f\n" +
 	"\vposition_ms\x18\x02 \x01(\x04R\n" +
-	"positionMs\"-\n" +
+	"positionMs\x12%\n" +
+	"\x0esupports_queue\x18\x03 \x01(\bR\rsupportsQueue\"-\n" +
 	"\n" +
 	"MusicPause\x12\x1f\n" +
 	"\vposition_ms\x18\x01 \x01(\x04R\n" +
@@ -1021,9 +1169,10 @@ const file_rostalk_v1_channels_proto_rawDesc = "" +
 	"positionMs\",\n" +
 	"\tMusicSeek\x12\x1f\n" +
 	"\vposition_ms\x18\x01 \x01(\x04R\n" +
-	"positionMs\"@\n" +
+	"positionMs\"[\n" +
 	"\tMusicStop\x123\n" +
-	"\x06reason\x18\x01 \x01(\x0e2\x1b.rostalk.v1.MusicStopReasonR\x06reason\"c\n" +
+	"\x06reason\x18\x01 \x01(\x0e2\x1b.rostalk.v1.MusicStopReasonR\x06reason\x12\x19\n" +
+	"\btrack_id\x18\x02 \x01(\x04R\atrackId\"c\n" +
 	"\x17RequestMediaCredentials\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\x01 \x01(\x04R\tchannelId\x12)\n" +
@@ -1037,12 +1186,13 @@ const file_rostalk_v1_channels_proto_rawDesc = "" +
 	"\x04kind\x18\x06 \x01(\x0e2\x15.rostalk.v1.MediaKindR\x04kind\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\a \x01(\x04R\tchannelId\x12%\n" +
-	"\x0estream_presets\x18\b \x03(\tR\rstreamPresets*\x91\x01\n" +
+	"\x0estream_presets\x18\b \x03(\tR\rstreamPresets*\xb0\x01\n" +
 	"\x0fMusicStopReason\x12!\n" +
 	"\x1dMUSIC_STOP_REASON_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19MUSIC_STOP_REASON_STOPPED\x10\x01\x12\x1e\n" +
 	"\x1aMUSIC_STOP_REASON_FINISHED\x10\x02\x12\x1c\n" +
-	"\x18MUSIC_STOP_REASON_FAILED\x10\x03*T\n" +
+	"\x18MUSIC_STOP_REASON_FAILED\x10\x03\x12\x1d\n" +
+	"\x19MUSIC_STOP_REASON_SKIPPED\x10\x04*T\n" +
 	"\tMediaKind\x12\x1a\n" +
 	"\x16MEDIA_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10MEDIA_KIND_VOICE\x10\x01\x12\x15\n" +
@@ -1061,7 +1211,7 @@ func file_rostalk_v1_channels_proto_rawDescGZIP() []byte {
 }
 
 var file_rostalk_v1_channels_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_rostalk_v1_channels_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_rostalk_v1_channels_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_rostalk_v1_channels_proto_goTypes = []any{
 	(MusicStopReason)(0),            // 0: rostalk.v1.MusicStopReason
 	(MediaKind)(0),                  // 1: rostalk.v1.MediaKind
@@ -1071,28 +1221,32 @@ var file_rostalk_v1_channels_proto_goTypes = []any{
 	(*SetVoiceState)(nil),           // 5: rostalk.v1.SetVoiceState
 	(*SetWatching)(nil),             // 6: rostalk.v1.SetWatching
 	(*SetChannelMusic)(nil),         // 7: rostalk.v1.SetChannelMusic
-	(*MusicStart)(nil),              // 8: rostalk.v1.MusicStart
-	(*MusicPause)(nil),              // 9: rostalk.v1.MusicPause
-	(*MusicResume)(nil),             // 10: rostalk.v1.MusicResume
-	(*MusicSeek)(nil),               // 11: rostalk.v1.MusicSeek
-	(*MusicStop)(nil),               // 12: rostalk.v1.MusicStop
-	(*RequestMediaCredentials)(nil), // 13: rostalk.v1.RequestMediaCredentials
-	(*MediaCredentials)(nil),        // 14: rostalk.v1.MediaCredentials
+	(*MusicEnqueue)(nil),            // 8: rostalk.v1.MusicEnqueue
+	(*MusicRemoveQueued)(nil),       // 9: rostalk.v1.MusicRemoveQueued
+	(*MusicStart)(nil),              // 10: rostalk.v1.MusicStart
+	(*MusicPause)(nil),              // 11: rostalk.v1.MusicPause
+	(*MusicResume)(nil),             // 12: rostalk.v1.MusicResume
+	(*MusicSeek)(nil),               // 13: rostalk.v1.MusicSeek
+	(*MusicStop)(nil),               // 14: rostalk.v1.MusicStop
+	(*RequestMediaCredentials)(nil), // 15: rostalk.v1.RequestMediaCredentials
+	(*MediaCredentials)(nil),        // 16: rostalk.v1.MediaCredentials
 }
 var file_rostalk_v1_channels_proto_depIdxs = []int32{
-	8,  // 0: rostalk.v1.SetChannelMusic.start:type_name -> rostalk.v1.MusicStart
-	9,  // 1: rostalk.v1.SetChannelMusic.pause:type_name -> rostalk.v1.MusicPause
-	10, // 2: rostalk.v1.SetChannelMusic.resume:type_name -> rostalk.v1.MusicResume
-	11, // 3: rostalk.v1.SetChannelMusic.seek:type_name -> rostalk.v1.MusicSeek
-	12, // 4: rostalk.v1.SetChannelMusic.stop:type_name -> rostalk.v1.MusicStop
-	0,  // 5: rostalk.v1.MusicStop.reason:type_name -> rostalk.v1.MusicStopReason
-	1,  // 6: rostalk.v1.RequestMediaCredentials.kind:type_name -> rostalk.v1.MediaKind
-	1,  // 7: rostalk.v1.MediaCredentials.kind:type_name -> rostalk.v1.MediaKind
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	10, // 0: rostalk.v1.SetChannelMusic.start:type_name -> rostalk.v1.MusicStart
+	11, // 1: rostalk.v1.SetChannelMusic.pause:type_name -> rostalk.v1.MusicPause
+	12, // 2: rostalk.v1.SetChannelMusic.resume:type_name -> rostalk.v1.MusicResume
+	13, // 3: rostalk.v1.SetChannelMusic.seek:type_name -> rostalk.v1.MusicSeek
+	14, // 4: rostalk.v1.SetChannelMusic.stop:type_name -> rostalk.v1.MusicStop
+	8,  // 5: rostalk.v1.SetChannelMusic.enqueue:type_name -> rostalk.v1.MusicEnqueue
+	9,  // 6: rostalk.v1.SetChannelMusic.remove_queued:type_name -> rostalk.v1.MusicRemoveQueued
+	0,  // 7: rostalk.v1.MusicStop.reason:type_name -> rostalk.v1.MusicStopReason
+	1,  // 8: rostalk.v1.RequestMediaCredentials.kind:type_name -> rostalk.v1.MediaKind
+	1,  // 9: rostalk.v1.MediaCredentials.kind:type_name -> rostalk.v1.MediaKind
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_channels_proto_init() }
@@ -1107,6 +1261,8 @@ func file_rostalk_v1_channels_proto_init() {
 		(*SetChannelMusic_Resume)(nil),
 		(*SetChannelMusic_Seek)(nil),
 		(*SetChannelMusic_Stop)(nil),
+		(*SetChannelMusic_Enqueue)(nil),
+		(*SetChannelMusic_RemoveQueued)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1114,7 +1270,7 @@ func file_rostalk_v1_channels_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rostalk_v1_channels_proto_rawDesc), len(file_rostalk_v1_channels_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   13,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

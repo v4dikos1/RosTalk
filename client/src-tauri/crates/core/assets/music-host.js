@@ -14,7 +14,7 @@
  *   { type: "query" }
  *
  * Outbound messages:
- *   { type: "ready" }
+ *   { type: "ready" } { type: "loaded" }
  *   { type: "play" } { type: "pause" } { type: "finish" }
  *   { type: "seek" } { type: "error", kind: "api" | "widget" | "invalid_url" }
  *   { type: "sound", title, author, permalink }
@@ -43,7 +43,7 @@
   var frame = null;
   var widget = null;
   var widgetReady = false;
-  var apiLoading = false;
+  var trackRequested = false;
   var parentOrigin = null;
   var queued = [];
   var lastProgressAt = 0;
@@ -219,7 +219,7 @@
 
     widget.bind(events.READY, function () {
       widgetReady = true;
-      report({ type: "ready" });
+      report({ type: "loaded" });
       publishSound();
       publishPosition();
       flushQueued();
@@ -264,53 +264,41 @@
     bindWidget();
   }
 
-  function ensureApi() {
+  function mountTrack(track) {
+    frame = document.createElement("iframe");
+    frame.id = "soundcloud-player";
+    frame.title = "SoundCloud player";
+    frame.height = "166";
+    frame.setAttribute("allow", "autoplay");
+    frame.setAttribute("frameborder", "0");
+    frame.src = playerUrl(track);
+    mount.replaceChildren(frame);
+    attachWidget();
+  }
+
+  function loadTrack(track) {
+    if (trackRequested) {
+      return;
+    }
+    trackRequested = true;
     if (window.SC && typeof window.SC.Widget === "function") {
-      attachWidget();
+      mountTrack(track);
       return;
     }
-    if (apiLoading) {
-      return;
-    }
-    apiLoading = true;
     var script = document.createElement("script");
     script.src = PLAYER_API;
     script.async = true;
     script.onload = function () {
-      apiLoading = false;
-      attachWidget();
+      if (window.SC && typeof window.SC.Widget === "function") {
+        mountTrack(track);
+      } else {
+        report({ type: "error", kind: "api" });
+      }
     };
     script.onerror = function () {
-      apiLoading = false;
       report({ type: "error", kind: "api" });
     };
     (document.head || document.documentElement).appendChild(script);
-  }
-
-  function loadTrack(track) {
-    if (frame === null) {
-      frame = document.createElement("iframe");
-      frame.id = "soundcloud-player";
-      frame.title = "SoundCloud player";
-      frame.height = "166";
-      frame.setAttribute("allow", "autoplay");
-      frame.setAttribute("frameborder", "0");
-      frame.src = playerUrl(track);
-      mount.replaceChildren(frame);
-      ensureApi();
-      return;
-    }
-    if (widget !== null && widgetReady) {
-      widget.load(track, {
-        auto_play: false,
-        callback: function () {
-          publishSound();
-          publishPosition();
-        },
-      });
-      return;
-    }
-    frame.src = playerUrl(track);
   }
 
   function onMessage(event) {

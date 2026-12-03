@@ -78,10 +78,10 @@ export function ChannelRow({
       data-group-start={groupStart ? "true" : undefined}
       title={
         channel.kind === "voice"
-          ? [channel.topic, t("channel.doubleClickJoin")]
+          ? [channel.name, channel.topic, t("channel.doubleClickJoin")]
               .filter(Boolean)
               .join(" · ")
-          : channel.topic || undefined
+          : [channel.name, channel.topic].filter(Boolean).join(" · ") || undefined
       }
       onFocus={onFocus}
       onDragOver={onDragOverRow}

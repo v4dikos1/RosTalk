@@ -258,6 +258,76 @@ func TestServiceClearAndClearOwnedBy(t *testing.T) {
 	}
 }
 
+func TestMusicQueueAdvanceAndRejectLateReports(t *testing.T) {
+	service := New(Config{})
+	owner, listener, other := Actor{UserID: 1}, Actor{UserID: 2}, Actor{UserID: 3}
+	const channel = 8
+	const currentURL = "https://soundcloud.com/artist/current"
+	if err := service.StartTrack(channel, owner, currentURL, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	first := service.ChannelMusic(channel).GetTrackId()
+	if first == 0 {
+		t.Fatal("missing generation")
+	}
+	for _, url := range []string{currentURL, "https://soundcloud.com/artist/remove", "https://soundcloud.com/artist/last"} {
+		if err := service.Enqueue(channel, listener, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeID := service.ChannelMusic(channel).GetQueue()[1].GetId()
+	if err := service.RemoveQueued(channel, other, removeID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("unrelated listener removal = %v", err)
+	}
+	if err := service.RemoveQueued(channel, listener, removeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.StopTrack(channel, owner, StopFinished, first); err != nil {
+		t.Fatal(err)
+	}
+	second := service.ChannelMusic(channel)
+	if second.GetUrl() != currentURL || second.GetTrackId() == first || len(second.GetQueue()) != 1 {
+		t.Fatalf("repeat track should get a fresh generation: %v", second)
+	}
+	if err := service.StopTrack(channel, owner, StopFinished, first); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late report = %v", err)
+	}
+	if err := service.StopTrack(channel, owner, StopSkipped, second.GetTrackId()); err != nil {
+		t.Fatal(err)
+	}
+	last := service.ChannelMusic(channel)
+	if last.GetUrl() != "https://soundcloud.com/artist/last" || last.GetStartedBy() != uint64(owner.UserID) || len(last.GetQueue()) != 0 {
+		t.Fatalf("skip should play the next queued track: %v", last)
+	}
+}
+
+func TestMusicQueueLimitAndLegacyPlayback(t *testing.T) {
+	service := New(Config{})
+	actor := Actor{UserID: 1}
+	const channel = 1
+	const url = "https://soundcloud.com/artist/track"
+	if err := service.Start(channel, actor, url, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Enqueue(channel, actor, url); !errors.Is(err, ErrNoTrack) {
+		t.Fatalf("enqueue under a legacy starter = %v", err)
+	}
+	if err := service.StartTrack(channel, actor, url, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	for range QueueLimit {
+		if err := service.Enqueue(channel, actor, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.Enqueue(channel, actor, url); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("queue beyond the limit = %v", err)
+	}
+	if !service.ClearOwnedBy(channel, actor.UserID) || service.ChannelMusic(channel) != nil {
+		t.Fatal("leaving the channel should end the session")
+	}
+}
+
 func TestLimiterSlidingWindow(t *testing.T) {
 	clock := newFakeClock()
 	limiter := NewLimiter(10, 10*time.Second, clock.Now)

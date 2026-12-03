@@ -153,7 +153,7 @@ export function ChannelHeader({
                 >
                   <Music2 className="size-3.5" aria-hidden />
                   <span className="hidden sm:inline">
-                    {t("music.action.start")}
+                    {t(channel.music?.trackId ? "music.queue.title" : "music.action.start")}
                   </span>
                 </Button>
               ) : null}

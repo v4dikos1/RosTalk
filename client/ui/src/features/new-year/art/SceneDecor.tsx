@@ -1,7 +1,6 @@
 import presentImage from "@/assets/newyear/decor/presents.webp";
 import reindeerImage from "@/assets/newyear/decor/reindeer.webp";
 import snowmanImage from "@/assets/newyear/decor/snowman.webp";
-import starImage from "@/assets/newyear/decor/star.webp";
 import { SCENE_DECOR } from "../api";
 
 const bulbs = [
@@ -17,7 +16,6 @@ const bulbs = [
 
 export function TreeLights() {
   return <div className="ny-tree-lights" aria-hidden="true">
-    <img className="ny-tree-star" src={starImage} alt="" draggable={false} />
     <div className="ny-garland">
       {bulbs.map((position, index) => <span className="ny-bulb" style={position} key={index} />)}
     </div>

@@ -75,8 +75,12 @@ export function PluginHost() {
   useEffect(() => {
     const changed = previousScope.current !== "" && previousScope.current !== scope;
     previousScope.current = scope;
-    if (changed || !enabled || !scope || (app.newYearTarget?.kind === "peer" && !state?.users.some((user) => user.id === (app.newYearTarget?.kind === "peer" ? app.newYearTarget.userId : 0)))) app.closeNewYear();
-  }, [enabled, scope, state?.users, app.newYearTarget, app.closeNewYear]);
+    const target = app.newYearTarget;
+    const missingPeer = target?.kind === "peer" &&
+      !state?.members.some((member) => member.id === target.userId) &&
+      !state?.users.some((user) => user.id === target.userId);
+    if (changed || !enabled || !scope || missingPeer) app.closeNewYear();
+  }, [enabled, scope, state?.members, state?.users, app.newYearTarget, app.closeNewYear]);
 
   const showPromo = promoScope === scope && phase === "active" && (setting === "absent" || (setting === "enabled" && persisted !== "enabled")) && !modalBusy;
   const install = async () => {

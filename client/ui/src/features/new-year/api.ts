@@ -43,6 +43,7 @@ export interface GameState {
   layout: Layout;
   unlockedBackgrounds: Background[];
   unlockedDecor?: number | undefined;
+  wideCrown?: boolean | undefined;
   history: HistoryEntry[];
 }
 
@@ -191,6 +192,7 @@ export function parseState(value: unknown): GameState {
     },
     unlockedBackgrounds: arr(o.unlockedBackgrounds).map((b) => oneOf(b, BACKGROUNDS)),
     unlockedDecor: parseDecor(o.unlockedDecor),
+    wideCrown: o.wideCrown === true,
     history: arr(o.history).map((entry) => ({ kind: str(obj(entry).kind), delta: int(obj(entry).delta), at: str(obj(entry).at) })),
   };
 }

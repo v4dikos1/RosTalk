@@ -45,6 +45,8 @@ services:
     environment:
       # Domain mode passes the domain to the healthcheck; leave empty otherwise.
       ROSTALK_DOMAIN: ${ROSTALK_DOMAIN:-}
+      ROSTALK_SOUNDCLOUD_CLIENT_ID: ${ROSTALK_SOUNDCLOUD_CLIENT_ID:-}
+      ROSTALK_SOUNDCLOUD_CLIENT_SECRET: ${ROSTALK_SOUNDCLOUD_CLIENT_SECRET:-}
     restart: unless-stopped
 
 volumes:

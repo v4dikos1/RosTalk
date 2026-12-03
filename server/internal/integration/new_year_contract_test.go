@@ -47,7 +47,7 @@ func TestNewYearOpenAPIContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(catalog.Example.Rarities, newyear.Catalog()) ||
-		catalog.Example.SpinCost != newyear.SpinCost || catalog.Example.DuplicateRefund != newyear.SpinRefund {
+		catalog.Example.SpinCost != newyear.SpinCost || catalog.Example.DuplicateRefund != 0 {
 		t.Fatalf("OpenAPI catalog and defaults differ from the server catalog: %+v", catalog.Example)
 	}
 

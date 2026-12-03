@@ -1,4 +1,5 @@
-import { CalendarDays, Layers, RefreshCw, Snowflake, Wind } from "lucide-react";
+import { PlayerCatalog } from "./catalog";
+import { CalendarDays, Layers, RefreshCw, Snowflake } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -51,7 +52,6 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
   const { t } = useTranslation(GAME_NS);
   const s = useStore(store);
   const [card, setCard] = useState<CardId>("calendar");
-  const [motion, setMotion] = useState(true);
   const [hidden, setHidden] = useState(() => document.hidden);
   const self = target.kind === "self";
   const shell = useRef<HTMLDivElement>(null);
@@ -97,11 +97,11 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
     (s.state?.inventory.find(({ itemId }) => itemId === id)?.qty ?? 0) > currentLayout.placements.filter(({ itemId }) => itemId === id).length;
   const hang = (id: string) => {
     if (!currentLayout || s.busy || s.state?.phase !== "active" || !available(id)) return;
-    const point = openPlacement(currentLayout.placements);
+    const point = openPlacement(currentLayout.placements, s.state.wideCrown ? id : undefined);
     s.setDraft({ ...currentLayout, placements: [...currentLayout.placements, { itemId: id, ...point, scale: 100, rotation: 0 }] });
   };
 
-  return <div className="ny-shell" ref={shell} tabIndex={-1} data-motion-off={!motion || undefined} data-hidden={hidden || undefined}>
+  return <div className="ny-shell" ref={shell} tabIndex={-1} data-hidden={hidden || undefined}>
     <header className="ny-top">
       <span className="ny-event-mark" aria-hidden="true"><Snowflake size={16} /></span>
       <div className="ny-titles">
@@ -112,9 +112,6 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
         {self && s.state && <Button variant="ghost" className="ny-flake" aria-pressed={card === "reel"} aria-label={t("flakes.label", { count: s.state.flakes })} title={t("reel.title")} onClick={toggleCard}>
           <Snowflake size={14} aria-hidden="true" /><span>{s.state.flakes}</span>
         </Button>}
-        <Button variant="ghost" size="icon" className="ny-motion" aria-label={t("decor.motion")} title={t("decor.motion")} aria-pressed={motion} onClick={() => setMotion(!motion)}>
-          <Wind size={16} aria-hidden="true" />
-        </Button>
         <Button variant="ghost" size="icon" className="ny-refresh" aria-label={t("refresh")} title={t("refresh")} disabled={s.loading || s.busy !== null} onClick={reload}>
           <RefreshCw className={s.loading ? "animate-spin" : undefined} size={16} aria-hidden="true" />
         </Button>
@@ -181,12 +178,16 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
 
 export default function GameRoot({ proxy, serverId, selfId, target, onClose }: GameRootProps) {
   const { t, i18n } = useTranslation(GAME_NS);
+  const dialog = useRef<HTMLDivElement>(null);
   const peerId = target.kind === "peer" ? target.userId : 0;
   const locale: ArtLocale = i18n.language.startsWith("ru") ? "ru" : "en";
   const { baseUrl, token } = proxy;
   const store = useMemo(
     () => createGameStore(createGameApi({ baseUrl, token }), scopeKey(serverId, selfId), peerId ? { kind: "peer", userId: peerId, nickname: "" } : { kind: "self" }),
     [baseUrl, token, serverId, selfId, peerId],
+  );
+  const catalogReady = useStore(store, (state) =>
+    peerId ? state.peer.tree !== null : state.state?.phase === "active" || state.state?.phase === "gallery",
   );
 
   useEffect(() => {
@@ -198,9 +199,18 @@ export default function GameRoot({ proxy, serverId, selfId, target, onClose }: G
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
     {/* ADR 0049: the event window is always the dark graphite preset, whatever
         theme the app uses; autofocus is handed to the scene instead. */}
-    <DialogContent className="new-year-game ny-dialog max-h-none p-0" closeLabel={t("close")} data-testid="new-year-game" data-preset="rostalk"
-      onOpenAutoFocus={(event) => event.preventDefault()}>
-      <Game store={store} target={target} locale={locale} />
+    <DialogContent ref={dialog} className="new-year-game ny-dialog max-h-none p-0" closeLabel={t("close")} data-testid="new-year-game" data-preset="rostalk"
+      onOpenAutoFocus={(event) => event.preventDefault()}
+      onEscapeKeyDown={(event) => {
+        const closeInspector = dialog.current?.querySelector<HTMLButtonElement>(".ny-inspect-close");
+        if (closeInspector) {
+          event.preventDefault();
+          closeInspector.click();
+        }
+      }}>
+      <PlayerCatalog key={serverId} proxy={proxy} ready={catalogReady}>
+        <Game store={store} target={target} locale={locale} />
+      </PlayerCatalog>
     </DialogContent>
   </Dialog>;
 }

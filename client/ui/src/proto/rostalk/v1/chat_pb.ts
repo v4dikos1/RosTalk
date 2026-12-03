@@ -21,7 +21,7 @@ import type { Message as Message$1 } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/chat.proto.
  */
 export const file_rostalk_v1_chat: GenFile = /*@__PURE__*/
-  fileDesc("ChVyb3N0YWxrL3YxL2NoYXQucHJvdG8SCnJvc3RhbGsudjEiRAoKQ2hhdFRhcmdldBIUCgpjaGFubmVsX2lkGAEgASgESAASFgoMcGVlcl91c2VyX2lkGAIgASgESABCCAoGdGFyZ2V0IqACCgdNZXNzYWdlEgoKAmlkGAEgASgEEhIKCmNoYW5uZWxfaWQYAiABKAQSEQoJc2VuZGVyX2lkGAMgASgEEhQKDHJlY2lwaWVudF9pZBgEIAEoBBIXCg9zZW5kZXJfbmlja25hbWUYBSABKAkSDAoEYm9keRgGIAEoCRIaChJjcmVhdGVkX2F0X3VuaXhfbXMYByABKAMSGQoRZWRpdGVkX2F0X3VuaXhfbXMYCCABKAMSKwoLYXR0YWNobWVudHMYCSADKAsyFi5yb3N0YWxrLnYxLkF0dGFjaG1lbnQSGAoQbWVudGlvbl91c2VyX2lkcxgKIAMoBBInCglyZWFjdGlvbnMYCyADKAsyFC5yb3N0YWxrLnYxLlJlYWN0aW9uIjoKCFJlYWN0aW9uEg0KBWVtb2ppGAEgASgJEg0KBWNvdW50GAIgASgNEhAKCHVzZXJfaWRzGAMgAygEIoMBCgpBdHRhY2htZW50EgoKAmlkGAEgASgEEhEKCWZpbGVfbmFtZRgCIAEoCRIUCgxjb250ZW50X3R5cGUYAyABKAkSEgoKc2l6ZV9ieXRlcxgEIAEoBBINCgV3aWR0aBgFIAEoDRIOCgZoZWlnaHQYBiABKA0SDQoFaW1hZ2UYByABKAgiWAoIQ2hhdFNlbmQSJgoGdGFyZ2V0GAEgASgLMhYucm9zdGFsay52MS5DaGF0VGFyZ2V0EgwKBGJvZHkYAiABKAkSFgoOYXR0YWNobWVudF9pZHMYAyADKAQiLwoLRWRpdE1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoBBIMCgRib2R5GAIgASgJIiMKDURlbGV0ZU1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoBCJbChJDaGF0SGlzdG9yeVJlcXVlc3QSJgoGdGFyZ2V0GAEgASgLMhYucm9zdGFsay52MS5DaGF0VGFyZ2V0Eg4KBmN1cnNvchgCIAEoCRINCgVsaW1pdBgDIAEoDSJfCg9DaGF0SGlzdG9yeVBhZ2USJQoIbWVzc2FnZXMYASADKAsyEy5yb3N0YWxrLnYxLk1lc3NhZ2USEwoLbmV4dF9jdXJzb3IYAiABKAkSEAoIaGFzX21vcmUYAyABKAgiTAoITWFya1JlYWQSJgoGdGFyZ2V0GAEgASgLMhYucm9zdGFsay52MS5DaGF0VGFyZ2V0EhgKEHVwX3RvX21lc3NhZ2VfaWQYAiABKAQiqQEKDVVucmVhZENvdW50ZXISEgoKY2hhbm5lbF9pZBgBIAEoBBIUCgxwZWVyX3VzZXJfaWQYAiABKAQSDgoGdW5yZWFkGAMgASgNEhAKCG1lbnRpb25zGAQgASgNEhwKFGxhc3RfcmVhZF9tZXNzYWdlX2lkGAUgASgEEhUKDXBlZXJfbmlja25hbWUYBiABKAkSFwoPbGFzdF9tZXNzYWdlX2lkGAcgASgEIj8KC1VucmVhZFN0YXRlEjAKDWNvbnZlcnNhdGlvbnMYASADKAsyGS5yb3N0YWxrLnYxLlVucmVhZENvdW50ZXIiQwoJU2V0VHlwaW5nEiYKBnRhcmdldBgBIAEoCzIWLnJvc3RhbGsudjEuQ2hhdFRhcmdldBIOCgZ0eXBpbmcYAiABKAgicQoNVHlwaW5nVXBkYXRlZBIPCgd1c2VyX2lkGAEgASgEEhIKCmNoYW5uZWxfaWQYAiABKAQSFAoMcGVlcl91c2VyX2lkGAMgASgEEg4KBnR5cGluZxgEIAEoCBIVCg1leHBpcmVzX2luX21zGAUgASgNIj4KDFJlYWN0TWVzc2FnZRISCgptZXNzYWdlX2lkGAEgASgEEg0KBWVtb2ppGAIgASgJEgsKA2FkZBgDIAEoCCKMAQoQUmVhY3Rpb25zVXBkYXRlZBISCgptZXNzYWdlX2lkGAEgASgEEhIKCmNoYW5uZWxfaWQYAiABKAQSEQoJc2VuZGVyX2lkGAMgASgEEhQKDHJlY2lwaWVudF9pZBgEIAEoBBInCglyZWFjdGlvbnMYBSADKAsyFC5yb3N0YWxrLnYxLlJlYWN0aW9uQj9aPWdpdGh1Yi5jb20vdjRkaWtvczEvUm9zVGFsay9wcm90by9nZW4vZ28vcm9zdGFsay92MTtyb3N0YWxrdjFiBnByb3RvMw");
+  fileDesc("ChVyb3N0YWxrL3YxL2NoYXQucHJvdG8SCnJvc3RhbGsudjEiRAoKQ2hhdFRhcmdldBIUCgpjaGFubmVsX2lkGAEgASgESAASFgoMcGVlcl91c2VyX2lkGAIgASgESABCCAoGdGFyZ2V0IskCCgdNZXNzYWdlEgoKAmlkGAEgASgEEhIKCmNoYW5uZWxfaWQYAiABKAQSEQoJc2VuZGVyX2lkGAMgASgEEhQKDHJlY2lwaWVudF9pZBgEIAEoBBIXCg9zZW5kZXJfbmlja25hbWUYBSABKAkSDAoEYm9keRgGIAEoCRIaChJjcmVhdGVkX2F0X3VuaXhfbXMYByABKAMSGQoRZWRpdGVkX2F0X3VuaXhfbXMYCCABKAMSKwoLYXR0YWNobWVudHMYCSADKAsyFi5yb3N0YWxrLnYxLkF0dGFjaG1lbnQSGAoQbWVudGlvbl91c2VyX2lkcxgKIAMoBBInCglyZWFjdGlvbnMYCyADKAsyFC5yb3N0YWxrLnYxLlJlYWN0aW9uEicKBXJlcGx5GAwgASgLMhgucm9zdGFsay52MS5NZXNzYWdlUmVwbHkiTAoMTWVzc2FnZVJlcGx5EhIKCm1lc3NhZ2VfaWQYASABKAQSFwoPc2VuZGVyX25pY2tuYW1lGAIgASgJEg8KB2V4Y2VycHQYAyABKAkiOgoIUmVhY3Rpb24SDQoFZW1vamkYASABKAkSDQoFY291bnQYAiABKA0SEAoIdXNlcl9pZHMYAyADKAQigwEKCkF0dGFjaG1lbnQSCgoCaWQYASABKAQSEQoJZmlsZV9uYW1lGAIgASgJEhQKDGNvbnRlbnRfdHlwZRgDIAEoCRISCgpzaXplX2J5dGVzGAQgASgEEg0KBXdpZHRoGAUgASgNEg4KBmhlaWdodBgGIAEoDRINCgVpbWFnZRgHIAEoCCJ1CghDaGF0U2VuZBImCgZ0YXJnZXQYASABKAsyFi5yb3N0YWxrLnYxLkNoYXRUYXJnZXQSDAoEYm9keRgCIAEoCRIWCg5hdHRhY2htZW50X2lkcxgDIAMoBBIbChNyZXBseV90b19tZXNzYWdlX2lkGAQgASgEIi8KC0VkaXRNZXNzYWdlEhIKCm1lc3NhZ2VfaWQYASABKAQSDAoEYm9keRgCIAEoCSIjCg1EZWxldGVNZXNzYWdlEhIKCm1lc3NhZ2VfaWQYASABKAQiWwoSQ2hhdEhpc3RvcnlSZXF1ZXN0EiYKBnRhcmdldBgBIAEoCzIWLnJvc3RhbGsudjEuQ2hhdFRhcmdldBIOCgZjdXJzb3IYAiABKAkSDQoFbGltaXQYAyABKA0iXwoPQ2hhdEhpc3RvcnlQYWdlEiUKCG1lc3NhZ2VzGAEgAygLMhMucm9zdGFsay52MS5NZXNzYWdlEhMKC25leHRfY3Vyc29yGAIgASgJEhAKCGhhc19tb3JlGAMgASgIIkwKCE1hcmtSZWFkEiYKBnRhcmdldBgBIAEoCzIWLnJvc3RhbGsudjEuQ2hhdFRhcmdldBIYChB1cF90b19tZXNzYWdlX2lkGAIgASgEIqkBCg1VbnJlYWRDb3VudGVyEhIKCmNoYW5uZWxfaWQYASABKAQSFAoMcGVlcl91c2VyX2lkGAIgASgEEg4KBnVucmVhZBgDIAEoDRIQCghtZW50aW9ucxgEIAEoDRIcChRsYXN0X3JlYWRfbWVzc2FnZV9pZBgFIAEoBBIVCg1wZWVyX25pY2tuYW1lGAYgASgJEhcKD2xhc3RfbWVzc2FnZV9pZBgHIAEoBCI/CgtVbnJlYWRTdGF0ZRIwCg1jb252ZXJzYXRpb25zGAEgAygLMhkucm9zdGFsay52MS5VbnJlYWRDb3VudGVyIkMKCVNldFR5cGluZxImCgZ0YXJnZXQYASABKAsyFi5yb3N0YWxrLnYxLkNoYXRUYXJnZXQSDgoGdHlwaW5nGAIgASgIInEKDVR5cGluZ1VwZGF0ZWQSDwoHdXNlcl9pZBgBIAEoBBISCgpjaGFubmVsX2lkGAIgASgEEhQKDHBlZXJfdXNlcl9pZBgDIAEoBBIOCgZ0eXBpbmcYBCABKAgSFQoNZXhwaXJlc19pbl9tcxgFIAEoDSI+CgxSZWFjdE1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoBBINCgVlbW9qaRgCIAEoCRILCgNhZGQYAyABKAgijAEKEFJlYWN0aW9uc1VwZGF0ZWQSEgoKbWVzc2FnZV9pZBgBIAEoBBISCgpjaGFubmVsX2lkGAIgASgEEhEKCXNlbmRlcl9pZBgDIAEoBBIUCgxyZWNpcGllbnRfaWQYBCABKAQSJwoJcmVhY3Rpb25zGAUgAygLMhQucm9zdGFsay52MS5SZWFjdGlvbkI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM");
 
 /**
  * ChatTarget selects a channel or a direct-message peer.
@@ -151,6 +151,13 @@ export type Message = Message$1<"rostalk.v1.Message"> & {
    * @generated from field: repeated rostalk.v1.Reaction reactions = 11;
    */
   reactions: Reaction[];
+
+  /**
+   * The earlier message this replies to in the same conversation.
+   *
+   * @generated from field: rostalk.v1.MessageReply reply = 12;
+   */
+  reply?: MessageReply | undefined;
 };
 
 /**
@@ -159,6 +166,39 @@ export type Message = Message$1<"rostalk.v1.Message"> & {
  */
 export const MessageSchema: GenMessage<Message> = /*@__PURE__*/
   messageDesc(file_rostalk_v1_chat, 1);
+
+/**
+ * MessageReply identifies the original and carries its current preview.
+ *
+ * @generated from message rostalk.v1.MessageReply
+ */
+export type MessageReply = Message$1<"rostalk.v1.MessageReply"> & {
+  /**
+   * @generated from field: uint64 message_id = 1;
+   */
+  messageId: bigint;
+
+  /**
+   * Empty when the original has been removed.
+   *
+   * @generated from field: string sender_nickname = 2;
+   */
+  senderNickname: string;
+
+  /**
+   * Up to 160 characters. Empty for an attachment-only message.
+   *
+   * @generated from field: string excerpt = 3;
+   */
+  excerpt: string;
+};
+
+/**
+ * Describes the message rostalk.v1.MessageReply.
+ * Use `create(MessageReplySchema)` to create a new message.
+ */
+export const MessageReplySchema: GenMessage<MessageReply> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_chat, 2);
 
 /**
  * Reaction is one emoji on a message with the users who chose it.
@@ -193,7 +233,7 @@ export type Reaction = Message$1<"rostalk.v1.Reaction"> & {
  * Use `create(ReactionSchema)` to create a new message.
  */
 export const ReactionSchema: GenMessage<Reaction> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 2);
+  messageDesc(file_rostalk_v1_chat, 3);
 
 /**
  * Attachment is one uploaded file. The server determines the content type
@@ -256,7 +296,7 @@ export type Attachment = Message$1<"rostalk.v1.Attachment"> & {
  * Use `create(AttachmentSchema)` to create a new message.
  */
 export const AttachmentSchema: GenMessage<Attachment> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 3);
+  messageDesc(file_rostalk_v1_chat, 4);
 
 /**
  * ChatSend creates a channel message or a direct message.
@@ -291,6 +331,13 @@ export type ChatSend = Message$1<"rostalk.v1.ChatSend"> & {
    * @generated from field: repeated uint64 attachment_ids = 3;
    */
   attachmentIds: bigint[];
+
+  /**
+   * Earlier message in the same conversation, or 0 for an ordinary send.
+   *
+   * @generated from field: uint64 reply_to_message_id = 4;
+   */
+  replyToMessageId: bigint;
 };
 
 /**
@@ -298,7 +345,7 @@ export type ChatSend = Message$1<"rostalk.v1.ChatSend"> & {
  * Use `create(ChatSendSchema)` to create a new message.
  */
 export const ChatSendSchema: GenMessage<ChatSend> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 4);
+  messageDesc(file_rostalk_v1_chat, 5);
 
 /**
  * EditMessage replaces the body of an own message. Moderators with
@@ -330,7 +377,7 @@ export type EditMessage = Message$1<"rostalk.v1.EditMessage"> & {
  * Use `create(EditMessageSchema)` to create a new message.
  */
 export const EditMessageSchema: GenMessage<EditMessage> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 5);
+  messageDesc(file_rostalk_v1_chat, 6);
 
 /**
  * DeleteMessage removes a message and its attachments. The author may delete
@@ -355,7 +402,7 @@ export type DeleteMessage = Message$1<"rostalk.v1.DeleteMessage"> & {
  * Use `create(DeleteMessageSchema)` to create a new message.
  */
 export const DeleteMessageSchema: GenMessage<DeleteMessage> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 6);
+  messageDesc(file_rostalk_v1_chat, 7);
 
 /**
  * ChatHistoryRequest asks for one page of older messages.
@@ -394,7 +441,7 @@ export type ChatHistoryRequest = Message$1<"rostalk.v1.ChatHistoryRequest"> & {
  * Use `create(ChatHistoryRequestSchema)` to create a new message.
  */
 export const ChatHistoryRequestSchema: GenMessage<ChatHistoryRequest> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 7);
+  messageDesc(file_rostalk_v1_chat, 8);
 
 /**
  * ChatHistoryPage is one page of history, oldest message first.
@@ -429,7 +476,7 @@ export type ChatHistoryPage = Message$1<"rostalk.v1.ChatHistoryPage"> & {
  * Use `create(ChatHistoryPageSchema)` to create a new message.
  */
 export const ChatHistoryPageSchema: GenMessage<ChatHistoryPage> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 8);
+  messageDesc(file_rostalk_v1_chat, 9);
 
 /**
  * MarkRead advances the read marker of a conversation.
@@ -460,7 +507,7 @@ export type MarkRead = Message$1<"rostalk.v1.MarkRead"> & {
  * Use `create(MarkReadSchema)` to create a new message.
  */
 export const MarkReadSchema: GenMessage<MarkRead> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 9);
+  messageDesc(file_rostalk_v1_chat, 10);
 
 /**
  * UnreadCounter is the unread state of one conversation for one user.
@@ -524,7 +571,7 @@ export type UnreadCounter = Message$1<"rostalk.v1.UnreadCounter"> & {
  * Use `create(UnreadCounterSchema)` to create a new message.
  */
 export const UnreadCounterSchema: GenMessage<UnreadCounter> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 10);
+  messageDesc(file_rostalk_v1_chat, 11);
 
 /**
  * UnreadState is the complete unread view sent in the snapshot.
@@ -545,7 +592,7 @@ export type UnreadState = Message$1<"rostalk.v1.UnreadState"> & {
  * Use `create(UnreadStateSchema)` to create a new message.
  */
 export const UnreadStateSchema: GenMessage<UnreadState> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 11);
+  messageDesc(file_rostalk_v1_chat, 12);
 
 /**
  * SetTyping tells the conversation that the caller is typing (or stopped).
@@ -575,7 +622,7 @@ export type SetTyping = Message$1<"rostalk.v1.SetTyping"> & {
  * Use `create(SetTypingSchema)` to create a new message.
  */
 export const SetTypingSchema: GenMessage<SetTyping> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 12);
+  messageDesc(file_rostalk_v1_chat, 13);
 
 /**
  * TypingUpdated: user_id started or stopped typing in a conversation.
@@ -624,7 +671,7 @@ export type TypingUpdated = Message$1<"rostalk.v1.TypingUpdated"> & {
  * Use `create(TypingUpdatedSchema)` to create a new message.
  */
 export const TypingUpdatedSchema: GenMessage<TypingUpdated> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 13);
+  messageDesc(file_rostalk_v1_chat, 14);
 
 /**
  * ReactMessage adds or removes the caller's reaction. Idempotent; reply is an
@@ -660,7 +707,7 @@ export type ReactMessage = Message$1<"rostalk.v1.ReactMessage"> & {
  * Use `create(ReactMessageSchema)` to create a new message.
  */
 export const ReactMessageSchema: GenMessage<ReactMessage> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 14);
+  messageDesc(file_rostalk_v1_chat, 15);
 
 /**
  * ReactionsUpdated replaces the full reaction list of one message. Sent to
@@ -710,5 +757,5 @@ export type ReactionsUpdated = Message$1<"rostalk.v1.ReactionsUpdated"> & {
  * Use `create(ReactionsUpdatedSchema)` to create a new message.
  */
 export const ReactionsUpdatedSchema: GenMessage<ReactionsUpdated> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_chat, 15);
+  messageDesc(file_rostalk_v1_chat, 16);
 

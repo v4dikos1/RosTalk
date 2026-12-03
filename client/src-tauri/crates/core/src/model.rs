@@ -111,6 +111,8 @@ pub struct ServerView {
     pub chat_typing: bool,
     /// True when the server stores and relays message reactions (stage P39).
     pub chat_reactions: bool,
+    #[serde(default)]
+    pub chat_replies: bool,
 }
 
 /// Shared SoundCloud track currently playing in one voice channel (stage P41).
@@ -132,6 +134,18 @@ pub struct ChannelMusicView {
     /// Monotonic revision of the shared track. A delta with a revision that is
     /// not newer than the one already held is ignored.
     pub revision: u64,
+    #[serde(default)]
+    pub track_id: u64,
+    #[serde(default)]
+    pub queue: Vec<QueuedMusicTrackView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMusicTrackView {
+    pub id: u64,
+    pub url: String,
+    pub added_by: u64,
 }
 
 /// One node of the channel tree.
@@ -161,6 +175,8 @@ pub struct ChannelView {
 #[serde(rename_all = "camelCase")]
 pub enum ChannelMusicAction {
     Start,
+    Enqueue,
+    RemoveQueued,
     Pause,
     Resume,
     Seek,
@@ -178,6 +194,7 @@ pub enum MusicStopReason {
     Finished,
     /// The widget could not play the track.
     Failed,
+    Skipped,
 }
 
 /// One `set_channel_music` request. `url` is used by `Start`, `position_ms`
@@ -192,6 +209,10 @@ pub struct ChannelMusicRequest {
     pub position_ms: u64,
     #[serde(default)]
     pub reason: MusicStopReason,
+    #[serde(default)]
+    pub track_id: u64,
+    #[serde(default)]
+    pub entry_id: u64,
 }
 
 /// Microphone/deafen/away flags of a user. Speaking is measured by the client
@@ -307,6 +328,17 @@ pub struct MessageView {
     /// snapshots omit the field; the default keeps the shape stable.
     #[serde(default)]
     pub reactions: Vec<ReactionView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<MessageReplyView>,
+}
+
+/// The original message's current reply preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReplyView {
+    pub message_id: u64,
+    pub sender_nickname: String,
+    pub excerpt: String,
 }
 
 /// One emoji reaction with the users who chose it.
@@ -665,6 +697,7 @@ pub fn server_view(info: &proto::ServerInfo) -> ServerView {
         gif_enabled: info.gif_enabled,
         chat_typing: info.chat_typing,
         chat_reactions: info.chat_reactions,
+        chat_replies: info.chat_replies,
     }
 }
 
@@ -693,6 +726,16 @@ pub fn channel_music_view(music: Option<&proto::ChannelMusic>) -> Option<Channel
         paused: music.paused,
         position_ms: music.position_ms,
         revision: music.revision,
+        track_id: music.track_id,
+        queue: music
+            .queue
+            .iter()
+            .map(|entry| QueuedMusicTrackView {
+                id: entry.id,
+                url: entry.url.clone(),
+                added_by: entry.added_by,
+            })
+            .collect(),
     })
 }
 
@@ -847,6 +890,11 @@ pub fn message_view(message: &proto::Message) -> MessageView {
             .collect(),
         mention_user_ids: message.mention_user_ids.clone(),
         reactions: message.reactions.iter().map(reaction_view).collect(),
+        reply: message.reply.as_ref().map(|reply| MessageReplyView {
+            message_id: reply.message_id,
+            sender_nickname: reply.sender_nickname.clone(),
+            excerpt: reply.excerpt.clone(),
+        }),
     }
 }
 
@@ -1004,6 +1052,7 @@ mod tests {
                 paused: false,
                 position_ms: 42_000,
                 revision: 3,
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -1047,6 +1096,8 @@ mod tests {
             paused: false,
             position_ms: 10_000,
             revision: 5,
+            track_id: 1,
+            queue: Vec::new(),
         };
         let stale = ChannelMusicView {
             url: "https://soundcloud.com/artist/stale".to_owned(),
@@ -1054,6 +1105,8 @@ mod tests {
             paused: false,
             position_ms: 1_000,
             revision: 4,
+            track_id: 1,
+            queue: Vec::new(),
         };
         let newer = ChannelMusicView {
             url: "https://soundcloud.com/artist/newer".to_owned(),
@@ -1061,6 +1114,8 @@ mod tests {
             paused: true,
             position_ms: 12_000,
             revision: 6,
+            track_id: 1,
+            queue: Vec::new(),
         };
 
         assert_eq!(

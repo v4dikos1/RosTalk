@@ -2,8 +2,8 @@
 -- than the cursor, newest first, and the caller reverses the page.
 
 -- name: InsertMessage :one
-INSERT INTO messages (channel_id, sender_id, recipient_id, body, created_at)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO messages (channel_id, sender_id, recipient_id, body, created_at, reply_to_message_id)
+VALUES (?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetMessage :one
@@ -34,6 +34,12 @@ LIMIT ?;
 
 -- name: GetMessageView :one
 SELECT m.*, u.nickname AS sender_nickname
+FROM messages m
+JOIN users u ON u.id = m.sender_id
+WHERE m.id = ?;
+
+-- name: GetMessageReplyPreview :one
+SELECT u.nickname, CAST(substr(m.body, 1, 160) AS TEXT) AS excerpt
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE m.id = ?;

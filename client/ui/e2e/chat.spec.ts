@@ -26,6 +26,34 @@ async function shot(page: Page, name: string) {
   });
 }
 
+test("reply to another user's message", async ({ page }) => {
+  await page.goto("/?fixtures=1&theme=dark&lang=ru&channel=3&view=chat");
+  await expect(page.getByTestId("chat-panel")).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("rostalk:fixture-message", {
+        detail: { channelId: 3, body: "Ты проверил картинки?" },
+      }),
+    );
+  });
+  const original = page
+    .getByTestId("message")
+    .filter({ hasText: "Ты проверил картинки?" });
+  await expect(original).toBeVisible();
+  await original.hover();
+  await original.getByRole("button", { name: "Ответить", exact: true }).click();
+
+  const composer = page.getByTestId("message-composer");
+  const draft = composer.getByTestId("reply-draft");
+  const input = composer.getByRole("textbox");
+  await expect(draft).toContainText("Anya");
+  await expect(input).toBeFocused();
+  await input.fill("Проверил картинки");
+  await draft.getByRole("button", { name: "Отменить ответ" }).click();
+  await expect(draft).toHaveCount(0);
+  await expect(input).toHaveValue("Проверил картинки");
+});
+
 test.describe("stage 4.1 chat screenshots", () => {
   test("text channel, dark, Russian", async ({ page }) => {
     await openChat(page, "theme=dark&lang=ru&channel=1&view=chat");

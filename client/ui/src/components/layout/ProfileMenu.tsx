@@ -5,7 +5,7 @@ import {
   Settings2,
   UserRound,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { UserAvatar } from "@/components/common/UserAvatar";
@@ -48,6 +48,7 @@ export function ProfileMenu() {
   const newYearPhase = useAppStore((store) => store.newYearPhase);
   const treeAvailable = gameEnabled && (newYearPhase === "active" || newYearPhase === "gallery");
   const [open, setOpen] = useState(false);
+  const switchingServer = useRef(false);
 
   const self = state?.users.find((user) => user.id === state.selfUserId);
   const connected = state?.connection === "connected";
@@ -78,13 +79,19 @@ export function ProfileMenu() {
   const pttUnbound = pttMode && pttBinding === null;
 
   function choose(action: "profile" | "settings" | "server" | "quit") {
+    if (action === "server") {
+      // The closing menu must not pull focus back to its trigger: that focus
+      // event reaches the freshly opened list and Radix dismisses it at once.
+      switchingServer.current = true;
+      setOpen(false);
+      openServerList();
+      return;
+    }
     setOpen(false);
     if (action === "profile") {
       openSettings("profile");
     } else if (action === "settings") {
       openSettings("general");
-    } else if (action === "server") {
-      openServerList();
     } else {
       void windowChrome.quit().catch(() => {});
     }
@@ -169,6 +176,12 @@ export function ProfileMenu() {
           align="start"
           style={{ width: MENU_WIDTH }}
           className="p-1.5"
+          onCloseAutoFocus={(event) => {
+            if (switchingServer.current) {
+              switchingServer.current = false;
+              event.preventDefault();
+            }
+          }}
         >
           <div className="mb-1 flex items-center gap-2 border-b border-border px-1.5 pb-2 pt-1">
             <UserAvatar

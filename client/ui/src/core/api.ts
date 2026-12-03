@@ -51,13 +51,22 @@ export interface ChannelMusicView {
    * than the one already held is stale and must be ignored.
    */
   revision: number;
+  trackId?: number;
+  queue?: QueuedMusicTrack[];
+}
+
+export interface QueuedMusicTrack {
+  id: number;
+  url: string;
+  addedBy: number;
 }
 
 /** Action requested through `setChannelMusic` (stage P41). */
-export type ChannelMusicAction = "start" | "pause" | "resume" | "seek" | "stop";
+export type ChannelMusicAction =
+  | "start" | "pause" | "resume" | "seek" | "stop" | "enqueue" | "removeQueued";
 
 /** Why a shared track stopped (stage P41). */
-export type MusicStopReason = "stopped" | "finished" | "failed";
+export type MusicStopReason = "stopped" | "finished" | "failed" | "skipped";
 
 /**
  * One `setChannelMusic` request. `url` is used by `start`, `positionMs` by
@@ -68,6 +77,8 @@ export interface ChannelMusicRequest {
   url?: string;
   positionMs?: number;
   reason?: MusicStopReason;
+  trackId?: number;
+  entryId?: number;
 }
 
 /** Failure categories of the core itself. */
@@ -161,6 +172,7 @@ export interface ServerView {
   chatTyping?: boolean;
   /** The server stores and relays reactions (P39); older cores omit it. */
   chatReactions?: boolean;
+  chatReplies?: boolean;
 }
 
 export interface ChannelView {
@@ -273,6 +285,13 @@ export interface MessageView {
    * normalisation uses `reactions ?? []`.
    */
   reactions?: ReactionView[];
+  reply?: MessageReplyView | null;
+}
+
+export interface MessageReplyView {
+  messageId: number;
+  senderNickname: string;
+  excerpt: string;
 }
 
 /** One emoji reaction with the users who chose it (P39). */
@@ -1153,6 +1172,7 @@ export interface CoreApi {
     target: ChatTarget,
     body: string,
     attachmentIds: number[],
+    replyToMessageId?: number,
   ): Promise<void>;
   /** Replaces the body of a message the caller may edit. */
   editMessage(messageId: number, body: string): Promise<void>;

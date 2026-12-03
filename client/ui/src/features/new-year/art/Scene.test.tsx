@@ -20,20 +20,21 @@ describe("New Year art", () => {
     expect(fallback.querySelector("svg")).not.toBeNull();
   });
   it("uses the exact crown boundary", () => {
-    expect(isWithinCrown(523, 140)).toBe(true);
-    expect(isWithinCrown(524, 140)).toBe(false);
-    expect(isWithinCrown(500, 139)).toBe(false);
-    expect(isWithinCrown(500, 931)).toBe(false);
-    expect(isWithinCrown(145, 930)).toBe(true);
-    expect(isWithinCrown(144, 930)).toBe(false);
-    expect(isWithinCrown(855, 930)).toBe(true);
-    expect(isWithinCrown(856, 930)).toBe(false);
+    expect(isWithinCrown(82, 650)).toBe(true);
+    expect(isWithinCrown(81, 650)).toBe(false);
+    expect(isWithinCrown(500, 49)).toBe(false);
+    expect(isWithinCrown(500, 951)).toBe(false);
+    expect(isWithinCrown(15, 900)).toBe(true);
+    expect(isWithinCrown(14, 900)).toBe(false);
+    expect(isWithinCrown(975, 900)).toBe(true);
+    expect(isWithinCrown(976, 900)).toBe(false);
   });
   it("shows the full tree without any placed ornaments", () => {
     const { container } = render(<Scene background="dusk" placements={[]} locale="en" />);
     const tree = container.querySelector<HTMLElement>(".ny-tree")!;
     expect(tree.style.height).toBe("");
     expect(container.querySelector<HTMLImageElement>(".ny-tree-image")!.getAttribute("src")).toContain("tree-base.webp");
+    expect(container.querySelector("[data-topper]")).toBeNull();
   });
   it("zooms, pans with the buttons and offers the whole tree only when zoomed", () => {
     const { container } = render(<Scene background="dusk" placements={[]} locale="en" />);

@@ -72,6 +72,16 @@ describe("MembersPane", () => {
     expect(useAppStore.getState().newYearTarget).toMatchObject({ kind: "peer", userId: 2 });
   });
 
+  it("opens a peer tree from an offline directory row", async () => {
+    await i18n.changeLanguage("en");
+    useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled" });
+    useAppStore.setState({ newYearPhase: "gallery", newYearTarget: null, avatarViewerOpen: false });
+    renderPane({ channelId: 3 });
+    await userEvent.click(screen.getByTestId("member-pane-offline-11"));
+    await userEvent.click(screen.getByRole("button", { name: "Open tree" }));
+    expect(useAppStore.getState().newYearTarget).toMatchObject({ kind: "peer", userId: 11, nickname: "Марина" });
+  });
+
   it("returns focus to the member after closing their tree", async () => {
     await i18n.changeLanguage("en");
     const proxy = { baseUrl: "http://127.0.0.1:7788", token: "fixture" };
@@ -181,7 +191,7 @@ describe("MembersPane", () => {
 
     const image = screen.getByTestId("member-profile-avatar");
     expect(image).toHaveAttribute("src", expect.stringContaining(HASH));
-    expect(image).toHaveAttribute("width", "88");
+    expect(image).toHaveAttribute("width", "96");
 
     // A failed read falls back to the initials.
     fireEvent.error(image);
@@ -277,6 +287,21 @@ describe("MembersPane", () => {
 
     expect(onOpenProfile).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("member-profile")).toBeNull();
+  });
+
+  it("shows your nickname and one avatar size across online and offline rows", () => {
+    renderPane({ channelId: 3 });
+
+    const self = screen.getByTestId("member-pane-1");
+    expect(self).toHaveTextContent("Alex");
+    expect(self).not.toHaveTextContent("Вы");
+
+    // The secondary online groups and the offline directory share one size.
+    for (const testId of ["member-pane-5", "member-pane-offline-11"]) {
+      const avatar = screen.getByTestId(testId).querySelector(".rounded-full");
+      expect(avatar).toHaveClass("size-5");
+      expect(avatar).not.toHaveClass("size-7");
+    }
   });
 
   it("lists the offline directory below the online groups, newest seen first", () => {

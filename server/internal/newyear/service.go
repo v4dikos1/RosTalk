@@ -162,6 +162,7 @@ func (s *Service) snapshot(ctx context.Context, q *db.Queries, user int64, now t
 		Layout:              Layout{Background: "dusk", Placements: []Placement{}, Decor: &decor},
 		UnlockedBackgrounds: []string{"dusk", "aurora"},
 		UnlockedDecor:       defaultDecor,
+		WideCrown:           true,
 	}
 	player, err := q.GetNYPlayer(ctx, db.GetNYPlayerParams{Season: Season, UserID: user})
 	if errors.Is(err, sql.ErrNoRows) {

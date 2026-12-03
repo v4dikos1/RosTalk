@@ -212,25 +212,15 @@ impl NotificationBatcher {
 
     /// Records whether the main window has input focus.
     ///
-    /// A focused window means the reader already sees the conversation, so no
-    /// operating-system toast is due; the in-app notice covers it. Whatever was
-    /// queued is dropped, because the toast would appear behind the same eyes.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
-        if focused {
-            self.pending.clear();
-        }
+        self.clear_visible_conversation();
     }
 
     /// Records the conversation the UI currently shows.
     pub fn set_active(&mut self, active: Option<ChatTarget>) {
         self.active = active;
-        if !self.focused {
-            return;
-        }
-        if let Some(active) = self.active {
-            self.pending.retain(|entry| entry.target != active);
-        }
+        self.clear_visible_conversation();
     }
 
     /// Drops every queue and rate limit; used when the server changes.
@@ -249,20 +239,14 @@ impl NotificationBatcher {
     /// Offers one incoming message.
     ///
     /// Own messages, a disabled setting, a scope the message does not match
-    /// and a focused window are ignored without recording anything.
+    /// and a visible conversation are ignored without recording anything.
     pub fn push(&mut self, now: Instant, message: &MessageView, ctx: &NotificationContext<'_>) {
         if !self.settings.enabled {
             self.pending.clear();
             return;
         }
         let target = conversation_of(message);
-        if self.focused {
-            // The reader is looking at the window: the in-app notice owns the
-            // message. The active conversation counts as read, so its queue is
-            // dropped instead of being shown after the focus is lost.
-            if self.active == Some(target) {
-                self.clear_conversation(target);
-            }
+        if self.visible_conversation() == Some(target) {
             return;
         }
         if message.sender_id == 0
@@ -310,10 +294,7 @@ impl NotificationBatcher {
             self.pending.clear();
             return Vec::new();
         }
-        if self.focused {
-            self.pending.clear();
-            return Vec::new();
-        }
+        self.clear_visible_conversation();
         // Drop entries the current scope no longer covers. `set_settings`
         // already does this on every change; repeating it here keeps the
         // decision at delivery even if a future caller edits settings directly.
@@ -405,8 +386,14 @@ impl NotificationBatcher {
         }
     }
 
-    fn clear_conversation(&mut self, target: ChatTarget) {
-        self.pending.retain(|entry| entry.target != target);
+    fn visible_conversation(&self) -> Option<ChatTarget> {
+        self.active.filter(|_| self.focused)
+    }
+
+    fn clear_visible_conversation(&mut self) {
+        if let Some(active) = self.visible_conversation() {
+            self.pending.retain(|entry| entry.target != active);
+        }
     }
 
     fn ready_at(&self, entry: &PendingConversation) -> Instant {
@@ -475,6 +462,7 @@ mod tests {
             attachments: Vec::new(),
             mention_user_ids: Vec::new(),
             reactions: Vec::new(),
+            reply: None,
         }
     }
 
@@ -500,6 +488,25 @@ mod tests {
         batcher.push(at(start, 0), &direct(1, 2, "hi"), &context("Anya"));
 
         assert!(batcher.poll(at(start, 2_000)).is_empty());
+        assert!(!batcher.has_pending());
+    }
+
+    #[test]
+    fn notifies_other_conversations_while_focused() {
+        let start = Instant::now();
+        let mut batcher = NotificationBatcher::new();
+        batcher.set_settings(settings(NotificationScope::All), LocalePreference::Ru);
+        batcher.set_active(Some(ChatTarget::Dm { peer_id: 2 }));
+        batcher.push(start, &direct(1, 2, "visible"), &context("Anya"));
+        batcher.push(start, &direct(2, 3, "queued"), &context("Maxim"));
+        batcher.set_focused(true);
+        batcher.push(start, &message(3, 4, 3, "new"), &context("general"));
+        batcher.set_active(Some(ChatTarget::Channel { channel_id: 4 }));
+        batcher.push(start, &direct(4, 6, "another"), &context("Oleg"));
+
+        let toasts = batcher.poll(at(start, 2_000));
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].body, "2 сообщения в 2 беседах");
         assert!(!batcher.has_pending());
     }
 

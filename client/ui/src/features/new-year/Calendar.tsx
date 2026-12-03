@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { SEASON_DAYS, itemName, rarityOf, type GameState } from "./api";
+import { SEASON_DAYS, type GameState } from "./api";
+import { useOrnamentCatalog } from "./catalog";
 import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
 import { GAME_NS } from "./locales/game";
@@ -71,6 +72,7 @@ export function Calendar({ state, busy, locale, lastClaim, onClaim }: {
   onClaim: () => void;
 }) {
   const { t } = useTranslation(GAME_NS);
+  const { name: itemName, rarity: rarityOf } = useOrnamentCatalog();
   const days = buildDays(state);
   const [picked, setPicked] = useState<string | null>(null);
   const active = state.phase === "active";

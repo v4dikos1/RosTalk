@@ -237,17 +237,18 @@ type reactionJSON struct {
 }
 
 type messageJSON struct {
-	ID              uint64           `json:"id"`
-	ChannelID       uint64           `json:"channelId"`
-	SenderID        uint64           `json:"senderId"`
-	RecipientID     uint64           `json:"recipientId"`
-	SenderNickname  string           `json:"senderNickname"`
-	Body            string           `json:"body"`
-	CreatedAtUnixMs int64            `json:"createdAtUnixMs"`
-	EditedAtUnixMs  int64            `json:"editedAtUnixMs"`
-	Attachments     []attachmentJSON `json:"attachments"`
-	MentionUserIDs  []uint64         `json:"mentionUserIds"`
-	Reactions       []reactionJSON   `json:"reactions,omitempty"`
+	ID              uint64             `json:"id"`
+	ChannelID       uint64             `json:"channelId"`
+	SenderID        uint64             `json:"senderId"`
+	RecipientID     uint64             `json:"recipientId"`
+	SenderNickname  string             `json:"senderNickname"`
+	Body            string             `json:"body"`
+	CreatedAtUnixMs int64              `json:"createdAtUnixMs"`
+	EditedAtUnixMs  int64              `json:"editedAtUnixMs"`
+	Attachments     []attachmentJSON   `json:"attachments"`
+	MentionUserIDs  []uint64           `json:"mentionUserIds"`
+	Reactions       []reactionJSON     `json:"reactions,omitempty"`
+	Reply           *chat.ReplyPreview `json:"reply,omitempty"`
 }
 
 func messageToJSON(message chat.Message) messageJSON {
@@ -263,6 +264,7 @@ func messageToJSON(message chat.Message) messageJSON {
 		Attachments:     make([]attachmentJSON, 0, len(message.Attachments)),
 		MentionUserIDs:  make([]uint64, 0, len(message.MentionIDs)),
 		Reactions:       make([]reactionJSON, 0, len(message.Reactions)),
+		Reply:           message.Reply,
 	}
 	for _, attachment := range message.Attachments {
 		out.Attachments = append(out.Attachments, attachmentToJSON(attachment))

@@ -18,6 +18,7 @@ import {
 import { hasPermission } from "@/lib/permissions";
 import { useCoreStore, runCoreAction } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
+import { MusicSearch } from "./MusicSearch";
 
 export interface MusicStartDialogProps {
   channel: ChannelView;
@@ -67,7 +68,7 @@ export function MusicStartDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="w-[min(460px,92vw)] space-y-3 p-5"
+        className="max-h-[90vh] w-[min(460px,92vw)] space-y-3 overflow-y-auto p-5"
         data-testid="music-start-dialog"
       >
         {open ? (
@@ -127,6 +128,9 @@ function MusicStartFields({
     [];
   const canModerate = hasPermission(permissions, "muteMembers");
   const isStarter = music !== null && music.startedBy === selfId;
+  const trackId = music?.trackId ?? 0;
+  const supportsQueue = trackId > 0;
+  const queue = music?.queue ?? [];
   const canReplace = music === null || isStarter || canModerate;
   // A share that publishes the unfiltered system audio would send the widget
   // back to its viewers; the server refuses the start as well (stage P41).
@@ -134,14 +138,15 @@ function MusicStartFields({
     (user) => user.channelId === channel.id && user.streamSystemAudio,
   );
   const canStart = canReplace && unfilteredShare === undefined;
+  const canEnqueue = supportsQueue && unfilteredShare === undefined;
   const currentStarter =
     state?.users.find((user) => user.id === music?.startedBy) ??
     state?.members.find((member) => member.id === music?.startedBy) ??
     null;
   const currentName = currentStarter?.nickname || t("music.startedByUnknown");
 
-  function submit() {
-    if (busy || !canStart) {
+  function submit(action: "start" | "enqueue") {
+    if (busy || (action === "start" ? !canStart : !canEnqueue)) {
       return;
     }
     const parsed = parseSoundCloudUrl(url);
@@ -152,11 +157,15 @@ function MusicStartFields({
     setError(null);
     setBusy(true);
     void runCoreAction(
-      () => coreApi.setChannelMusic({ action: "start", url: parsed.url }),
-      t("music.action.start"),
+      () => coreApi.setChannelMusic({ action, url: parsed.url }),
+      t(`music.action.${action}`),
     ).then((ok) => {
       setBusy(false);
       if (ok) {
+        if (action === "enqueue") {
+          setUrl("");
+          return;
+        }
         // Starting a track is the moment this installation agrees to load the
         // external widget; later listeners on the same install inherit it.
         const settings = useSettingsStore.getState().settings;
@@ -174,11 +183,11 @@ function MusicStartFields({
     <>
       <DialogTitle className="flex items-center gap-2">
         <Music2 className="size-4" aria-hidden />
-        {t("music.action.start")}
+        {t(supportsQueue ? "music.queue.title" : "music.action.start")}
       </DialogTitle>
       <DialogDescription>{t("music.dialog.hint")}</DialogDescription>
 
-      {!canReplace ? (
+      {!canReplace && !supportsQueue ? (
         <p
           role="status"
           className="rounded-md border border-border bg-raised px-3 py-2 text-[12px] text-muted"
@@ -204,7 +213,7 @@ function MusicStartFields({
           type="url"
           value={url}
           autoFocus
-          disabled={!canStart || busy}
+          disabled={(!canStart && !canEnqueue) || busy}
           onChange={(event) => {
             setUrl(event.target.value);
             setError(null);
@@ -212,7 +221,7 @@ function MusicStartFields({
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              submit();
+              submit(canEnqueue ? "enqueue" : "start");
             }
           }}
           placeholder={t("music.dialog.placeholder")}
@@ -234,13 +243,47 @@ function MusicStartFields({
         </p>
       ) : null}
 
+      {canStart || canEnqueue ? <MusicSearch onSelect={(link) => {
+        setUrl(link);
+        setError(null);
+      }} /> : null}
+
       {showNotice ? (
         <p className="rounded-md bg-raised px-3 py-2 text-[11px] leading-relaxed text-muted">
           {t("music.notice")}
         </p>
       ) : null}
 
-      <div className="flex items-center justify-end gap-2">
+      {supportsQueue ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted">
+              {queue.length === 0 ? t("music.queue.empty") : t("music.queue.next")}
+            </span>
+            {canReplace && queue.length > 0 ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+                void runCoreAction(() => coreApi.setChannelMusic({ action: "stop", reason: "skipped", trackId }));
+              }}>{t("music.queue.skip")}</Button>
+            ) : null}
+          </div>
+          <ol className="max-h-40 overflow-auto">
+            {queue.map((entry) => (
+              <li key={entry.id} className="flex min-w-0 items-center gap-2 border-t border-border py-1">
+                <span className="min-w-0 flex-1 truncate text-sm" title={entry.url}>
+                  {entry.url.replace("https://soundcloud.com/", "")}
+                </span>
+                {canReplace || entry.addedBy === selfId ? (
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    void runCoreAction(() => coreApi.setChannelMusic({ action: "removeQueued", entryId: entry.id }));
+                  }}>{t("music.queue.remove")}</Button>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           variant="secondary"
           size="sm"
@@ -251,11 +294,16 @@ function MusicStartFields({
         <Button
           size="sm"
           disabled={busy || !canStart || url.trim().length === 0}
-          onClick={submit}
+          onClick={() => submit("start")}
           data-testid="music-start-submit"
         >
           {t("music.action.start")}
         </Button>
+        {canEnqueue ? (
+          <Button size="sm" disabled={busy || url.trim().length === 0} onClick={() => submit("enqueue")}>
+            {t("music.action.enqueue")}
+          </Button>
+        ) : null}
       </div>
     </>
   );

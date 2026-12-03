@@ -110,3 +110,66 @@ func TestNewYearConstraintsAndRollback(t *testing.T) {
 		t.Fatalf("receipt after cascade: %v", err)
 	}
 }
+
+func TestNewYearDuplicateMigrationKeepsHistoricalRefunds(t *testing.T) {
+	const season = "2026-12"
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "rostalk.db")
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)")
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "migrations/0013_new_year_duplicate_items.sql" {
+			break
+		}
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body))
+		run("INSERT INTO schema_migrations VALUES (?, 0)", name)
+	}
+	run("INSERT INTO users (id, public_key, nickname, created_at, last_seen_at) VALUES (7, zeroblob(32), 'fixture', 1, 1)")
+	run("INSERT INTO ny_seasons VALUES (?, 'UTC')", season)
+	run("INSERT INTO ny_players (season, user_id, enrolled_ms, flakes) VALUES (?, 7, 0, 2)", season)
+	run("INSERT INTO ny_spins VALUES (?, 7, 'old', 'ball-red', 1, 2)", season)
+	run("INSERT INTO ny_ledger (season, user_id, utc_ms, kind, delta, source) VALUES (?, 7, 1, 'duplicate', 2, 'old')", season)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	q := st.Queries()
+	old, err := q.GetNYSpin(ctx, db.GetNYSpinParams{Season: season, UserID: 7, RequestID: "old"})
+	if err != nil || old.Duplicate != 1 || old.Refund != 2 {
+		t.Fatalf("historical receipt = %+v, error = %v", old, err)
+	}
+	player, err := q.GetNYPlayer(ctx, db.GetNYPlayerParams{Season: season, UserID: 7})
+	if err != nil || player.Flakes != 2 {
+		t.Fatalf("migrated wallet = %d, error = %v", player.Flakes, err)
+	}
+	entries, err := q.ListNYLedger(ctx, db.ListNYLedgerParams{Season: season, UserID: 7})
+	if err != nil || len(entries) != 1 || entries[0].Delta != 2 || entries[0].Kind != "duplicate" {
+		t.Fatalf("migrated history = %+v, error = %v", entries, err)
+	}
+	if _, err := q.AddNYSpin(ctx, db.AddNYSpinParams{Season: season, UserID: 7, RequestID: "new", Item: "ball-red", Duplicate: 1}); err != nil {
+		t.Fatalf("new receipt without refund: %v", err)
+	}
+}

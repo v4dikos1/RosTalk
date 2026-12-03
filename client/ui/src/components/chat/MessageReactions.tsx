@@ -67,13 +67,15 @@ export function MessageReactions({
             }}
             data-testid={`reaction-chip-${reaction.emoji}`}
             className={cn(
-              "inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] leading-none transition-colors duration-150 disabled:cursor-default disabled:opacity-60",
+              "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] leading-none transition-colors duration-150 disabled:cursor-default disabled:opacity-60",
               mine
                 ? "border-accent/70 bg-accent/15 text-foreground"
                 : "border-border bg-raised text-muted hover:border-accent/40 hover:text-foreground",
             )}
           >
-            <span aria-hidden>{reaction.emoji}</span>
+            <span aria-hidden className="text-sm leading-none">
+              {reaction.emoji}
+            </span>
             <span className="tabular-nums" data-testid="reaction-count">
               {reaction.count}
             </span>

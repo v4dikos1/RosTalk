@@ -1,5 +1,5 @@
-import { Loader2, Paperclip, SendHorizontal } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Loader2, Paperclip, Reply, SendHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
-import type { ChatTarget, UserView } from "@/core/api";
+import type { ChatTarget, MessageView, UserView } from "@/core/api";
 import { composerMetrics } from "@/lib/composer";
 import { cn } from "@/lib/utils";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
@@ -28,6 +28,8 @@ export interface MessageComposerProps {
   /** Online users offered after "@"; the server resolves the tag again. */
   mentionCandidates?: UserView[];
   uploads: ChatUploads;
+  replyTo?: MessageView | undefined;
+  onClearReply?: (messageId: number) => void;
 }
 
 /** At most this many people are offered at once; typing narrows the list. */
@@ -57,6 +59,8 @@ export function MessageComposer({
   canAttach,
   mentionCandidates = NO_MENTION_CANDIDATES,
   uploads,
+  replyTo,
+  onClearReply,
 }: MessageComposerProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState("");
@@ -69,6 +73,10 @@ export function MessageComposer({
   const [fieldHeight, setFieldHeight] = useState(32);
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const replyToId = replyTo?.id;
+  useEffect(() => {
+    if (replyToId) textareaRef.current?.focus();
+  }, [replyToId]);
   // The server owns the catalogue switch; without the right to attach files
   // the button has no use and is not drawn at all (ADR 0044).
   const gifEnabled = useCoreStore(
@@ -139,12 +147,15 @@ export function MessageComposer({
     setSending(true);
     const body = draft.trim();
     const ok = await runCoreAction(() =>
-      coreApi.sendMessage(target, body, uploads.readyIds),
+      replyToId
+        ? coreApi.sendMessage(target, body, uploads.readyIds, replyToId)
+        : coreApi.sendMessage(target, body, uploads.readyIds),
     );
     if (ok) {
       setDraft("");
       setMention(null);
       uploads.clear();
+      if (replyToId) onClearReply?.(replyToId);
       requestAnimationFrame(() => {
         const field = textareaRef.current;
         if (field) {
@@ -242,6 +253,36 @@ export function MessageComposer({
 
   return (
     <div className="shrink-0 px-4 pb-4 pt-1" data-testid="message-composer">
+      {replyTo ? (
+        <div
+          className="mb-1 flex items-center gap-2 rounded-md bg-raised px-2 py-1"
+          data-testid="reply-draft"
+        >
+          <Reply className="size-4 shrink-0 text-accent" aria-hidden />
+          <div className="min-w-0 flex-1 text-[12px]">
+            <div className="truncate font-medium text-foreground">
+              {t("chat.replyingTo", { name: replyTo.senderNickname })}
+            </div>
+            <div className="truncate text-muted">
+              {replyTo.body || t("chat.replyAttachment")}
+            </div>
+          </div>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            type="button"
+            disabled={sending}
+            aria-label={t("chat.cancelReply")}
+            title={t("chat.cancelReply")}
+            onClick={() => {
+              onClearReply?.(replyTo.id);
+              textareaRef.current?.focus();
+            }}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
+      ) : null}
       {hasAttachments ? (
         <div
           className="mb-1 flex flex-wrap gap-2 px-1.5"

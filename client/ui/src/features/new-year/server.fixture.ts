@@ -5,7 +5,7 @@ export const PROXY = { baseUrl: "http://127.0.0.1:9", token: "tok" };
 export function makeState(patch: Partial<GameState> = {}): GameState {
   return {
     season: "2026-12", phase: "active", zone: "UTC", day: "2026-12-03", nextDayAt: "2026-12-04T00:00:00Z",
-    enrolled: true, flakes: 0, claims: [], inventory: [],
+    enrolled: true, flakes: 0, claims: [], inventory: [], wideCrown: true,
     layout: { version: 0, background: "dusk", placements: [] }, unlockedBackgrounds: ["dusk", "aurora"], history: [],
     ...patch,
   };
@@ -100,18 +100,20 @@ export class FakeServer {
       if (known) return this.json(200, { receipt: known, state: s });
       if (s.phase !== "active") return this.error(409, "event_closed");
       if (s.flakes < 6) return this.error(409, "insufficient_flakes");
-      const itemId = this.rolls.shift() ?? "ball-gold";
-      const reward = SCENE_REWARDS.find((entry) => entry.id === itemId);
+      let itemId = this.rolls.shift() ?? "ball-gold";
+      let reward = SCENE_REWARDS.find((entry) => entry.id === itemId);
       if (reward && (input.includeDecor !== true || s.unlockedDecor === undefined)) return this.error(400, "invalid_request");
       const unlocked = s.unlockedDecor ?? DEFAULT_DECOR;
-      const duplicate = reward ? Boolean(unlocked & SCENE_DECOR[reward.decor]) : s.inventory.some((entry) => entry.itemId === itemId);
-      const refund = duplicate ? 2 : 0;
-      s.flakes -= 6 - refund;
-      if (!duplicate && reward) s.unlockedDecor = unlocked | SCENE_DECOR[reward.decor];
-      else if (!duplicate) this.own(itemId);
+      if (reward && (unlocked & SCENE_DECOR[reward.decor])) {
+        itemId = "ball-gold";
+        reward = undefined;
+      }
+      const duplicate = s.inventory.some((entry) => entry.itemId === itemId);
+      s.flakes -= 6;
+      if (reward) s.unlockedDecor = unlocked | SCENE_DECOR[reward.decor];
+      else this.own(itemId);
       s.history.unshift({ kind: "spin", delta: -6, at: "2026-12-03T10:00:00Z" });
-      if (duplicate) s.history.unshift({ kind: "duplicate", delta: 2, at: "2026-12-03T10:00:00Z" });
-      const receipt = { requestId, itemId, duplicate, refund, cost: 6 };
+      const receipt = { requestId, itemId, duplicate, refund: 0, cost: 6 };
       this.receipts.set(requestId, receipt);
       return this.json(200, { receipt, state: s });
     }

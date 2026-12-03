@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Button } from "@/components/ui/button";
 import { coreApi } from "@/core";
-import type { ChatTarget } from "@/core/api";
+import type { ChatTarget, MessageView } from "@/core/api";
 import { conversationKey } from "@/lib/chat";
 import { buildFeedRows, readAnchor, type FeedRow } from "@/lib/chatFeed";
 import {
@@ -33,6 +33,7 @@ import { MessageItem } from "./MessageItem";
 export interface MessageListProps {
   target: ChatTarget;
   canManage: boolean;
+  onReply?: ((message: MessageView) => void) | undefined;
   /**
    * False while the chat is mounted but hidden behind another tab. The real
    * browser drops the scroll offset of a `display: none` scroller, so the
@@ -54,6 +55,7 @@ export interface MessageListProps {
 export function MessageList({
   target,
   canManage,
+  onReply,
   active = true,
 }: MessageListProps) {
   const { t } = useTranslation();
@@ -98,6 +100,10 @@ export function MessageList({
   const messages = useMemo(
     () => conversation?.messages ?? [],
     [conversation?.messages],
+  );
+  const messagesById = useMemo(
+    () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
   );
   const rows = useMemo(
     () => buildFeedRows(messages, lastReadMessageId, locale),
@@ -147,6 +153,7 @@ export function MessageList({
     if (
       !element ||
       element.clientHeight === 0 ||
+      restoring.current ||
       !useChatStore.getState().conversations[key]?.loaded
     ) {
       return;
@@ -175,9 +182,12 @@ export function MessageList({
     useChatStore
       .getState()
       .rememberScroll(key, { anchorId: 0, offsetPx: 0, atBottom: true });
+    virtualizerRef.current.scrollToIndex(count - 1, { align: "end" });
     restoreFrame.current = requestAnimationFrame(() => {
       restoreFrame.current = 0;
-      virtualizerRef.current.scrollToIndex(count - 1, { align: "end" });
+      if (nearBottom.current) {
+        virtualizerRef.current.scrollToIndex(count - 1, { align: "end" });
+      }
     });
   }, [key]);
 
@@ -266,15 +276,13 @@ export function MessageList({
   // virtualizer measures a zero-height viewport while the streams tab is open.
   // Restore before paint, then retry for a few frames until the measured rows
   // give the scroller enough height to accept the position (P31).
+  const canRestore = Boolean(conversation?.loaded && rows.length > 0);
   useLayoutEffect(() => {
-    if (!active) {
+    if (!active || !canRestore) {
       return;
     }
     const element = parentRef.current;
     if (!element) {
-      return;
-    }
-    if (!conversation?.loaded || rowsRef.current.length === 0) {
       return;
     }
     const memory = readMemory();
@@ -308,25 +316,7 @@ export function MessageList({
     };
     restoreOffset();
     return () => cancelAnimationFrame(frame);
-    // The loaded state is read on the show transition only; adding it would
-    // restore twice for a page that arrived while the feed was already open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, readMemory, restore]);
-
-  // A remounted conversation restores from the same memory as a streams-tab
-  // round-trip. This also runs when the first page arrives after mount. A
-  // conversation without a memory (`null`) opens at its newest message.
-  useEffect(() => {
-    if (!active) {
-      return;
-    }
-    if (conversation?.loaded && rows.length > 0) {
-      restore(readMemory());
-    }
-    // Only the first successful load matters here; a later show is handled by
-    // the layout effect above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversation?.loaded, key]);
+  }, [active, canRestore, readMemory, restore]);
 
   const stale = conversation?.stale ?? false;
   useEffect(() => {
@@ -442,6 +432,7 @@ export function MessageList({
       return;
     }
     let width = element.clientWidth;
+    let frame = 0;
     const observer = new ResizeObserver(() => {
       const next = element.clientWidth;
       if (Math.abs(next - width) < 1) {
@@ -451,13 +442,17 @@ export function MessageList({
       if (!active || nearBottom.current) {
         return;
       }
-      const memory = readMemory();
-      if (memory && !memory.atBottom) {
-        restore(memory);
-      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const memory = readMemory();
+        if (memory && !memory.atBottom) restore(memory);
+      });
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [active, conversation?.loaded, readMemory, restore]);
 
   // The last scroll before a click can still be waiting for its frame when the
@@ -482,7 +477,7 @@ export function MessageList({
 
   const onScroll = useCallback(() => {
     const element = parentRef.current;
-    if (!element) {
+    if (!element || !active || restoring.current) {
       return;
     }
     const distanceToBottom =
@@ -508,15 +503,13 @@ export function MessageList({
     }
     // A frame of programmatic scrolling belongs to a restore, not to a new
     // position: storing it would overwrite the anchor being restored.
-    if (!restoring.current && conversation?.loaded) {
+    if (conversation?.loaded) {
       rememberSoon();
     }
     if (element.scrollTop < 100 && conversation?.hasMore && !conversation.loading) {
       // Capture before the page is prepended; the trim effect then places the
       // same message back where it was instead of guessing with scrollHeight.
-      if (!restoring.current) {
-        rememberNow();
-      }
+      rememberNow();
       void loadOlder(target);
     }
   }, [
@@ -629,6 +622,12 @@ export function MessageList({
                     serverId={serverId}
                     proxy={proxy}
                     canManage={canManage}
+                    onReply={onReply}
+                    replyOriginal={
+                      row.message.reply
+                        ? messagesById.get(row.message.reply.messageId)
+                        : undefined
+                    }
                     onEdit={async (messageId, body) => {
                       await runCoreAction(() =>
                         coreApi.editMessage(messageId, body),

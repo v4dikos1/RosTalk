@@ -141,7 +141,7 @@ describe("Sidebar", () => {
     expect(screen.getByTestId("server-name")).toHaveTextContent(
       "192.168.0.13:7443",
     );
-    expect(screen.getByTestId("voice-idle")).toHaveTextContent("Не в канале");
-    expect(screen.queryByTestId("control-leave")).toBeNull();
+    expect(screen.queryByTestId("voice-idle")).toBeNull();
+    expect(screen.getByTestId("control-leave")).toBeDisabled();
   });
 });

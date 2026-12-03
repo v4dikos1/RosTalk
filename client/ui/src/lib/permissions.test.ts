@@ -84,6 +84,7 @@ describe("adminTabIds", () => {
       "audit",
       "tokens",
       "gif",
+      "newYear",
     ]);
   });
 

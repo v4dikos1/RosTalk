@@ -47,7 +47,7 @@ export const commands = {
 	 *  Posts a channel or direct message. Attachments must already be uploaded
 	 *  through the loopback proxy and identified by their ids.
 	 */
-	sendMessage: (target: ChatTarget, body: string, attachmentIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<null>("send_message", { target, body, attachmentIds }, options),
+	sendMessage: (target: ChatTarget, body: string, attachmentIds: number[], replyToMessageId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_message", { target, body, attachmentIds, replyToMessageId }, options),
 	/**  Replaces the body of a message. */
 	editMessage: (messageId: number, body: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_message", { messageId, body }, options),
 	/**  Removes a message and its attachments. */
@@ -543,7 +543,7 @@ export type ChannelDeletedDelta = {
 export type ChannelKindView = "voice" | "text";
 
 /**  Action requested through `set_channel_music` (stage P41). */
-export type ChannelMusicAction = "start" | "pause" | "resume" | "seek" | "stop";
+export type ChannelMusicAction = "start" | "enqueue" | "removeQueued" | "pause" | "resume" | "seek" | "stop";
 
 /**
  *  One `set_channel_music` request. `url` is used by `Start`, `position_ms`
@@ -560,6 +560,8 @@ export type ChannelMusicRequest_Deserialize = {
 	url?: string,
 	positionMs?: number,
 	reason?: MusicStopReason,
+	trackId?: number,
+	entryId?: number,
 };
 
 /**
@@ -571,6 +573,8 @@ export type ChannelMusicRequest_Serialize = {
 	url: string,
 	positionMs: number,
 	reason: MusicStopReason,
+	trackId: number,
+	entryId: number,
 };
 
 /**
@@ -580,7 +584,16 @@ export type ChannelMusicRequest_Serialize = {
  *  synchronises the link, the state and the position. The audio never travels
  *  through the control plane or the media plane.
  */
-export type ChannelMusicView = {
+export type ChannelMusicView = ChannelMusicView_Serialize | ChannelMusicView_Deserialize;
+
+/**
+ *  Shared SoundCloud track currently playing in one voice channel (stage P41).
+ * 
+ *  Every listener plays the track in its own embedded widget; the server only
+ *  synchronises the link, the state and the position. The audio never travels
+ *  through the control plane or the media plane.
+ */
+export type ChannelMusicView_Deserialize = {
 	/**  Canonical `https://soundcloud.com/<user>/<track>` link. */
 	url: string,
 	/**  User id of the participant who started the track. */
@@ -594,6 +607,33 @@ export type ChannelMusicView = {
 	 *  not newer than the one already held is ignored.
 	 */
 	revision: number,
+	trackId?: number,
+	queue?: QueuedMusicTrackView[],
+};
+
+/**
+ *  Shared SoundCloud track currently playing in one voice channel (stage P41).
+ * 
+ *  Every listener plays the track in its own embedded widget; the server only
+ *  synchronises the link, the state and the position. The audio never travels
+ *  through the control plane or the media plane.
+ */
+export type ChannelMusicView_Serialize = {
+	/**  Canonical `https://soundcloud.com/<user>/<track>` link. */
+	url: string,
+	/**  User id of the participant who started the track. */
+	startedBy: number,
+	/**  True while playback is paused. */
+	paused: boolean,
+	/**  Position at the moment the server built the frame, milliseconds. */
+	positionMs: number,
+	/**
+	 *  Monotonic revision of the shared track. A delta with a revision that is
+	 *  not newer than the one already held is ignored.
+	 */
+	revision: number,
+	trackId: number,
+	queue: QueuedMusicTrackView[],
 };
 
 /**  Effective permissions in one channel. */
@@ -622,7 +662,7 @@ export type ChannelView_Deserialize = {
 	/**  Server's idle channel: its occupants are muted by the server (ADR 0009). */
 	afk: boolean,
 	/**  Shared track of the channel (stage P41); `None` when nothing plays. */
-	music?: ChannelMusicView | null,
+	music?: ChannelMusicView_Deserialize | null,
 };
 
 /**  One node of the channel tree. */
@@ -642,7 +682,7 @@ export type ChannelView_Serialize = {
 	/**  Server's idle channel: its occupants are muted by the server (ADR 0009). */
 	afk: boolean,
 	/**  Shared track of the channel (stage P41); `None` when nothing plays. */
-	music: ChannelMusicView | null,
+	music: ChannelMusicView_Serialize | null,
 };
 
 /**
@@ -1114,7 +1154,7 @@ export type CoreStateEvent_Serialize = CoreEvent_Serialize;
 export type CoreState_Deserialize = {
 	connection: ConnectionPhase,
 	reconnect?: ReconnectInfo | null,
-	server?: ServerView | null,
+	server?: ServerView_Deserialize | null,
 	roles: RoleView_Deserialize[],
 	channels: ChannelView_Deserialize[],
 	users: UserView_Deserialize[],
@@ -1146,7 +1186,7 @@ export type CoreState_Deserialize = {
 export type CoreState_Serialize = {
 	connection: ConnectionPhase,
 	reconnect: ReconnectInfo | null,
-	server: ServerView | null,
+	server: ServerView_Serialize | null,
 	roles: RoleView_Serialize[],
 	channels: ChannelView_Serialize[],
 	users: UserView_Serialize[],
@@ -1584,6 +1624,13 @@ export type MessageDeletedDelta = {
 	recipientId: number,
 };
 
+/**  The original message's current reply preview. */
+export type MessageReplyView = {
+	messageId: number,
+	senderNickname: string,
+	excerpt: string,
+};
+
 /**
  *  One chat message.
  * 
@@ -1616,6 +1663,7 @@ export type MessageView_Deserialize = {
 	 *  snapshots omit the field; the default keeps the shape stable.
 	 */
 	reactions?: ReactionView[],
+	reply?: MessageReplyView | null,
 };
 
 /**
@@ -1641,6 +1689,7 @@ export type MessageView_Serialize = {
 	 *  snapshots omit the field; the default keeps the shape stable.
 	 */
 	reactions: ReactionView[],
+	reply?: MessageReplyView,
 };
 
 /**
@@ -1707,7 +1756,7 @@ export type MusicStopReason =
 /**  The widget played the track to its end. */
 "finished" | 
 /**  The widget could not play the track. */
-"failed";
+"failed" | "skipped";
 
 /**  Events the UI mirrors. They are token-free and safe to log. */
 export type NativeStreamEvent = 
@@ -2042,6 +2091,12 @@ export type PttStatus_Serialize = {
 	error: string | null,
 };
 
+export type QueuedMusicTrackView = {
+	id: number,
+	url: string,
+	addedBy: number,
+};
+
 /**  One emoji reaction with the users who chose it. */
 export type ReactionView = {
 	emoji: string,
@@ -2289,7 +2344,10 @@ export type ServerProbeView_Serialize = {
 };
 
 /**  Server identity and settings from `ServerInfo`. */
-export type ServerView = {
+export type ServerView = ServerView_Serialize | ServerView_Deserialize;
+
+/**  Server identity and settings from `ServerInfo`. */
+export type ServerView_Deserialize = {
 	/**
 	 *  SHA-256 of the server's long-lived Ed25519 key, lowercase hex. This is
 	 *  `Challenge.server_id`, not the TLS fingerprint from the link (ADR 0004).
@@ -2326,6 +2384,48 @@ export type ServerView = {
 	chatTyping: boolean,
 	/**  True when the server stores and relays message reactions (stage P39). */
 	chatReactions: boolean,
+	chatReplies?: boolean,
+};
+
+/**  Server identity and settings from `ServerInfo`. */
+export type ServerView_Serialize = {
+	/**
+	 *  SHA-256 of the server's long-lived Ed25519 key, lowercase hex. This is
+	 *  `Challenge.server_id`, not the TLS fingerprint from the link (ADR 0004).
+	 */
+	id: string,
+	name: string,
+	version: string,
+	protocolVersion: number,
+	loginMode: LoginModeView,
+	maxUsers: number,
+	onlineUsers: number,
+	/**
+	 *  True when a server password is configured; the value never leaves the
+	 *  server.
+	 */
+	passwordSet: boolean,
+	/**
+	 *  Largest file the server accepts as one attachment, in bytes. The
+	 *  composer checks it before starting an upload (stage P3).
+	 */
+	maxAttachmentBytes: number,
+	/**
+	 *  SHA-256 hex of the 256x256 server icon, empty when none (stage P35).
+	 *  The bytes are served by the avatar route and cached by their hash.
+	 */
+	iconHash: string,
+	/**
+	 *  True when the server has the GIF catalogue on and configured (P37).
+	 *  The picker reads the catalogue through the loopback proxy; this field
+	 *  only decides whether the button is drawn at all.
+	 */
+	gifEnabled: boolean,
+	/**  True when the server relays typing indicators (stage P39). */
+	chatTyping: boolean,
+	/**  True when the server stores and relays message reactions (stage P39). */
+	chatReactions: boolean,
+	chatReplies: boolean,
 };
 
 /**
@@ -2400,7 +2500,7 @@ export type StateDelta_Deserialize =
 /**  A member directory entry was added or changed. */
 { type: "memberUpdated"; payload: MemberView_Deserialize } | 
 /**  A member left the directory (a ban hides them from every viewer). */
-{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Deserialize } | { type: "channelUpdated"; payload: ChannelView_Deserialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Deserialize } | { type: "channelUpdated"; payload: ChannelView_Deserialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView_Deserialize } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Deserialize[] } | 
 /**  The caller's own effective permissions changed. */
@@ -2431,7 +2531,7 @@ export type StateDelta_Serialize =
 /**  A member directory entry was added or changed. */
 { type: "memberUpdated"; payload: MemberView_Serialize } | 
 /**  A member left the directory (a ban hides them from every viewer). */
-{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Serialize } | { type: "channelUpdated"; payload: ChannelView_Serialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView } | 
+{ type: "memberRemoved"; payload: MemberRemovedDelta } | { type: "channelCreated"; payload: ChannelView_Serialize } | { type: "channelUpdated"; payload: ChannelView_Serialize } | { type: "channelDeleted"; payload: ChannelDeletedDelta } | { type: "serverUpdated"; payload: ServerView_Serialize } | 
 /**  The role list changed; replace the cached roles. */
 { type: "rolesUpdated"; payload: RoleView_Serialize[] } | 
 /**  The caller's own effective permissions changed. */

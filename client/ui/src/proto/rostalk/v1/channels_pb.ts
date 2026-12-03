@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file rostalk/v1/channels.proto.
  */
 export const file_rostalk_v1_channels: GenFile = /*@__PURE__*/
-  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCLmAQoPU2V0Q2hhbm5lbE11c2ljEicKBXN0YXJ0GAEgASgLMhYucm9zdGFsay52MS5NdXNpY1N0YXJ0SAASJwoFcGF1c2UYAiABKAsyFi5yb3N0YWxrLnYxLk11c2ljUGF1c2VIABIpCgZyZXN1bWUYAyABKAsyFy5yb3N0YWxrLnYxLk11c2ljUmVzdW1lSAASJQoEc2VlaxgEIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTZWVrSAASJQoEc3RvcBgFIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTdG9wSABCCAoGYWN0aW9uIi4KCk11c2ljU3RhcnQSCwoDdXJsGAEgASgJEhMKC3Bvc2l0aW9uX21zGAIgASgEIiEKCk11c2ljUGF1c2USEwoLcG9zaXRpb25fbXMYASABKAQiIgoLTXVzaWNSZXN1bWUSEwoLcG9zaXRpb25fbXMYASABKAQiIAoJTXVzaWNTZWVrEhMKC3Bvc2l0aW9uX21zGAEgASgEIjgKCU11c2ljU3RvcBIrCgZyZWFzb24YASABKA4yGy5yb3N0YWxrLnYxLk11c2ljU3RvcFJlYXNvbiJSChdSZXF1ZXN0TWVkaWFDcmVkZW50aWFscxISCgpjaGFubmVsX2lkGAEgASgEEiMKBGtpbmQYAiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZCLHAQoQTWVkaWFDcmVkZW50aWFscxILCgN1cmwYASABKAkSDAoEcm9vbRgCIAEoCRINCgV0b2tlbhgDIAEoCRIcChRwYXJ0aWNpcGFudF9pZGVudGl0eRgEIAEoCRIaChJleHBpcmVzX2luX3NlY29uZHMYBSABKA0SIwoEa2luZBgGIAEoDjIVLnJvc3RhbGsudjEuTWVkaWFLaW5kEhIKCmNoYW5uZWxfaWQYByABKAQSFgoOc3RyZWFtX3ByZXNldHMYCCADKAkqkQEKD011c2ljU3RvcFJlYXNvbhIhCh1NVVNJQ19TVE9QX1JFQVNPTl9VTlNQRUNJRklFRBAAEh0KGU1VU0lDX1NUT1BfUkVBU09OX1NUT1BQRUQQARIeChpNVVNJQ19TVE9QX1JFQVNPTl9GSU5JU0hFRBACEhwKGE1VU0lDX1NUT1BfUkVBU09OX0ZBSUxFRBADKlQKCU1lZGlhS2luZBIaChZNRURJQV9LSU5EX1VOU1BFQ0lGSUVEEAASFAoQTUVESUFfS0lORF9WT0lDRRABEhUKEU1FRElBX0tJTkRfU1RSRUFNEAJCP1o9Z2l0aHViLmNvbS92NGRpa29zMS9Sb3NUYWxrL3Byb3RvL2dlbi9nby9yb3N0YWxrL3YxO3Jvc3RhbGt2MWIGcHJvdG8z");
+  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCLLAgoPU2V0Q2hhbm5lbE11c2ljEicKBXN0YXJ0GAEgASgLMhYucm9zdGFsay52MS5NdXNpY1N0YXJ0SAASJwoFcGF1c2UYAiABKAsyFi5yb3N0YWxrLnYxLk11c2ljUGF1c2VIABIpCgZyZXN1bWUYAyABKAsyFy5yb3N0YWxrLnYxLk11c2ljUmVzdW1lSAASJQoEc2VlaxgEIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTZWVrSAASJQoEc3RvcBgFIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTdG9wSAASKwoHZW5xdWV1ZRgGIAEoCzIYLnJvc3RhbGsudjEuTXVzaWNFbnF1ZXVlSAASNgoNcmVtb3ZlX3F1ZXVlZBgHIAEoCzIdLnJvc3RhbGsudjEuTXVzaWNSZW1vdmVRdWV1ZWRIAEIICgZhY3Rpb24iGwoMTXVzaWNFbnF1ZXVlEgsKA3VybBgBIAEoCSIlChFNdXNpY1JlbW92ZVF1ZXVlZBIQCghlbnRyeV9pZBgBIAEoBCJGCgpNdXNpY1N0YXJ0EgsKA3VybBgBIAEoCRITCgtwb3NpdGlvbl9tcxgCIAEoBBIWCg5zdXBwb3J0c19xdWV1ZRgDIAEoCCIhCgpNdXNpY1BhdXNlEhMKC3Bvc2l0aW9uX21zGAEgASgEIiIKC011c2ljUmVzdW1lEhMKC3Bvc2l0aW9uX21zGAEgASgEIiAKCU11c2ljU2VlaxITCgtwb3NpdGlvbl9tcxgBIAEoBCJKCglNdXNpY1N0b3ASKwoGcmVhc29uGAEgASgOMhsucm9zdGFsay52MS5NdXNpY1N0b3BSZWFzb24SEAoIdHJhY2tfaWQYAiABKAQiUgoXUmVxdWVzdE1lZGlhQ3JlZGVudGlhbHMSEgoKY2hhbm5lbF9pZBgBIAEoBBIjCgRraW5kGAIgASgOMhUucm9zdGFsay52MS5NZWRpYUtpbmQixwEKEE1lZGlhQ3JlZGVudGlhbHMSCwoDdXJsGAEgASgJEgwKBHJvb20YAiABKAkSDQoFdG9rZW4YAyABKAkSHAoUcGFydGljaXBhbnRfaWRlbnRpdHkYBCABKAkSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAUgASgNEiMKBGtpbmQYBiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZBISCgpjaGFubmVsX2lkGAcgASgEEhYKDnN0cmVhbV9wcmVzZXRzGAggAygJKrABCg9NdXNpY1N0b3BSZWFzb24SIQodTVVTSUNfU1RPUF9SRUFTT05fVU5TUEVDSUZJRUQQABIdChlNVVNJQ19TVE9QX1JFQVNPTl9TVE9QUEVEEAESHgoaTVVTSUNfU1RPUF9SRUFTT05fRklOSVNIRUQQAhIcChhNVVNJQ19TVE9QX1JFQVNPTl9GQUlMRUQQAxIdChlNVVNJQ19TVE9QX1JFQVNPTl9TS0lQUEVEEAQqVAoJTWVkaWFLaW5kEhoKFk1FRElBX0tJTkRfVU5TUEVDSUZJRUQQABIUChBNRURJQV9LSU5EX1ZPSUNFEAESFQoRTUVESUFfS0lORF9TVFJFQU0QAkI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM");
 
 /**
  * JoinChannel asks the server to move the caller into a channel.
@@ -225,6 +225,18 @@ export type SetChannelMusic = Message<"rostalk.v1.SetChannelMusic"> & {
      */
     value: MusicStop;
     case: "stop";
+  } | {
+    /**
+     * @generated from field: rostalk.v1.MusicEnqueue enqueue = 6;
+     */
+    value: MusicEnqueue;
+    case: "enqueue";
+  } | {
+    /**
+     * @generated from field: rostalk.v1.MusicRemoveQueued remove_queued = 7;
+     */
+    value: MusicRemoveQueued;
+    case: "removeQueued";
   } | { case: undefined; value?: undefined };
 };
 
@@ -234,6 +246,40 @@ export type SetChannelMusic = Message<"rostalk.v1.SetChannelMusic"> & {
  */
 export const SetChannelMusicSchema: GenMessage<SetChannelMusic> = /*@__PURE__*/
   messageDesc(file_rostalk_v1_channels, 5);
+
+/**
+ * @generated from message rostalk.v1.MusicEnqueue
+ */
+export type MusicEnqueue = Message<"rostalk.v1.MusicEnqueue"> & {
+  /**
+   * @generated from field: string url = 1;
+   */
+  url: string;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicEnqueue.
+ * Use `create(MusicEnqueueSchema)` to create a new message.
+ */
+export const MusicEnqueueSchema: GenMessage<MusicEnqueue> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 6);
+
+/**
+ * @generated from message rostalk.v1.MusicRemoveQueued
+ */
+export type MusicRemoveQueued = Message<"rostalk.v1.MusicRemoveQueued"> & {
+  /**
+   * @generated from field: uint64 entry_id = 1;
+   */
+  entryId: bigint;
+};
+
+/**
+ * Describes the message rostalk.v1.MusicRemoveQueued.
+ * Use `create(MusicRemoveQueuedSchema)` to create a new message.
+ */
+export const MusicRemoveQueuedSchema: GenMessage<MusicRemoveQueued> = /*@__PURE__*/
+  messageDesc(file_rostalk_v1_channels, 7);
 
 /**
  * MusicStart starts a track in the caller's voice channel.
@@ -255,6 +301,13 @@ export type MusicStart = Message<"rostalk.v1.MusicStart"> & {
    * @generated from field: uint64 position_ms = 2;
    */
   positionMs: bigint;
+
+  /**
+   * The initiating client sends a track id with its playback reports.
+   *
+   * @generated from field: bool supports_queue = 3;
+   */
+  supportsQueue: boolean;
 };
 
 /**
@@ -262,7 +315,7 @@ export type MusicStart = Message<"rostalk.v1.MusicStart"> & {
  * Use `create(MusicStartSchema)` to create a new message.
  */
 export const MusicStartSchema: GenMessage<MusicStart> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 6);
+  messageDesc(file_rostalk_v1_channels, 8);
 
 /**
  * MusicPause pauses the current track.
@@ -284,7 +337,7 @@ export type MusicPause = Message<"rostalk.v1.MusicPause"> & {
  * Use `create(MusicPauseSchema)` to create a new message.
  */
 export const MusicPauseSchema: GenMessage<MusicPause> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 7);
+  messageDesc(file_rostalk_v1_channels, 9);
 
 /**
  * MusicResume resumes the current track.
@@ -306,7 +359,7 @@ export type MusicResume = Message<"rostalk.v1.MusicResume"> & {
  * Use `create(MusicResumeSchema)` to create a new message.
  */
 export const MusicResumeSchema: GenMessage<MusicResume> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 8);
+  messageDesc(file_rostalk_v1_channels, 10);
 
 /**
  * MusicSeek moves the current track to a new position.
@@ -327,7 +380,7 @@ export type MusicSeek = Message<"rostalk.v1.MusicSeek"> & {
  * Use `create(MusicSeekSchema)` to create a new message.
  */
 export const MusicSeekSchema: GenMessage<MusicSeek> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 9);
+  messageDesc(file_rostalk_v1_channels, 11);
 
 /**
  * MusicStop stops the current track.
@@ -342,6 +395,13 @@ export type MusicStop = Message<"rostalk.v1.MusicStop"> & {
    * @generated from field: rostalk.v1.MusicStopReason reason = 1;
    */
   reason: MusicStopReason;
+
+  /**
+   * Playback generation observed by the widget. Zero is used by old clients.
+   *
+   * @generated from field: uint64 track_id = 2;
+   */
+  trackId: bigint;
 };
 
 /**
@@ -349,7 +409,7 @@ export type MusicStop = Message<"rostalk.v1.MusicStop"> & {
  * Use `create(MusicStopSchema)` to create a new message.
  */
 export const MusicStopSchema: GenMessage<MusicStop> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 10);
+  messageDesc(file_rostalk_v1_channels, 12);
 
 /**
  * RequestMediaCredentials asks for a media token without changing the channel.
@@ -380,7 +440,7 @@ export type RequestMediaCredentials = Message<"rostalk.v1.RequestMediaCredential
  * Use `create(RequestMediaCredentialsSchema)` to create a new message.
  */
 export const RequestMediaCredentialsSchema: GenMessage<RequestMediaCredentials> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 11);
+  messageDesc(file_rostalk_v1_channels, 13);
 
 /**
  * MediaCredentials are everything the client needs to connect to the media
@@ -459,7 +519,7 @@ export type MediaCredentials = Message<"rostalk.v1.MediaCredentials"> & {
  * Use `create(MediaCredentialsSchema)` to create a new message.
  */
 export const MediaCredentialsSchema: GenMessage<MediaCredentials> = /*@__PURE__*/
-  messageDesc(file_rostalk_v1_channels, 12);
+  messageDesc(file_rostalk_v1_channels, 14);
 
 /**
  * MusicStopReason explains the end of a shared track.
@@ -494,6 +554,11 @@ export enum MusicStopReason {
    * @generated from enum value: MUSIC_STOP_REASON_FAILED = 3;
    */
   FAILED = 3,
+
+  /**
+   * @generated from enum value: MUSIC_STOP_REASON_SKIPPED = 4;
+   */
+  SKIPPED = 4,
 }
 
 /**

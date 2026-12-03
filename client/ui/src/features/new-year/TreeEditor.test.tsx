@@ -97,3 +97,37 @@ it("hides the background group while only one background is unlocked", () => {
   expect(screen.queryByRole("group", { name: "Background" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Dusk" })).toBeNull();
 });
+
+it("closes the ornament controls with the button, keeps the edit and opens them again", async () => {
+  const onDraft = vi.fn();
+  const { props, view } = renderEditor({ onDraft });
+  const placement = () => view.container.querySelector<HTMLButtonElement>("button.ny-placement")!;
+  await userEvent.click(placement());
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Scale" }), { target: { value: "110" } });
+  const draft = onDraft.mock.lastCall![0];
+  view.rerender(<TreeEditor {...props} draft={draft} />);
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("spinbutton", { name: "Scale" })).toBeNull();
+  expect(props.onDraft).toHaveBeenCalledTimes(1);
+  await userEvent.click(placement());
+  expect(screen.getByRole("spinbutton", { name: "Scale" })).toHaveValue(110);
+});
+
+it("closes the ornament controls on Escape before the game window", async () => {
+  const onEscape = vi.fn();
+  const state = makeState({
+    inventory: [{ itemId: saved.itemId, qty: 1 }],
+    layout: { version: 2, background: "dusk", placements: [saved] },
+  });
+  const view = render(<div onKeyDown={(event) => { if (event.key === "Escape") onEscape(); }}>
+    <TreeEditor state={state} draft={null} busy={false} conflict={false} error="" locale="en"
+      onDraft={vi.fn()} onSave={vi.fn()} onReload={vi.fn()} onReapply={vi.fn()} />
+  </div>);
+  await userEvent.click(view.container.querySelector<HTMLButtonElement>("button.ny-placement")!);
+  screen.getByRole("spinbutton", { name: "Scale" }).focus();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("spinbutton", { name: "Scale" })).toBeNull();
+  expect(onEscape).not.toHaveBeenCalled();
+  await userEvent.click(view.container.querySelector<HTMLButtonElement>("button.ny-placement")!);
+  expect(screen.getByRole("spinbutton", { name: "Scale" })).toBeInTheDocument();
+});

@@ -1524,6 +1524,7 @@ func (p *Plane) serverInfo() *rostalkv1.ServerInfo {
 		// Typing and reactions are implemented (A4, A5).
 		ChatTyping:    true,
 		ChatReactions: true,
+		ChatReplies:   true,
 	}
 }
 

@@ -29,6 +29,7 @@ function isWidgetEvent(value: unknown): value is MusicWidgetEvent {
   }
   switch (type) {
     case "ready":
+    case "loaded":
     case "play":
     case "pause":
     case "finish":
@@ -57,6 +58,8 @@ export interface UseMusicWidgetResult {
   hostUrl: string | null;
   /** The bridge has loaded and is listening for commands. */
   ready: boolean;
+  /** The current iframe has reported a ready SoundCloud track. */
+  loaded: boolean;
   send: (command: MusicWidgetCommand) => void;
 }
 
@@ -70,6 +73,7 @@ export interface UseMusicWidgetResult {
  */
 export function useMusicWidget(
   enabled: boolean,
+  frameKey: string,
   onEvent: (event: MusicWidgetEvent) => void,
 ): UseMusicWidgetResult {
   const proxy = useChatStore((store) => store.proxy);
@@ -83,9 +87,11 @@ export function useMusicWidget(
       : null;
   const origin = hostUrl ? proxyOrigin(hostUrl) : null;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [readyUrl, setReadyUrl] = useState<string | null>(null);
-  // The frame is ready only for the document it reported ready from.
-  const ready = hostUrl !== null && readyUrl === hostUrl;
+  const documentKey = hostUrl === null ? null : JSON.stringify([hostUrl, frameKey]);
+  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const ready = documentKey !== null && readyKey === documentKey;
+  const loaded = documentKey !== null && loadedKey === documentKey;
   const handlerRef = useRef(onEvent);
 
   useEffect(() => {
@@ -96,6 +102,7 @@ export function useMusicWidget(
     if (origin === null) {
       return;
     }
+    let trackReady = false;
     function onMessage(event: MessageEvent) {
       const frame = iframeRef.current;
       if (!frame || event.source !== frame.contentWindow) {
@@ -105,25 +112,30 @@ export function useMusicWidget(
         return;
       }
       if (event.data.type === "ready") {
-        setReadyUrl(hostUrl);
+        setReadyKey(documentKey);
+      } else if (event.data.type === "loaded") {
+        trackReady = true;
+        setLoadedKey(documentKey);
+      } else if (event.data.type !== "error" && !trackReady) {
+        return;
       }
       handlerRef.current(event.data);
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, hostUrl]);
+  }, [origin, documentKey]);
 
   useEffect(() => {
     const frame = iframeRef.current;
     if (!frame) {
       return;
     }
-    if (hostUrl) {
+    if (hostUrl && frame.getAttribute("src") !== hostUrl) {
       frame.src = hostUrl;
-    } else {
+    } else if (!hostUrl) {
       frame.removeAttribute("src");
     }
-  }, [hostUrl]);
+  }, [hostUrl, documentKey]);
 
   const send = useCallback(
     (command: MusicWidgetCommand) => {
@@ -136,5 +148,5 @@ export function useMusicWidget(
     [origin],
   );
 
-  return { iframeRef, hostUrl, ready, send };
+  return { iframeRef, hostUrl, ready, loaded, send };
 }

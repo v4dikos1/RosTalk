@@ -10,15 +10,31 @@ import { GAME_NS } from "../locales/game";
 import { clampPan, DRAG_THRESHOLD, fit, isPanKey, keyPan, MAX_ZOOM, MIN_ZOOM, nextLevel, transformOf, wheelStep, zoomAt, type Camera, type PanKey, type Point } from "./camera";
 import { Ornament } from "./Ornament";
 import { GroundDecor, TreeLights } from "./SceneDecor";
-import { DEFAULT_DECOR, rarityOf, SCENE_DECOR } from "../api";
+import { DEFAULT_DECOR, SCENE_DECOR } from "../api";
+import { useOrnamentCatalog } from "../catalog";
+import { isTopper } from "../placement";
 import "./scene.css";
 
 export type Placement = { itemId: string; x: number; y: number; scale: number; rotation: number };
-export function isWithinCrown(x: number, y: number) {
-  return Number.isInteger(x) && Number.isInteger(y) && y >= 140 && y <= 930 && Math.abs(x - 500) <= Math.floor(0.42 * y) - 35;
-}
+export { isWithinCrown } from "../placement";
 
 type Press = { id: number; x: number; y: number; baseX: number; baseY: number; z: number; moved: boolean; pan: boolean };
+
+function foliageMask(placement: Placement) {
+  if (isTopper(placement)) {
+    return "radial-gradient(ellipse 2.4% 1.15% at 50.55% 3.2%, #000 50%, transparent 100%)";
+  }
+  // Match the sprite's hanger after rotation and scale, in the full tree image.
+  const angle = placement.rotation * Math.PI / 180;
+  const scale = placement.scale / 100;
+  const hangerX = placement.itemId === "deer-gold" ? -0.07 : 0;
+  const hangerY = -0.42;
+  const x = scale * (Math.cos(angle) * hangerX - Math.sin(angle) * hangerY);
+  const y = scale * (Math.sin(angle) * hangerX + Math.cos(angle) * hangerY);
+  const centerX = `calc(${placement.x / 10}% + max(6.5%, 20px) * ${x})`;
+  const centerY = `calc(${4 + placement.y * 0.088}% + max(${6.5 * 880 / 1178}%, 20px) * ${y})`;
+  return `radial-gradient(ellipse ${scale * 0.75}% ${scale * 0.43}% at ${centerX} ${centerY}, #000 28%, rgb(0 0 0 / .8) 63%, transparent)`;
+}
 
 export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = "ru", crownRef, selected = null, onSelect, onPress, children }: {
   background: "dusk" | "aurora";
@@ -34,6 +50,7 @@ export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = 
   children?: ReactNode;
 }) {
   const { t } = useTranslation(GAME_NS, { lng: locale });
+  const catalog = useOrnamentCatalog();
   const root = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const [camera, setCamera] = useState<Camera>(fit);
@@ -140,21 +157,35 @@ export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = 
       <GroundDecor decor={decor} />
       <div className="ny-tree">
         <div className="ny-tree-box">
+          <div className="ny-tree-shadow" aria-hidden="true" />
           <img className="ny-tree-image" src={treeImage} alt="" draggable={false} />
+          <div className="ny-tree-snowbank" aria-hidden="true" />
           {(decor & SCENE_DECOR.lights) !== 0 && <TreeLights />}
           <div className="ny-crown" ref={crownRef}>
             {placements.map((placement, index) => {
-              const style = { left: `${placement.x / 10}%`, top: `${placement.y / 10}%`, transform: `translate(-50%, -50%) rotate(${placement.rotation}deg) scale(${placement.scale / 100})` };
-              const ornament = <Ornament itemId={placement.itemId} locale={locale} />;
-              const rarity = rarityOf(placement.itemId);
+              const topper = isTopper(placement);
+              const style = {
+                ...(!topper && { left: `${placement.x / 10}%`, top: `${placement.y / 10}%` }),
+                transform: `translate(-50%, ${topper ? "-100%" : "-50%"}) rotate(${placement.rotation}deg) scale(${placement.scale / 100})`,
+              };
+              const ornament = <Ornament itemId={placement.itemId} locale={locale} mountedTopper={topper} />;
+              const rarity = catalog.rarity(placement.itemId);
               return onSelect
-                ? <Button variant="ghost" key={index} className="ny-placement" data-rarity={rarity} data-selected={selected === index || undefined} style={style} onClick={() => onSelect(index)}>{ornament}</Button>
-                : <div key={index} className="ny-placement" data-rarity={rarity} style={style}>{ornament}</div>;
+                ? <Button variant="ghost" key={index} className="ny-placement" data-topper={topper || undefined} data-rarity={rarity} data-selected={selected === index || undefined} style={style} onClick={() => onSelect(index)}>{ornament}</Button>
+                : <div key={index} className="ny-placement" data-topper={topper || undefined} data-rarity={rarity} style={style}>{ornament}</div>;
             })}
           </div>
+          {placements.length > 0 && <img
+            className="ny-foreground-needles"
+            src={treeImage}
+            style={{ maskImage: placements.map(foliageMask).join(", ") }}
+            alt=""
+            draggable={false}
+          />}
         </div>
       </div>
       <div className="ny-snow" aria-hidden="true" />
+      <div className="ny-snow ny-snow-near" aria-hidden="true" />
     </div>
     <div className="ny-camera-bar">
       <div className="ny-zoom">

@@ -4,7 +4,6 @@ const (
 	Season       = "2026-12"
 	APIVersion   = 1
 	SpinCost     = 6
-	SpinRefund   = 2
 	defaultDecor = 1
 	allDecor     = 15
 )
@@ -57,6 +56,7 @@ type State struct {
 	Layout              Layout   `json:"layout"`
 	UnlockedBackgrounds []string `json:"unlockedBackgrounds"`
 	UnlockedDecor       int64    `json:"unlockedDecor"`
+	WideCrown           bool     `json:"wideCrown"`
 	History             []Change `json:"history"`
 }
 

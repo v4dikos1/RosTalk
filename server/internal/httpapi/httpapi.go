@@ -8,6 +8,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/chat"
 	"github.com/v4dikos1/RosTalk/server/internal/control"
 	"github.com/v4dikos1/RosTalk/server/internal/gifs"
+	"github.com/v4dikos1/RosTalk/server/internal/music"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -51,13 +53,14 @@ type Config struct {
 	// NewYear enables the New Year event routes; nil leaves them unregistered.
 	NewYear *newyear.Service
 	// NewYearVisible reports whether the viewer may open the target's tree:
-	// the target is online and in a channel the viewer can see.
-	NewYearVisible func(viewer, target int64) bool
+	// the target is in the roster of ADR 0041, online or offline.
+	NewYearVisible func(ctx context.Context, viewer, target int64) bool
 	// GIFs is the server KLIPY catalogue (stage P37). Nil leaves the routes
 	// answering gif_not_configured; production always wires it. The media
 	// cache lifetime is read from the service, so the service TTL is the only
 	// switch for both caching and the advertised max-age.
-	GIFs *gifs.Service
+	GIFs        *gifs.Service
+	MusicSearch *music.Searcher
 }
 
 // Server implements http.Handler.
@@ -72,7 +75,7 @@ type Server struct {
 	mux      *http.ServeMux
 
 	newYear        *newyear.Service
-	newYearVisible func(viewer, target int64) bool
+	newYearVisible func(ctx context.Context, viewer, target int64) bool
 	newYearMu      sync.Mutex
 	newYearBuckets map[int64]*newYearBucket
 
@@ -83,6 +86,9 @@ type Server struct {
 	gifMediaLimit    *gifLimiter
 	gifActorLimit    *gifLimiter
 	gifProviderLimit *gifLimiter
+	musicSearch      *music.Searcher
+	musicSearchUsers *gifLimiter
+	musicSearchTotal *gifLimiter
 }
 
 // New validates the wiring and builds the router.
@@ -122,6 +128,9 @@ func New(cfg Config) (*Server, error) {
 		gifMediaLimit:    newGifLimiter(gifMediaBurst, gifMediaInterval, now),
 		gifActorLimit:    newGifLimiter(gifActorBurst, gifActorInterval, now),
 		gifProviderLimit: newGifLimiter(gifProviderBurst, gifProviderInterval, now),
+		musicSearch:      cfg.MusicSearch,
+		musicSearchUsers: newGifLimiter(5, 12*time.Second, now),
+		musicSearchTotal: newGifLimiter(30, 2*time.Second, now),
 	}
 	// The server-wide KLIPY budget is charged inside the catalogue service at
 	// the miss point, so a page cache hit never spends it and one upstream
@@ -163,6 +172,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/server/icon", s.handleServerIconClear)
 	s.mux.HandleFunc("GET /api/v1/gifs/trending", s.handleGifTrending)
 	s.mux.HandleFunc("GET /api/v1/gifs/search", s.handleGifSearch)
+	s.mux.HandleFunc("GET /api/v1/music/search", s.handleMusicSearch)
 	s.mux.HandleFunc("GET /api/v1/gifs/media/{id}", s.handleGifMedia)
 	s.mux.HandleFunc("GET /api/v1/gifs/settings", s.handleGifSettingsGet)
 	s.mux.HandleFunc("PUT /api/v1/gifs/settings", s.handleGifSettingsPut)

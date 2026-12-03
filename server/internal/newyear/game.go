@@ -68,7 +68,7 @@ func (s *Service) Claim(ctx context.Context, user int64, day string) (ClaimRespo
 		if row.ClaimedItem.Valid {
 			return ErrAlreadyClaimed
 		}
-		item, err = s.drawItem(false)
+		item, err = s.drawCatalog(ctx, q, 0)
 		if err != nil {
 			return err
 		}
@@ -151,7 +151,18 @@ func (s *Service) openSpin(ctx context.Context, q *db.Queries, user int64, reque
 	if rows == 0 {
 		return db.NySpin{}, ErrInsufficientFlakes
 	}
-	item, err := s.drawItem(includeDecor)
+	var availableDecor int64
+	if includeDecor {
+		availableDecor = allDecor
+		inventory, err := q.ListNYInventory(ctx, db.ListNYInventoryParams{Season: Season, UserID: user})
+		if err != nil {
+			return db.NySpin{}, err
+		}
+		for _, owned := range inventory {
+			availableDecor &^= decorBit(owned.Item)
+		}
+	}
+	item, err := s.drawCatalog(ctx, q, availableDecor)
 	if err != nil {
 		return db.NySpin{}, err
 	}
@@ -164,20 +175,8 @@ func (s *Service) openSpin(ctx context.Context, q *db.Queries, user int64, reque
 		return db.NySpin{}, err
 	}
 	receipt := db.NySpin{Season: Season, UserID: user, RequestID: request, Item: item, Duplicate: duplicate}
-	if duplicate == 0 {
-		if err := expectOne(q.IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: user, Item: item})); err != nil {
-			return db.NySpin{}, err
-		}
-	} else {
-		receipt.Refund = SpinRefund
-		if err := expectOne(q.CreditNYFlakes(ctx, db.CreditNYFlakesParams{Season: Season, UserID: user, Amount: SpinRefund})); err != nil {
-			return db.NySpin{}, err
-		}
-		refund := cost
-		refund.Kind, refund.Delta = "duplicate", SpinRefund
-		if err := expectOne(q.AddNYLedger(ctx, refund)); err != nil {
-			return db.NySpin{}, err
-		}
+	if err := expectOne(q.IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: user, Item: item})); err != nil {
+		return db.NySpin{}, err
 	}
 	return receipt, expectOne(q.AddNYSpin(ctx, db.AddNYSpinParams(receipt)))
 }

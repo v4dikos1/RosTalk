@@ -67,3 +67,9 @@ ADR — журнал на момент решения. В них встреча�
 | [0052](0052-chat-toast-notifications.md) | Системные уведомления чата из ядра (Windows Toast) | предложено |
 | [0053](0053-new-year-decoration.md) | Украшение ёлки без полива и роста | принято |
 | [0054](0054-new-year-aurora-scene.md) | Оформление новогодней сцены «Северное сияние» | предложено |
+| [0055](0055-soundcloud-player-recovery.md) | Загрузка и восстановление плеера SoundCloud | предложено |
+| [0056](0056-new-year-wider-crown-and-copies.md) | Верхушка, край веток и копии игрушек | предложено |
+| [0057](0057-chat-replies.md) | Ответы на сообщения | предложено |
+| [0058](0058-soundcloud-queue.md) | Очередь SoundCloud | предложено |
+| [0059](0059-soundcloud-search-and-widget-proxy.md) | Поиск SoundCloud и прокси виджета | предложено |
+| [0060](0060-new-year-server-catalog.md) | Серверный каталог игрушек | предложено |

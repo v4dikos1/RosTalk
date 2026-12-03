@@ -225,7 +225,7 @@ func (q *Queries) GetAttachment(ctx context.Context, id int64) (Attachment, erro
 }
 
 const getMessage = `-- name: GetMessage :one
-SELECT id, channel_id, sender_id, recipient_id, body, created_at, edited_at FROM messages WHERE id = ?
+SELECT id, channel_id, sender_id, recipient_id, body, created_at, edited_at, reply_to_message_id FROM messages WHERE id = ?
 `
 
 func (q *Queries) GetMessage(ctx context.Context, id int64) (Message, error) {
@@ -239,26 +239,47 @@ func (q *Queries) GetMessage(ctx context.Context, id int64) (Message, error) {
 		&i.Body,
 		&i.CreatedAt,
 		&i.EditedAt,
+		&i.ReplyToMessageID,
 	)
 	return i, err
 }
 
+const getMessageReplyPreview = `-- name: GetMessageReplyPreview :one
+SELECT u.nickname, CAST(substr(m.body, 1, 160) AS TEXT) AS excerpt
+FROM messages m
+JOIN users u ON u.id = m.sender_id
+WHERE m.id = ?
+`
+
+type GetMessageReplyPreviewRow struct {
+	Nickname string
+	Excerpt  string
+}
+
+func (q *Queries) GetMessageReplyPreview(ctx context.Context, id int64) (GetMessageReplyPreviewRow, error) {
+	row := q.db.QueryRowContext(ctx, getMessageReplyPreview, id)
+	var i GetMessageReplyPreviewRow
+	err := row.Scan(&i.Nickname, &i.Excerpt)
+	return i, err
+}
+
 const getMessageView = `-- name: GetMessageView :one
-SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, u.nickname AS sender_nickname
+SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, m.reply_to_message_id, u.nickname AS sender_nickname
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE m.id = ?
 `
 
 type GetMessageViewRow struct {
-	ID             int64
-	ChannelID      sql.NullInt64
-	SenderID       int64
-	RecipientID    sql.NullInt64
-	Body           string
-	CreatedAt      int64
-	EditedAt       sql.NullInt64
-	SenderNickname string
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
+	SenderNickname   string
 }
 
 func (q *Queries) GetMessageView(ctx context.Context, id int64) (GetMessageViewRow, error) {
@@ -272,6 +293,7 @@ func (q *Queries) GetMessageView(ctx context.Context, id int64) (GetMessageViewR
 		&i.Body,
 		&i.CreatedAt,
 		&i.EditedAt,
+		&i.ReplyToMessageID,
 		&i.SenderNickname,
 	)
 	return i, err
@@ -365,17 +387,18 @@ func (q *Queries) InsertMention(ctx context.Context, arg InsertMentionParams) er
 
 const insertMessage = `-- name: InsertMessage :one
 
-INSERT INTO messages (channel_id, sender_id, recipient_id, body, created_at)
-VALUES (?, ?, ?, ?, ?)
-RETURNING id, channel_id, sender_id, recipient_id, body, created_at, edited_at
+INSERT INTO messages (channel_id, sender_id, recipient_id, body, created_at, reply_to_message_id)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id, channel_id, sender_id, recipient_id, body, created_at, edited_at, reply_to_message_id
 `
 
 type InsertMessageParams struct {
-	ChannelID   sql.NullInt64
-	SenderID    int64
-	RecipientID sql.NullInt64
-	Body        string
-	CreatedAt   int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	ReplyToMessageID sql.NullInt64
 }
 
 // Stage 4.1 chat storage. Cursors are message ids: history returns ids lower
@@ -387,6 +410,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.RecipientID,
 		arg.Body,
 		arg.CreatedAt,
+		arg.ReplyToMessageID,
 	)
 	var i Message
 	err := row.Scan(
@@ -397,6 +421,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.Body,
 		&i.CreatedAt,
 		&i.EditedAt,
+		&i.ReplyToMessageID,
 	)
 	return i, err
 }
@@ -431,7 +456,7 @@ func (q *Queries) InsertReaction(ctx context.Context, arg InsertReactionParams) 
 }
 
 const listChannelMessagesAfter = `-- name: ListChannelMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, u.nickname AS sender_nickname
+SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, m.reply_to_message_id, u.nickname AS sender_nickname
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE m.channel_id = ? AND m.id > ?
@@ -446,14 +471,15 @@ type ListChannelMessagesAfterParams struct {
 }
 
 type ListChannelMessagesAfterRow struct {
-	ID             int64
-	ChannelID      sql.NullInt64
-	SenderID       int64
-	RecipientID    sql.NullInt64
-	Body           string
-	CreatedAt      int64
-	EditedAt       sql.NullInt64
-	SenderNickname string
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
+	SenderNickname   string
 }
 
 func (q *Queries) ListChannelMessagesAfter(ctx context.Context, arg ListChannelMessagesAfterParams) ([]ListChannelMessagesAfterRow, error) {
@@ -473,6 +499,7 @@ func (q *Queries) ListChannelMessagesAfter(ctx context.Context, arg ListChannelM
 			&i.Body,
 			&i.CreatedAt,
 			&i.EditedAt,
+			&i.ReplyToMessageID,
 			&i.SenderNickname,
 		); err != nil {
 			return nil, err
@@ -489,7 +516,7 @@ func (q *Queries) ListChannelMessagesAfter(ctx context.Context, arg ListChannelM
 }
 
 const listChannelMessagesBefore = `-- name: ListChannelMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, u.nickname AS sender_nickname
+SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, m.reply_to_message_id, u.nickname AS sender_nickname
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE m.channel_id = ? AND m.id < ?
@@ -504,14 +531,15 @@ type ListChannelMessagesBeforeParams struct {
 }
 
 type ListChannelMessagesBeforeRow struct {
-	ID             int64
-	ChannelID      sql.NullInt64
-	SenderID       int64
-	RecipientID    sql.NullInt64
-	Body           string
-	CreatedAt      int64
-	EditedAt       sql.NullInt64
-	SenderNickname string
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
+	SenderNickname   string
 }
 
 func (q *Queries) ListChannelMessagesBefore(ctx context.Context, arg ListChannelMessagesBeforeParams) ([]ListChannelMessagesBeforeRow, error) {
@@ -531,6 +559,7 @@ func (q *Queries) ListChannelMessagesBefore(ctx context.Context, arg ListChannel
 			&i.Body,
 			&i.CreatedAt,
 			&i.EditedAt,
+			&i.ReplyToMessageID,
 			&i.SenderNickname,
 		); err != nil {
 			return nil, err
@@ -630,7 +659,7 @@ func (q *Queries) ListChannelUnread(ctx context.Context, arg ListChannelUnreadPa
 }
 
 const listDMMessagesAfter = `-- name: ListDMMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, u.nickname AS sender_nickname
+SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, m.reply_to_message_id, u.nickname AS sender_nickname
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))
@@ -649,14 +678,15 @@ type ListDMMessagesAfterParams struct {
 }
 
 type ListDMMessagesAfterRow struct {
-	ID             int64
-	ChannelID      sql.NullInt64
-	SenderID       int64
-	RecipientID    sql.NullInt64
-	Body           string
-	CreatedAt      int64
-	EditedAt       sql.NullInt64
-	SenderNickname string
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
+	SenderNickname   string
 }
 
 func (q *Queries) ListDMMessagesAfter(ctx context.Context, arg ListDMMessagesAfterParams) ([]ListDMMessagesAfterRow, error) {
@@ -683,6 +713,7 @@ func (q *Queries) ListDMMessagesAfter(ctx context.Context, arg ListDMMessagesAft
 			&i.Body,
 			&i.CreatedAt,
 			&i.EditedAt,
+			&i.ReplyToMessageID,
 			&i.SenderNickname,
 		); err != nil {
 			return nil, err
@@ -699,7 +730,7 @@ func (q *Queries) ListDMMessagesAfter(ctx context.Context, arg ListDMMessagesAft
 }
 
 const listDMMessagesBefore = `-- name: ListDMMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, u.nickname AS sender_nickname
+SELECT m.id, m.channel_id, m.sender_id, m.recipient_id, m.body, m.created_at, m.edited_at, m.reply_to_message_id, u.nickname AS sender_nickname
 FROM messages m
 JOIN users u ON u.id = m.sender_id
 WHERE ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))
@@ -718,14 +749,15 @@ type ListDMMessagesBeforeParams struct {
 }
 
 type ListDMMessagesBeforeRow struct {
-	ID             int64
-	ChannelID      sql.NullInt64
-	SenderID       int64
-	RecipientID    sql.NullInt64
-	Body           string
-	CreatedAt      int64
-	EditedAt       sql.NullInt64
-	SenderNickname string
+	ID               int64
+	ChannelID        sql.NullInt64
+	SenderID         int64
+	RecipientID      sql.NullInt64
+	Body             string
+	CreatedAt        int64
+	EditedAt         sql.NullInt64
+	ReplyToMessageID sql.NullInt64
+	SenderNickname   string
 }
 
 func (q *Queries) ListDMMessagesBefore(ctx context.Context, arg ListDMMessagesBeforeParams) ([]ListDMMessagesBeforeRow, error) {
@@ -752,6 +784,7 @@ func (q *Queries) ListDMMessagesBefore(ctx context.Context, arg ListDMMessagesBe
 			&i.Body,
 			&i.CreatedAt,
 			&i.EditedAt,
+			&i.ReplyToMessageID,
 			&i.SenderNickname,
 		); err != nil {
 			return nil, err

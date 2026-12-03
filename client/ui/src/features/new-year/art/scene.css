@@ -39,12 +39,29 @@
   z-index: 4;
   inset: -260px -14px 0;
   pointer-events: none;
-  opacity: .55;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'%3E%3Cg fill='%23e7f3f4'%3E%3Ccircle cx='136' cy='138' r='1.5'/%3E%3Ccircle cx='576' cy='102' r='1.2'/%3E%3Ccircle cx='704' cy='288' r='1.4'/%3E%3Ccircle cx='208' cy='366' r='1.2'/%3E%3Ccircle cx='512' cy='432' r='1.5'/%3E%3Ccircle cx='96' cy='504' r='1.2'/%3E%3Ccircle cx='368' cy='252' r='1'/%3E%3Ccircle cx='640' cy='540' r='1.2'/%3E%3Ccircle cx='288' cy='78' r='1'/%3E%3Ccircle cx='432' cy='570' r='1'/%3E%3C/g%3E%3C/svg%3E");
+  opacity: .72;
+  background-image:
+    radial-gradient(circle at 12% 21%, #e8f4ff 1.4px, transparent 2.4px),
+    radial-gradient(circle at 54% 17%, #e8f4ff 1.1px, transparent 2px),
+    radial-gradient(circle at 83% 44%, #e8f4ff 1.5px, transparent 2.5px),
+    radial-gradient(circle at 31% 57%, #e8f4ff 1.1px, transparent 2.1px),
+    radial-gradient(circle at 67% 71%, #e8f4ff 1.4px, transparent 2.4px),
+    radial-gradient(circle at 21% 86%, #e8f4ff 1px, transparent 2px),
+    radial-gradient(circle at 78% 92%, #e8f4ff 1.3px, transparent 2.3px);
   background-position: center;
   background-repeat: repeat;
-  background-size: 360px 260px;
+  background-size: 237px 260px;
   animation: ny-snowfall 18s linear infinite;
+}
+.new-year-game .ny-snow-near {
+  opacity: .84;
+  background-image:
+    radial-gradient(circle at 15% 23%, #f5fbff 1.9px, transparent 3.7px),
+    radial-gradient(circle at 68% 42%, #f5fbff 1.8px, transparent 3.5px),
+    radial-gradient(circle at 37% 76%, #f5fbff 1.7px, transparent 3.4px);
+  background-size: 349px 260px;
+  background-position: 71px 105px;
+  animation: ny-snowfall 12s linear -6s infinite;
 }
 @keyframes ny-snowfall {
   from { transform: translate3d(-9px, 0, 0); }
@@ -63,10 +80,28 @@
   pointer-events: none;
 }
 .new-year-game .ny-tree-box { position: relative; height: 100%; aspect-ratio: 880 / 1178; pointer-events: auto; }
-.new-year-game .ny-tree-image { position: absolute; inset: 0; width: 100%; height: 100%; }
+.new-year-game .ny-tree-shadow,
+.new-year-game .ny-tree-snowbank {
+  position: absolute;
+  pointer-events: none;
+}
+.new-year-game .ny-tree-shadow {
+  inset: auto 28% -2% 25%;
+  height: 7%;
+  background: radial-gradient(ellipse 44% 48% at 54% 50%, rgb(5 18 42 / .72), rgb(25 49 81 / .24) 55%, transparent);
+}
+.new-year-game :is(.ny-tree-image, .ny-foreground-needles) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.new-year-game .ny-foreground-needles { pointer-events: none; }
+.new-year-game .ny-tree-snowbank {
+  inset: auto 31% -1.6% 33%;
+  height: 4.7%;
+  background:
+    radial-gradient(ellipse 24% 43% at 29% 53%, rgb(132 169 214 / .74), transparent),
+    radial-gradient(ellipse 25% 35% at 72% 61%, rgb(126 160 204 / .68), transparent),
+    radial-gradient(ellipse 46% 41% at 49% 57%, rgb(102 142 191 / .62), transparent);
+}
 .new-year-game .ny-crown { position: absolute; inset: 4% 0 8%; touch-action: none; }
 .new-year-game .ny-tree-lights, .new-year-game .ny-garland { position: absolute; inset: 0; pointer-events: none; }
-.new-year-game .ny-tree-star { position: absolute; top: -6px; left: 50%; width: 13%; transform: translate(-50%, -44%); }
 .new-year-game .ny-garland { animation: ny-garland 6s ease-in-out infinite alternate; }
 .new-year-game .ny-bulb {
   position: absolute;
@@ -78,7 +113,10 @@
 }
 .new-year-game .ny-bulb:nth-child(4n) { opacity: .48; }
 .new-year-game .ny-bulb:nth-child(5n) { box-shadow: 0 0 5px 2px #ffae42, 0 0 13px #fb9429; }
-@keyframes ny-garland { from { opacity: .7; } to { opacity: 1; } }
+.new-year-game .ny-bulb:nth-child(7n) { animation: ny-twinkle 4s ease-in-out infinite alternate; }
+.new-year-game .ny-bulb:nth-child(14n) { animation-delay: -2s; }
+@keyframes ny-garland { from { opacity: .65; } to { opacity: 1; } }
+@keyframes ny-twinkle { from { opacity: .25; transform: scale(.85); } to { opacity: 1; transform: scale(1.35); } }
 
 .new-year-game .ny-prop { position: absolute; object-fit: contain; pointer-events: none; filter: drop-shadow(0 5px 4px rgb(3 10 18 / .5)); }
 .new-year-game .ny-reindeer { z-index: 1; right: 7%; bottom: 26%; height: 22%; }
@@ -108,19 +146,39 @@
 
 /* Keep hit boxes still. Only the image swings from its hanger. */
 .new-year-game .ny-placement > .ny-ornament-image {
-  transform-origin: 50% 11%;
+  transform-origin: 50% 8%;
+  filter: saturate(.9) drop-shadow(1px 2px 1px rgb(19 25 12 / .78));
   animation: ny-sway 5.2s ease-in-out infinite alternate;
 }
 .new-year-game .ny-placement:nth-child(3n) > .ny-ornament-image { animation-delay: -1.6s; }
 .new-year-game .ny-placement:nth-child(4n) > .ny-ornament-image { animation-delay: -3.2s; }
-.new-year-game .ny-placement[data-rarity="legendary"] > .ny-ornament-image { filter: drop-shadow(0 0 3px #eebe73); }
-@keyframes ny-sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+.new-year-game .ny-placement > .ny-ornament-image[src*="deer-gold"] {
+  transform-origin: 43% 8%;
+}
+.new-year-game .ny-placement[data-topper] {
+  /* The twig reaches into the socket, whose base sits at y=37 in tree-base.webp. */
+  left: 50.55%;
+  top: -1%;
+  width: max(12%, 32px);
+  aspect-ratio: 389 / 400;
+  transform-origin: 50% 100%;
+}
+.new-year-game .ny-placement[data-topper] > .ny-ornament-image {
+  animation: none;
+  filter: brightness(.92) saturate(.9) drop-shadow(0 1px 1px rgb(40 28 15 / .7));
+}
+.new-year-game button.ny-placement[data-topper]:focus-visible { outline: none; }
+.new-year-game .ny-placement[data-topper]:focus-visible > .ny-ornament-image {
+  filter: drop-shadow(0 0 1px #fff3da) drop-shadow(0 0 3px var(--accent));
+}
+@media (forced-colors: active) {
+  .new-year-game button.ny-placement[data-topper]:focus-visible { outline: 2px solid Highlight; }
+}
+@keyframes ny-sway { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
 .new-year-game .ny-placement:is(:hover, :focus-visible, [data-selected]) > .ny-ornament-image,
-.new-year-game .ny-shell[data-motion-off] :is(.ny-snow, .ny-garland, .ny-placement > .ny-ornament-image),
-.new-year-game .ny-shell[data-hidden] :is(.ny-snow, .ny-garland, .ny-placement > .ny-ornament-image) { animation-play-state: paused; }
-.new-year-game .ny-shell[data-motion-off] :is(.ny-snow, .ny-garland, .ny-placement > .ny-ornament-image) { animation: none; }
+.new-year-game .ny-shell[data-hidden] :is(.ny-snow, .ny-garland, .ny-bulb, .ny-placement > .ny-ornament-image) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .new-year-game .ny-snow, .new-year-game .ny-garland,
+  .new-year-game .ny-snow, .new-year-game .ny-garland, .new-year-game .ny-bulb:nth-child(7n),
   .new-year-game .ny-placement > .ny-ornament-image { animation: none; }
 }
 

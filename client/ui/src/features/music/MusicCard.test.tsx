@@ -1,11 +1,13 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChannelView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
+import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
+import { useMusicStore } from "@/store/music";
 import { useSettingsStore } from "@/store/settingsStore";
 
 import { MusicCard } from "./MusicCard";
@@ -55,7 +57,13 @@ function renderCard() {
 describe("MusicCard listener consent", () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    useMusicStore.getState().reset();
     await i18n.changeLanguage("ru");
+  });
+
+  afterEach(() => {
+    useChatStore.getState().setProxy(null);
+    vi.useRealTimers();
   });
 
   it("asks before the first external request and loads on listen", async () => {
@@ -120,5 +128,42 @@ describe("MusicCard listener consent", () => {
     expect(screen.getByTestId("music-widget")).toBeInTheDocument();
     expect(screen.queryByTestId("music-disclosure")).toBeNull();
     expect(screen.queryByTestId("music-hidden")).toBeNull();
+  });
+
+  it("waits for the track and reloads the iframe after a timeout", () => {
+    vi.useFakeTimers();
+    installStores("accepted");
+    const origin = "http://127.0.0.1:38101";
+    useChatStore.getState().setProxy({ baseUrl: origin, token: "fixture" });
+    renderCard();
+
+    const first = screen.getByTestId<HTMLIFrameElement>("music-widget");
+    const firstWindow = first.contentWindow!;
+    const emit = (source: Window, type: string) => {
+      act(() => window.dispatchEvent(new MessageEvent("message", {
+        source, origin, data: { type },
+      })));
+    };
+    emit(firstWindow, "ready");
+    expect(first).not.toBeVisible();
+    act(() => vi.advanceTimersByTime(12_000));
+    expect(screen.getByTestId("music-error")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Загрузить снова" }));
+    const second = screen.getByTestId<HTMLIFrameElement>("music-widget");
+    expect(second).not.toBe(first);
+    const secondWindow = second.contentWindow!;
+    const send = vi.spyOn(secondWindow, "postMessage");
+    emit(secondWindow, "ready");
+    emit(firstWindow, "loaded");
+    expect(send.mock.calls.map(([command]) => command.type)).toEqual(["load"]);
+    expect(second).not.toBeVisible();
+
+    emit(secondWindow, "loaded");
+    expect(send).toHaveBeenCalledWith(
+      { type: "seek", ms: expect.any(Number) }, origin,
+    );
+    expect(send).toHaveBeenCalledWith({ type: "play" }, origin);
+    expect(second).toBeVisible();
   });
 });

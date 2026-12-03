@@ -808,6 +808,8 @@ async fn a_started_track_reaches_the_client_in_a_channel_delta() {
         url: track.to_owned(),
         position_ms: 0,
         reason: MusicStopReason::Stopped,
+        track_id: 0,
+        entry_id: 0,
     })
     .await
     .expect("start the shared track");

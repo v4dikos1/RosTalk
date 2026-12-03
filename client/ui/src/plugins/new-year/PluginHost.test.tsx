@@ -159,6 +159,23 @@ it("does not offer the game before December 1", async () => {
   enabled.unmount();
 });
 
+it("keeps a peer tree open for an offline roster member", async () => {
+  await i18n.changeLanguage("en");
+  const proxy = { baseUrl: "http://localhost:62", token: "test" };
+  const state = structuredClone(fixtureState);
+  state.server!.id = "offline-peer";
+  useCoreStore.setState({ state });
+  useChatStore.setState({ proxy });
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled", newYearUpdatePending: false });
+  useAppStore.setState({ newYearTarget: { kind: "peer", userId: 11, nickname: "Марина" }, settingsOpen: true, avatarViewerOpen: false, newYearUninstalling: false });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+  vi.spyOn(window, "fetch").mockResolvedValue(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+  render(<PluginHost />);
+  await waitFor(() => expect(useAppStore.getState().newYearPhase).toBe("active"));
+  expect(useAppStore.getState().newYearTarget).toMatchObject({ kind: "peer", userId: 11 });
+  act(() => useAppStore.setState({ newYearTarget: null, settingsOpen: false }));
+});
+
 it("reads support once at each boundary and cancels the next read when disabled", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
@@ -228,22 +245,23 @@ it("localizes the promo close button", async () => {
 });
 
 it("keeps the promo and reports a failed install without opening the game", async () => {
-  await i18n.changeLanguage("en");
+  await i18n.changeLanguage("ru");
   const proxy = { baseUrl: "http://localhost:43", token: "test" };
   const state = structuredClone(fixtureState);
   state.server!.id = "promo-failed-install";
   useCoreStore.setState({ state });
   useChatStore.getState().setProxy(proxy);
-  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "absent" } }, persistedNewYear: "absent", newYearUpdatePending: false, error: null });
+  const settings = { ...fixtureSettings, locale: "ru" as const, plugins: { newYear: "absent" as const } };
+  useSettingsStore.setState({ settings, persistedNewYear: "absent", newYearUpdatePending: false, error: null });
   useAppStore.setState({ newYearTarget: null });
   vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
   vi.spyOn(coreApi, "updateSettings").mockRejectedValue(new Error("write failed"));
-  vi.spyOn(coreApi, "getSettings").mockResolvedValue({ ...fixtureSettings, plugins: { newYear: "absent" } });
+  vi.spyOn(coreApi, "getSettings").mockResolvedValue(settings);
   const fetch = vi.spyOn(window, "fetch").mockResolvedValue(new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
   render(<PluginHost />);
   await screen.findByRole("dialog");
-  await userEvent.click(screen.getByRole("button", { name: "Install" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save settings.");
+  await userEvent.click(screen.getByRole("button", { name: "Установить" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось сохранить настройки.");
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(useSettingsStore.getState().persistedNewYear).toBe("absent");
   expect(screen.queryByTestId("new-year-game")).toBeNull();
