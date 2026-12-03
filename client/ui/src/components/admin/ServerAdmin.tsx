@@ -4,6 +4,7 @@ import {
   Film,
   KeyRound,
   ListChecks,
+  Music2,
   ScrollText,
   Shield,
   Ticket,
@@ -38,6 +39,7 @@ import { InvitesPanel } from "./InvitesPanel";
 import { MembersPanel } from "./MembersPanel";
 import { RoleEditor } from "./RoleEditor";
 import { ServerGeneral } from "./ServerGeneral";
+import { MusicCookiesPanel } from "./MusicCookiesPanel";
 
 type AdminTab = AdminTabId;
 const CatalogAdmin = lazy(() => import("@/features/new-year/CatalogAdmin"));
@@ -52,6 +54,7 @@ const TAB_ICONS = {
   tokens: KeyRound,
   gif: Film,
   newYear: TreePine,
+  musicCookies: Music2,
 } as const;
 
 /**
@@ -75,6 +78,7 @@ export function ServerAdmin() {
       "tokens",
       "gif",
       "newYear",
+      "musicCookies",
     ];
     return allowed.includes(requested as AdminTab)
       ? (requested as AdminTab)
@@ -222,6 +226,7 @@ export function ServerAdmin() {
         ) : null}
         {tab === "gif" ? <GifPanel /> : null}
         {tab === "newYear" ? <Suspense fallback={null}><CatalogAdmin /></Suspense> : null}
+        {tab === "musicCookies" ? <MusicCookiesPanel /> : null}
       </div>
     </div>
   );

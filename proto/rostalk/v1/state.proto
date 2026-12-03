@@ -181,9 +181,23 @@ message Channel {
   ChannelMusic music = 13;
 }
 
+// MusicProvider selects who plays the shared track of a voice channel.
+enum MusicProvider {
+  // Not set; clients and servers must treat it as MUSIC_PROVIDER_SOUNDCLOUD.
+  MUSIC_PROVIDER_UNSPECIFIED = 0;
+  // Every listener plays the track in its own SoundCloud widget; the server
+  // only synchronises the link and the position.
+  MUSIC_PROVIDER_SOUNDCLOUD = 1;
+  // An external audio gateway on the server publishes one Opus track into the
+  // channel's media room; every listener hears that single stream.
+  MUSIC_PROVIDER_EXTERNAL = 2;
+}
+
 // ChannelMusic is the shared track of one voice channel (stage P41).
 message ChannelMusic {
-  // Canonical SoundCloud track link, https://soundcloud.com/<user>/<track>.
+  // Track link. For MUSIC_PROVIDER_SOUNDCLOUD it is the canonical
+  // https://soundcloud.com/<user>/<track> link; for MUSIC_PROVIDER_EXTERNAL it
+  // is the link the starter pasted, which the external gateway resolves itself.
   string url = 1;
 
   // User id of the participant who started the track. It may stop the track
@@ -201,9 +215,25 @@ message ChannelMusic {
   // Monotonically increasing revision of the channel music state. A client
   // ignores any Channel.music with a revision not newer than the one it holds.
   uint64 revision = 5;
+
   // Stable across seeks, pause and queue edits. Zero on older servers.
   uint64 track_id = 6;
   repeated QueuedMusicTrack queue = 7;
+
+  // Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD for
+  // compatibility with servers that predate external sources.
+  MusicProvider provider = 8;
+
+  // Track title reported by the external gateway. Empty for SoundCloud, where
+  // the widget provides the attribution.
+  string title = 9;
+
+  // Track author reported by the external gateway. Empty for SoundCloud.
+  string author = 10;
+
+  // Track duration in milliseconds reported by the external gateway. Zero when
+  // unknown; the position still advances from the server anchor.
+  uint64 duration_ms = 11;
 }
 
 message QueuedMusicTrack {

@@ -123,7 +123,8 @@ pub struct ServerView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMusicView {
-    /// Canonical `https://soundcloud.com/<user>/<track>` link.
+    /// Track link: the canonical SoundCloud link, or the link the starter
+    /// pasted for the external gateway.
     pub url: String,
     /// User id of the participant who started the track.
     pub started_by: u64,
@@ -138,6 +139,15 @@ pub struct ChannelMusicView {
     pub track_id: u64,
     #[serde(default)]
     pub queue: Vec<QueuedMusicTrackView>,
+    /// Who plays the track. SoundCloud keeps the per-listener widget; external
+    /// means one Opus track already published into the voice room.
+    pub provider: MusicProviderView,
+    /// Title reported by the external gateway; empty for SoundCloud.
+    pub title: String,
+    /// Author reported by the external gateway; empty for SoundCloud.
+    pub author: String,
+    /// Duration reported by the external gateway; zero for SoundCloud.
+    pub duration_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -146,6 +156,17 @@ pub struct QueuedMusicTrackView {
     pub id: u64,
     pub url: String,
     pub added_by: u64,
+}
+
+/// Who plays the shared track (stage P45).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MusicProviderView {
+    /// Each listener plays the track in its own SoundCloud widget.
+    #[default]
+    Soundcloud,
+    /// One server-side gateway publishes the audio into the voice room.
+    External,
 }
 
 /// One node of the channel tree.
@@ -213,6 +234,8 @@ pub struct ChannelMusicRequest {
     pub track_id: u64,
     #[serde(default)]
     pub entry_id: u64,
+    #[serde(default)]
+    pub provider: MusicProviderView,
 }
 
 /// Microphone/deafen/away flags of a user. Speaking is measured by the client
@@ -743,7 +766,32 @@ pub fn channel_music_view(music: Option<&proto::ChannelMusic>) -> Option<Channel
                 added_by: entry.added_by,
             })
             .collect(),
+        provider: music_provider_view(music.provider()),
+        title: music.title.clone(),
+        author: music.author.clone(),
+        duration_ms: music.duration_ms,
     })
+}
+
+/// Maps the wire provider to the view. An unset provider means SoundCloud for
+/// servers that predate external sources.
+#[must_use]
+pub fn music_provider_view(provider: proto::MusicProvider) -> MusicProviderView {
+    match provider {
+        proto::MusicProvider::External => MusicProviderView::External,
+        proto::MusicProvider::Unspecified | proto::MusicProvider::Soundcloud => {
+            MusicProviderView::Soundcloud
+        }
+    }
+}
+
+/// Maps the view provider to the wire enum.
+#[must_use]
+pub fn music_provider_proto(provider: MusicProviderView) -> proto::MusicProvider {
+    match provider {
+        MusicProviderView::Soundcloud => proto::MusicProvider::Soundcloud,
+        MusicProviderView::External => proto::MusicProvider::External,
+    }
 }
 
 /// Applies the P41 revision rule: a track with a revision that is not newer
@@ -751,13 +799,22 @@ pub fn channel_music_view(music: Option<&proto::ChannelMusic>) -> Option<Channel
 ///
 /// An absent incoming track always means "stopped" and is accepted: the server
 /// carries no revision on removal. Only a present track can be stale.
+///
+/// A same-revision update of the same link is accepted on purpose: the external
+/// gateway reports the title, author and duration after the track already
+/// started, and that update does not bump the revision. A same-revision update
+/// of a *different* link is treated as stale, because a replacement always
+/// carries a newer revision.
 #[must_use]
 pub fn accept_channel_music(
     current: Option<&ChannelMusicView>,
     incoming: Option<ChannelMusicView>,
 ) -> Option<ChannelMusicView> {
     match (incoming, current) {
-        (Some(new), Some(old)) if new.revision <= old.revision => Some(old.clone()),
+        (Some(new), Some(old)) if new.revision < old.revision => Some(old.clone()),
+        (Some(new), Some(old)) if new.revision == old.revision && new.url != old.url => {
+            Some(old.clone())
+        }
         (incoming, _) => incoming,
     }
 }
@@ -1105,6 +1162,10 @@ mod tests {
             revision: 5,
             track_id: 1,
             queue: Vec::new(),
+            provider: MusicProviderView::Soundcloud,
+            title: String::new(),
+            author: String::new(),
+            duration_ms: 0,
         };
         let stale = ChannelMusicView {
             url: "https://soundcloud.com/artist/stale".to_owned(),
@@ -1114,6 +1175,10 @@ mod tests {
             revision: 4,
             track_id: 1,
             queue: Vec::new(),
+            provider: MusicProviderView::Soundcloud,
+            title: String::new(),
+            author: String::new(),
+            duration_ms: 0,
         };
         let newer = ChannelMusicView {
             url: "https://soundcloud.com/artist/newer".to_owned(),
@@ -1123,6 +1188,10 @@ mod tests {
             revision: 6,
             track_id: 1,
             queue: Vec::new(),
+            provider: MusicProviderView::Soundcloud,
+            title: String::new(),
+            author: String::new(),
+            duration_ms: 0,
         };
 
         assert_eq!(
@@ -1140,6 +1209,44 @@ mod tests {
         // Removal carries no revision and is always accepted.
         assert!(accept_channel_music(Some(&current), None).is_none());
         assert!(accept_channel_music(None, None).is_none());
+    }
+
+    #[test]
+    fn same_revision_metadata_is_applied_but_a_different_link_is_not() {
+        let current = ChannelMusicView {
+            url: "https://example.test/track".to_owned(),
+            started_by: 9,
+            paused: false,
+            position_ms: 10_000,
+            revision: 3,
+            track_id: 0,
+            queue: Vec::new(),
+            provider: MusicProviderView::External,
+            title: String::new(),
+            author: String::new(),
+            duration_ms: 0,
+        };
+        let with_metadata = ChannelMusicView {
+            title: "Song".to_owned(),
+            author: "Artist".to_owned(),
+            duration_ms: 200_000,
+            ..current.clone()
+        };
+        assert_eq!(
+            accept_channel_music(Some(&current), Some(with_metadata.clone())).as_ref(),
+            Some(&with_metadata)
+        );
+
+        // A replacement always carries a newer revision; the same number with a
+        // different link is a stale frame.
+        let other_link = ChannelMusicView {
+            url: "https://example.test/other".to_owned(),
+            ..with_metadata
+        };
+        assert_eq!(
+            accept_channel_music(Some(&current), Some(other_link)).as_ref(),
+            Some(&current)
+        );
     }
 
     #[test]

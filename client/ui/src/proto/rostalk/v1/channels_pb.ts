@@ -12,13 +12,15 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { MusicProvider } from "./state_pb";
+import { file_rostalk_v1_state } from "./state_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file rostalk/v1/channels.proto.
  */
 export const file_rostalk_v1_channels: GenFile = /*@__PURE__*/
-  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCLLAgoPU2V0Q2hhbm5lbE11c2ljEicKBXN0YXJ0GAEgASgLMhYucm9zdGFsay52MS5NdXNpY1N0YXJ0SAASJwoFcGF1c2UYAiABKAsyFi5yb3N0YWxrLnYxLk11c2ljUGF1c2VIABIpCgZyZXN1bWUYAyABKAsyFy5yb3N0YWxrLnYxLk11c2ljUmVzdW1lSAASJQoEc2VlaxgEIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTZWVrSAASJQoEc3RvcBgFIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTdG9wSAASKwoHZW5xdWV1ZRgGIAEoCzIYLnJvc3RhbGsudjEuTXVzaWNFbnF1ZXVlSAASNgoNcmVtb3ZlX3F1ZXVlZBgHIAEoCzIdLnJvc3RhbGsudjEuTXVzaWNSZW1vdmVRdWV1ZWRIAEIICgZhY3Rpb24iGwoMTXVzaWNFbnF1ZXVlEgsKA3VybBgBIAEoCSIlChFNdXNpY1JlbW92ZVF1ZXVlZBIQCghlbnRyeV9pZBgBIAEoBCJGCgpNdXNpY1N0YXJ0EgsKA3VybBgBIAEoCRITCgtwb3NpdGlvbl9tcxgCIAEoBBIWCg5zdXBwb3J0c19xdWV1ZRgDIAEoCCIhCgpNdXNpY1BhdXNlEhMKC3Bvc2l0aW9uX21zGAEgASgEIiIKC011c2ljUmVzdW1lEhMKC3Bvc2l0aW9uX21zGAEgASgEIiAKCU11c2ljU2VlaxITCgtwb3NpdGlvbl9tcxgBIAEoBCJKCglNdXNpY1N0b3ASKwoGcmVhc29uGAEgASgOMhsucm9zdGFsay52MS5NdXNpY1N0b3BSZWFzb24SEAoIdHJhY2tfaWQYAiABKAQiUgoXUmVxdWVzdE1lZGlhQ3JlZGVudGlhbHMSEgoKY2hhbm5lbF9pZBgBIAEoBBIjCgRraW5kGAIgASgOMhUucm9zdGFsay52MS5NZWRpYUtpbmQixwEKEE1lZGlhQ3JlZGVudGlhbHMSCwoDdXJsGAEgASgJEgwKBHJvb20YAiABKAkSDQoFdG9rZW4YAyABKAkSHAoUcGFydGljaXBhbnRfaWRlbnRpdHkYBCABKAkSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAUgASgNEiMKBGtpbmQYBiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZBISCgpjaGFubmVsX2lkGAcgASgEEhYKDnN0cmVhbV9wcmVzZXRzGAggAygJKrABCg9NdXNpY1N0b3BSZWFzb24SIQodTVVTSUNfU1RPUF9SRUFTT05fVU5TUEVDSUZJRUQQABIdChlNVVNJQ19TVE9QX1JFQVNPTl9TVE9QUEVEEAESHgoaTVVTSUNfU1RPUF9SRUFTT05fRklOSVNIRUQQAhIcChhNVVNJQ19TVE9QX1JFQVNPTl9GQUlMRUQQAxIdChlNVVNJQ19TVE9QX1JFQVNPTl9TS0lQUEVEEAQqVAoJTWVkaWFLaW5kEhoKFk1FRElBX0tJTkRfVU5TUEVDSUZJRUQQABIUChBNRURJQV9LSU5EX1ZPSUNFEAESFQoRTUVESUFfS0lORF9TVFJFQU0QAkI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM");
+  fileDesc("Chlyb3N0YWxrL3YxL2NoYW5uZWxzLnByb3RvEgpyb3N0YWxrLnYxIjMKC0pvaW5DaGFubmVsEhIKCmNoYW5uZWxfaWQYASABKAQSEAoIcGFzc3dvcmQYAiABKAkiDgoMTGVhdmVDaGFubmVsIh8KC1NldE5pY2tuYW1lEhAKCG5pY2tuYW1lGAEgASgJIoEBCg1TZXRWb2ljZVN0YXRlEhcKCnNlbGZfbXV0ZWQYASABKAhIAIgBARIaCg1zZWxmX2RlYWZlbmVkGAIgASgISAGIAQESEQoEYXdheRgDIAEoCEgCiAEBQg0KC19zZWxmX211dGVkQhAKDl9zZWxmX2RlYWZlbmVkQgcKBV9hd2F5IiMKC1NldFdhdGNoaW5nEhQKDHN0cmVhbWVyX2lkcxgBIAMoBCLLAgoPU2V0Q2hhbm5lbE11c2ljEicKBXN0YXJ0GAEgASgLMhYucm9zdGFsay52MS5NdXNpY1N0YXJ0SAASJwoFcGF1c2UYAiABKAsyFi5yb3N0YWxrLnYxLk11c2ljUGF1c2VIABIpCgZyZXN1bWUYAyABKAsyFy5yb3N0YWxrLnYxLk11c2ljUmVzdW1lSAASJQoEc2VlaxgEIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTZWVrSAASJQoEc3RvcBgFIAEoCzIVLnJvc3RhbGsudjEuTXVzaWNTdG9wSAASKwoHZW5xdWV1ZRgGIAEoCzIYLnJvc3RhbGsudjEuTXVzaWNFbnF1ZXVlSAASNgoNcmVtb3ZlX3F1ZXVlZBgHIAEoCzIdLnJvc3RhbGsudjEuTXVzaWNSZW1vdmVRdWV1ZWRIAEIICgZhY3Rpb24iGwoMTXVzaWNFbnF1ZXVlEgsKA3VybBgBIAEoCSIlChFNdXNpY1JlbW92ZVF1ZXVlZBIQCghlbnRyeV9pZBgBIAEoBCJzCgpNdXNpY1N0YXJ0EgsKA3VybBgBIAEoCRITCgtwb3NpdGlvbl9tcxgCIAEoBBIWCg5zdXBwb3J0c19xdWV1ZRgDIAEoCBIrCghwcm92aWRlchgEIAEoDjIZLnJvc3RhbGsudjEuTXVzaWNQcm92aWRlciIhCgpNdXNpY1BhdXNlEhMKC3Bvc2l0aW9uX21zGAEgASgEIiIKC011c2ljUmVzdW1lEhMKC3Bvc2l0aW9uX21zGAEgASgEIiAKCU11c2ljU2VlaxITCgtwb3NpdGlvbl9tcxgBIAEoBCJKCglNdXNpY1N0b3ASKwoGcmVhc29uGAEgASgOMhsucm9zdGFsay52MS5NdXNpY1N0b3BSZWFzb24SEAoIdHJhY2tfaWQYAiABKAQiUgoXUmVxdWVzdE1lZGlhQ3JlZGVudGlhbHMSEgoKY2hhbm5lbF9pZBgBIAEoBBIjCgRraW5kGAIgASgOMhUucm9zdGFsay52MS5NZWRpYUtpbmQixwEKEE1lZGlhQ3JlZGVudGlhbHMSCwoDdXJsGAEgASgJEgwKBHJvb20YAiABKAkSDQoFdG9rZW4YAyABKAkSHAoUcGFydGljaXBhbnRfaWRlbnRpdHkYBCABKAkSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAUgASgNEiMKBGtpbmQYBiABKA4yFS5yb3N0YWxrLnYxLk1lZGlhS2luZBISCgpjaGFubmVsX2lkGAcgASgEEhYKDnN0cmVhbV9wcmVzZXRzGAggAygJKrABCg9NdXNpY1N0b3BSZWFzb24SIQodTVVTSUNfU1RPUF9SRUFTT05fVU5TUEVDSUZJRUQQABIdChlNVVNJQ19TVE9QX1JFQVNPTl9TVE9QUEVEEAESHgoaTVVTSUNfU1RPUF9SRUFTT05fRklOSVNIRUQQAhIcChhNVVNJQ19TVE9QX1JFQVNPTl9GQUlMRUQQAxIdChlNVVNJQ19TVE9QX1JFQVNPTl9TS0lQUEVEEAQqVAoJTWVkaWFLaW5kEhoKFk1FRElBX0tJTkRfVU5TUEVDSUZJRUQQABIUChBNRURJQV9LSU5EX1ZPSUNFEAESFQoRTUVESUFfS0lORF9TVFJFQU0QAkI/Wj1naXRodWIuY29tL3Y0ZGlrb3MxL1Jvc1RhbGsvcHJvdG8vZ2VuL2dvL3Jvc3RhbGsvdjE7cm9zdGFsa3YxYgZwcm90bzM", [file_rostalk_v1_state]);
 
 /**
  * JoinChannel asks the server to move the caller into a channel.
@@ -167,8 +169,11 @@ export const SetWatchingSchema: GenMessage<SetWatching> = /*@__PURE__*/
 
 /**
  * SetChannelMusic changes the shared track of the caller's voice channel
- * (stage P41). Every listener plays the track in its own SoundCloud widget;
- * the server only synchronises the link, the state and the position.
+ * (stage P41). With MUSIC_PROVIDER_SOUNDCLOUD every listener plays the track in
+ * its own SoundCloud widget and the server only synchronises the link, the
+ * state and the position. With MUSIC_PROVIDER_EXTERNAL the server asks a local
+ * audio gateway to publish one track into the channel's media room; the
+ * gateway reports its title, author, position and end.
  *
  * The caller must be in a voice channel that is not the idle channel, and the
  * server checks permissions on every action. The reply is an Ack; everyone who
@@ -288,8 +293,11 @@ export const MusicRemoveQueuedSchema: GenMessage<MusicRemoveQueued> = /*@__PURE_
  */
 export type MusicStart = Message<"rostalk.v1.MusicStart"> & {
   /**
-   * SoundCloud track link, https://soundcloud.com/<user>/<track>. on.soundcloud.com
-   * short links, sets, profiles and non-SoundCloud hosts are rejected.
+   * Track link. With MUSIC_PROVIDER_SOUNDCLOUD (the default) it must be
+   * https://soundcloud.com/<user>/<track>; on.soundcloud.com short links, sets,
+   * profiles and non-SoundCloud hosts are rejected. With
+   * MUSIC_PROVIDER_EXTERNAL the server checks only that it is a plain https
+   * link; the external gateway decides whether it can play it.
    *
    * @generated from field: string url = 1;
    */
@@ -308,6 +316,13 @@ export type MusicStart = Message<"rostalk.v1.MusicStart"> & {
    * @generated from field: bool supports_queue = 3;
    */
   supportsQueue: boolean;
+
+  /**
+   * Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD.
+   *
+   * @generated from field: rostalk.v1.MusicProvider provider = 4;
+   */
+  provider: MusicProvider;
 };
 
 /**

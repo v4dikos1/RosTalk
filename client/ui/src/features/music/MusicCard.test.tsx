@@ -32,6 +32,10 @@ function channelWithMusic(): ChannelView {
       paused: false,
       positionMs: 5_000,
       revision: 3,
+      provider: "soundcloud",
+      title: "",
+      author: "",
+      durationMs: 0,
     },
   };
 }

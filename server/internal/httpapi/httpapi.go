@@ -27,6 +27,7 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/control"
 	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/music"
+	"github.com/v4dikos1/RosTalk/server/internal/musiccookies"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -61,6 +62,10 @@ type Config struct {
 	// switch for both caching and the advertised max-age.
 	GIFs        *gifs.Service
 	MusicSearch *music.Searcher
+	// MusicCookies is the operator's cookie file for the external music
+	// gateway. Nil disables the upload routes; the gateway then keeps its own
+	// fallback file, if it has one.
+	MusicCookies *musiccookies.Store
 }
 
 // Server implements http.Handler.
@@ -79,7 +84,8 @@ type Server struct {
 	newYearMu      sync.Mutex
 	newYearBuckets map[int64]*newYearBucket
 
-	gifs *gifs.Service
+	gifs         *gifs.Service
+	musicCookies *musiccookies.Store
 	// The GIF buckets are per user for pages and media, per administrator for
 	// the key and the switch, and one for the whole server before KLIPY.
 	gifPageLimit     *gifLimiter
@@ -124,6 +130,7 @@ func New(cfg Config) (*Server, error) {
 		newYearVisible: cfg.NewYearVisible,
 
 		gifs:             cfg.GIFs,
+		musicCookies:     cfg.MusicCookies,
 		gifPageLimit:     newGifLimiter(gifPageBurst, gifPageInterval, now),
 		gifMediaLimit:    newGifLimiter(gifMediaBurst, gifMediaInterval, now),
 		gifActorLimit:    newGifLimiter(gifActorBurst, gifActorInterval, now),
@@ -178,6 +185,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/gifs/settings", s.handleGifSettingsPut)
 	s.mux.HandleFunc("PUT /api/v1/gifs/key", s.handleGifKeyPut)
 	s.mux.HandleFunc("DELETE /api/v1/gifs/key", s.handleGifKeyDelete)
+	s.mux.HandleFunc("GET /api/v1/music-cookies", s.handleMusicCookiesGet)
+	s.mux.HandleFunc("PUT /api/v1/music-cookies", s.handleMusicCookiesPut)
+	s.mux.HandleFunc("DELETE /api/v1/music-cookies", s.handleMusicCookiesDelete)
 	s.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "the endpoint does not exist")
 	})

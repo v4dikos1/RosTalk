@@ -76,7 +76,8 @@ export type AdminTabId =
   | "audit"
   | "tokens"
   | "gif"
-  | "newYear";
+  | "newYear"
+  | "musicCookies";
 
 /**
  * Which administration tabs a permission set may see. This is the same rule the
@@ -112,9 +113,11 @@ export function adminTabIds(permissions: readonly string[] | null | undefined): 
   }
   if (hasPermission(permissions, "manageServer")) {
     out.push("tokens");
-    // The catalogue key is a server secret: only manageServer may see it.
+    // The catalogue key and the music cookie file are server secrets: only
+    // manageServer may see either.
     out.push("gif");
     out.push("newYear");
+    out.push("musicCookies");
   }
   return out;
 }

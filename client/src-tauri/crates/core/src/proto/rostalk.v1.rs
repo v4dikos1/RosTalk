@@ -497,7 +497,9 @@ pub struct Channel {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ChannelMusic {
-    /// Canonical SoundCloud track link, <https://soundcloud.com/<user>/<track>.>
+    /// Track link. For MUSIC_PROVIDER_SOUNDCLOUD it is the canonical
+    /// <https://soundcloud.com/<user>/<track>> link; for MUSIC_PROVIDER_EXTERNAL it
+    /// is the link the starter pasted, which the external gateway resolves itself.
     #[prost(string, tag="1")]
     pub url: ::prost::alloc::string::String,
     /// User id of the participant who started the track. It may stop the track
@@ -521,6 +523,21 @@ pub struct ChannelMusic {
     pub track_id: u64,
     #[prost(message, repeated, tag="7")]
     pub queue: ::prost::alloc::vec::Vec<QueuedMusicTrack>,
+    /// Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD for
+    /// compatibility with servers that predate external sources.
+    #[prost(enumeration="MusicProvider", tag="8")]
+    pub provider: i32,
+    /// Track title reported by the external gateway. Empty for SoundCloud, where
+    /// the widget provides the attribution.
+    #[prost(string, tag="9")]
+    pub title: ::prost::alloc::string::String,
+    /// Track author reported by the external gateway. Empty for SoundCloud.
+    #[prost(string, tag="10")]
+    pub author: ::prost::alloc::string::String,
+    /// Track duration in milliseconds reported by the external gateway. Zero when
+    /// unknown; the position still advances from the server anchor.
+    #[prost(uint64, tag="11")]
+    pub duration_ms: u64,
 }
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -700,6 +717,41 @@ impl LoginMode {
             "LOGIN_MODE_INVITE" => Some(Self::Invite),
             "LOGIN_MODE_PASSWORD" => Some(Self::Password),
             "LOGIN_MODE_OPEN" => Some(Self::Open),
+            _ => None,
+        }
+    }
+}
+/// MusicProvider selects who plays the shared track of a voice channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MusicProvider {
+    /// Not set; clients and servers must treat it as MUSIC_PROVIDER_SOUNDCLOUD.
+    Unspecified = 0,
+    /// Every listener plays the track in its own SoundCloud widget; the server
+    /// only synchronises the link and the position.
+    Soundcloud = 1,
+    /// An external audio gateway on the server publishes one Opus track into the
+    /// channel's media room; every listener hears that single stream.
+    External = 2,
+}
+impl MusicProvider {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            MusicProvider::Unspecified => "MUSIC_PROVIDER_UNSPECIFIED",
+            MusicProvider::Soundcloud => "MUSIC_PROVIDER_SOUNDCLOUD",
+            MusicProvider::External => "MUSIC_PROVIDER_EXTERNAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MUSIC_PROVIDER_UNSPECIFIED" => Some(Self::Unspecified),
+            "MUSIC_PROVIDER_SOUNDCLOUD" => Some(Self::Soundcloud),
+            "MUSIC_PROVIDER_EXTERNAL" => Some(Self::External),
             _ => None,
         }
     }
@@ -1764,8 +1816,11 @@ pub struct SetWatching {
     pub streamer_ids: ::prost::alloc::vec::Vec<u64>,
 }
 /// SetChannelMusic changes the shared track of the caller's voice channel
-/// (stage P41). Every listener plays the track in its own SoundCloud widget;
-/// the server only synchronises the link, the state and the position.
+/// (stage P41). With MUSIC_PROVIDER_SOUNDCLOUD every listener plays the track in
+/// its own SoundCloud widget and the server only synchronises the link, the
+/// state and the position. With MUSIC_PROVIDER_EXTERNAL the server asks a local
+/// audio gateway to publish one track into the channel's media room; the
+/// gateway reports its title, author, position and end.
 ///
 /// The caller must be in a voice channel that is not the idle channel, and the
 /// server checks permissions on every action. The reply is an Ack; everyone who
@@ -1823,8 +1878,11 @@ pub struct MusicRemoveQueued {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MusicStart {
-    /// SoundCloud track link, <https://soundcloud.com/<user>/<track>.> on.soundcloud.com
-    /// short links, sets, profiles and non-SoundCloud hosts are rejected.
+    /// Track link. With MUSIC_PROVIDER_SOUNDCLOUD (the default) it must be
+    /// <https://soundcloud.com/<user>/<track>;> on.soundcloud.com short links, sets,
+    /// profiles and non-SoundCloud hosts are rejected. With
+    /// MUSIC_PROVIDER_EXTERNAL the server checks only that it is a plain https
+    /// link; the external gateway decides whether it can play it.
     #[prost(string, tag="1")]
     pub url: ::prost::alloc::string::String,
     /// Initial position in milliseconds, normally 0.
@@ -1833,6 +1891,9 @@ pub struct MusicStart {
     /// The initiating client sends a track id with its playback reports.
     #[prost(bool, tag="3")]
     pub supports_queue: bool,
+    /// Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD.
+    #[prost(enumeration="MusicProvider", tag="4")]
+    pub provider: i32,
 }
 /// MusicPause pauses the current track.
 #[allow(clippy::derive_partial_eq_without_eq)]

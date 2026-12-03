@@ -361,6 +361,33 @@ address, the query and a stable pseudonymous per-user `customer_id`; it does not
 see the client's address, nickname or identity key. The page cache is shared, so
 the pseudonym is sent only when the server actually fetches a page.
 
+## Music source cookies
+
+Some external music sources refuse anonymous extraction and answer a bot check.
+The administrator can store one Netscape cookie file for the whole server. The
+gateway that plays the track receives it; participants do not need an account.
+
+| Method and path | Credential and right | Purpose |
+|---|---|---|
+| `GET /music-cookies` | session or token + `manage_server` | whether a file is stored |
+| `PUT /music-cookies` | session or token + `manage_server` | store or replace the file |
+| `DELETE /music-cookies` | session or token + `manage_server` | remove the file |
+
+`PUT` takes `{"cookies":"..."}` with the text of a Netscape `cookies.txt`, at
+most 512 KiB, and answers `{"configured":bool,"source":"none|file"}`; the
+contents are never returned by any route. `DELETE` answers `204` and is
+idempotent. The file lives in `<data>/music-cookies.txt` with mode 0600, is
+written atomically, and is sent only over the loopback link to the trusted music
+gateway when a track starts. It never reaches a log.
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_request` | wrong content type, bad JSON or trailing data |
+| 400 | `invalid_cookies` | the text is empty or not a Netscape cookie file |
+| 403 | `permission_denied` | no `manage_server` |
+| 409 | `music_cookies_unavailable` | the server has no music gateway configured |
+| 413 | `cookies_too_large` | the file exceeds 512 KiB |
+
 ## Avatars
 
 Every user carries an `avatarHash` (see `User` in the snapshot and

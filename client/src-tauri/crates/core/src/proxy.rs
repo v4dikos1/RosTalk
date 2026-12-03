@@ -93,6 +93,8 @@ const GIF_JSON_RESPONSE_LIMIT: usize = 64 * 1024;
 const GIF_MEDIA_RESPONSE_LIMIT: usize = 9 << 20;
 /// `PUT /gifs/settings` and `PUT /gifs/key` carry one small JSON object.
 const GIF_REQUEST_LIMIT: u64 = 1024;
+/// One uploaded Netscape cookie file; the server caps it at 512 KiB.
+const MUSIC_COOKIES_REQUEST_LIMIT: u64 = 600 * 1024;
 
 /// Token-free host page for the SoundCloud widget (stage P41). It has no IPC
 /// and no proxy token: the strict CSP below is what keeps the remote widget
@@ -326,6 +328,13 @@ async fn route(
         return proxy_json_request(request, &state, &target, 0).await;
     }
 
+    // The administrator's music cookie file (stage P45). The body is the
+    // secret itself, so it is streamed straight to the server and never
+    // collected here.
+    if path == "/music-cookies" {
+        return route_music_cookies(request, &state).await;
+    }
+
     let query = request.uri().query().unwrap_or("").to_owned();
     let content_type = request
         .headers()
@@ -519,6 +528,22 @@ async fn route_gifs(
             // A malformed id is a 404 before any network request.
             None => Ok(status_response(StatusCode::NOT_FOUND, "not_found")),
         },
+    }
+}
+
+/// Forwards the administrator's cookie file requests. The settings screen
+/// reads only the status, sends the file once and may remove it.
+async fn route_music_cookies(
+    request: Request<Incoming>,
+    state: &ProxyState,
+) -> Result<Response<ProxyBody>, ProxyError> {
+    let method = request.method().clone();
+    let target = format!("{API_PREFIX}/music-cookies");
+    match method.as_str() {
+        "GET" => proxy_json_request(request, state, &target, 0).await,
+        "PUT" => proxy_json_request(request, state, &target, MUSIC_COOKIES_REQUEST_LIMIT).await,
+        "DELETE" => proxy_json_request(request, state, &target, 0).await,
+        _ => Ok(method_not_allowed("GET, PUT, DELETE")),
     }
 }
 
@@ -3182,6 +3207,49 @@ mod tests {
             );
         }
         assert!(capture.lock().expect("capture").is_empty());
+    }
+
+    #[tokio::test]
+    async fn music_cookie_routes_forward_only_behind_the_proxy_token() {
+        let (proxy, capture) = gif_proxy(http_response(
+            "200 OK",
+            "application/json",
+            "",
+            "{\"configured\":true,\"source\":\"file\"}",
+        ))
+        .await;
+
+        for (method, body) in [("GET", ""), ("PUT", "{}"), ("DELETE", "")] {
+            let response = ask(
+                &proxy,
+                &format!(
+                    "{method} /music-cookies HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n{body}"
+                ),
+            )
+            .await;
+            assert!(
+                response.starts_with("HTTP/1.1 401"),
+                "{method} /music-cookies: {response}"
+            );
+        }
+        assert!(capture.lock().expect("capture").is_empty());
+
+        let response = ask(
+            &proxy,
+            &format!(
+                "PUT /music-cookies HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
+                proxy.token()
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let requests = capture.lock().expect("capture").clone();
+        assert!(
+            requests
+                .iter()
+                .any(|line| line.contains("PUT /api/v1/music-cookies")),
+            "{requests:?}"
+        );
     }
 
     #[tokio::test]

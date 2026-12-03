@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { coreApi } from "@/core";
 import type { ChannelView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureState } from "@/mock/fixtures";
@@ -41,6 +43,7 @@ function installState(channel: ChannelView, permissions: string[]) {
 describe("MusicStartDialog", () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    vi.restoreAllMocks();
     await i18n.changeLanguage("ru");
   });
 
@@ -53,6 +56,10 @@ describe("MusicStartDialog", () => {
         paused: false,
         positionMs: 5_000,
         revision: 3,
+        provider: "soundcloud",
+        title: "",
+        author: "",
+        durationMs: 0,
       },
     };
     installState(channel, ["stream"]);
@@ -69,6 +76,29 @@ describe("MusicStartDialog", () => {
       "Сейчас играет трек от Anya",
     );
     expect(screen.getByTestId("music-start-submit")).toBeDisabled();
+  });
+
+  it("sends a plain https link to the external gateway", async () => {
+    const channel = baseChannel();
+    installState(channel, ["stream"]);
+    const request = vi
+      .spyOn(coreApi, "setChannelMusic")
+      .mockResolvedValue(undefined);
+
+    render(
+      <MusicStartDialog channel={channel} open onOpenChange={() => {}} />,
+    );
+    const input = screen.getByTestId("music-start-input");
+    await userEvent.type(input, "https://example.test/track");
+    await userEvent.click(screen.getByTestId("music-start-submit"));
+
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith({
+        action: "start",
+        url: "https://example.test/track",
+        provider: "external",
+      }),
+    );
   });
 
   it("blocks the start while an unfiltered screen-share audio runs", () => {

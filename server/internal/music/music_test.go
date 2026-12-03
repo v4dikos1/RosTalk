@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
 )
 
 // fakeClock is a manually advanced clock. Tests never sleep.
@@ -24,11 +26,103 @@ func newTestService() (*Service, *fakeClock) {
 	return New(Config{Now: clock.Now}), clock
 }
 
+var testTrack = Track{
+	Provider: rostalkv1.MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD,
+	URL:      "https://soundcloud.com/artist/track",
+}
+
 const (
-	testTrack = "https://soundcloud.com/artist/track"
 	testUser  = int64(10)
 	otherUser = int64(20)
 )
+
+func TestExternalTrackMetadataPositionAndFinish(t *testing.T) {
+	service, clock := newTestService()
+	actor := Actor{UserID: testUser}
+	external := Track{
+		Provider: rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL,
+		URL:      "https://example.test/track",
+	}
+	if err := service.Start(2, actor, external, 1_000); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	current := service.ChannelMusic(2)
+	if current.GetProvider() != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL ||
+		current.GetUrl() != external.URL || current.GetPositionMs() != 1_000 {
+		t.Fatalf("external track = %+v", current)
+	}
+	if provider, ok := service.Provider(2); !ok ||
+		provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		t.Fatalf("Provider = %v, %v", provider, ok)
+	}
+	revision := current.GetRevision()
+
+	if !service.SetMetadata(2, revision, "Song", "Artist", 180_000) {
+		t.Fatal("SetMetadata was rejected")
+	}
+	current = service.ChannelMusic(2)
+	if current.GetTitle() != "Song" || current.GetAuthor() != "Artist" || current.GetDurationMs() != 180_000 {
+		t.Fatalf("metadata = %+v", current)
+	}
+
+	// The gateway is the clock: its report moves the anchor.
+	clock.Advance(2 * time.Second)
+	if !service.ReportPosition(2, revision, 5_000) {
+		t.Fatal("ReportPosition was rejected")
+	}
+	if got := service.ChannelMusic(2).GetPositionMs(); got != 5_000 {
+		t.Fatalf("position after a report = %d, want 5000", got)
+	}
+	clock.Advance(1500 * time.Millisecond)
+	if got := service.ChannelMusic(2).GetPositionMs(); got != 6_500 {
+		t.Fatalf("position after the report anchor = %d, want 6500", got)
+	}
+
+	// A report for a revision that is no longer current changes nothing.
+	if service.SetMetadata(2, revision+1, "Other", "Other", 1) {
+		t.Fatal("stale metadata was accepted")
+	}
+	if service.ReportPosition(2, revision+1, 1) {
+		t.Fatal("stale position was accepted")
+	}
+	if service.Finish(2, revision+1, StopFinished) {
+		t.Fatal("stale finish was accepted")
+	}
+	if service.ChannelMusic(2) == nil {
+		t.Fatal("a stale finish removed the track")
+	}
+
+	if !service.Finish(2, revision, StopFinished) {
+		t.Fatal("Finish was rejected")
+	}
+	if service.ChannelMusic(2) != nil {
+		t.Fatal("the track survived Finish")
+	}
+	if service.Finish(2, revision, StopFinished) {
+		t.Fatal("a repeated Finish changed the state")
+	}
+}
+
+func TestSoundCloudIgnoresGatewayReports(t *testing.T) {
+	service, _ := newTestService()
+	actor := Actor{UserID: testUser}
+	if err := service.Start(3, actor, testTrack, 0); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	revision := service.ChannelMusic(3).GetRevision()
+	if service.SetMetadata(3, revision, "Song", "Artist", 1) {
+		t.Fatal("SetMetadata accepted a SoundCloud track")
+	}
+	if service.ReportPosition(3, revision, 1) {
+		t.Fatal("ReportPosition accepted a SoundCloud track")
+	}
+	if service.Finish(3, revision, StopFinished) {
+		t.Fatal("Finish accepted a SoundCloud track")
+	}
+	if service.ChannelMusic(3) == nil {
+		t.Fatal("the SoundCloud track disappeared")
+	}
+}
 
 func TestServiceStartPauseResumeSeekAndStop(t *testing.T) {
 	service, clock := newTestService()
@@ -41,7 +135,7 @@ func TestServiceStartPauseResumeSeekAndStop(t *testing.T) {
 	if current == nil {
 		t.Fatal("music is nil after Start")
 	}
-	if current.GetUrl() != testTrack || current.GetStartedBy() != uint64(testUser) {
+	if current.GetUrl() != testTrack.URL || current.GetStartedBy() != uint64(testUser) {
 		t.Fatalf("music = %+v", current)
 	}
 	if current.GetPaused() || current.GetPositionMs() != 0 || current.GetRevision() != 1 {
@@ -144,10 +238,10 @@ func TestServiceSecondStartAndRights(t *testing.T) {
 	if err := service.Start(1, owner, testTrack, 0); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := service.Start(1, other, "https://soundcloud.com/other/track", 0); !errors.Is(err, ErrConflict) {
+	if err := service.Start(1, other, Track{URL: "https://soundcloud.com/other/track"}, 0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second Start by a non-owner = %v, want ErrConflict", err)
 	}
-	if got := service.ChannelMusic(1).GetUrl(); got != testTrack {
+	if got := service.ChannelMusic(1).GetUrl(); got != testTrack.URL {
 		t.Fatalf("URL changed after the refused start: %q", got)
 	}
 
@@ -167,7 +261,7 @@ func TestServiceSecondStartAndRights(t *testing.T) {
 	}
 
 	// A moderator may replace the track and control it.
-	if err := service.Start(1, moderator, "https://soundcloud.com/other/track", 0); err != nil {
+	if err := service.Start(1, moderator, Track{URL: "https://soundcloud.com/other/track"}, 0); err != nil {
 		t.Fatalf("Start by a moderator: %v", err)
 	}
 	if got := service.ChannelMusic(1).GetStartedBy(); got != uint64(otherUser) {
@@ -263,7 +357,7 @@ func TestMusicQueueAdvanceAndRejectLateReports(t *testing.T) {
 	owner, listener, other := Actor{UserID: 1}, Actor{UserID: 2}, Actor{UserID: 3}
 	const channel = 8
 	const currentURL = "https://soundcloud.com/artist/current"
-	if err := service.StartTrack(channel, owner, currentURL, 0, true); err != nil {
+	if err := service.StartTrack(channel, owner, Track{URL: currentURL}, 0, true); err != nil {
 		t.Fatal(err)
 	}
 	first := service.ChannelMusic(channel).GetTrackId()
@@ -306,13 +400,13 @@ func TestMusicQueueLimitAndLegacyPlayback(t *testing.T) {
 	actor := Actor{UserID: 1}
 	const channel = 1
 	const url = "https://soundcloud.com/artist/track"
-	if err := service.Start(channel, actor, url, 0); err != nil {
+	if err := service.Start(channel, actor, Track{URL: url}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.Enqueue(channel, actor, url); !errors.Is(err, ErrNoTrack) {
 		t.Fatalf("enqueue under a legacy starter = %v", err)
 	}
-	if err := service.StartTrack(channel, actor, url, 0, true); err != nil {
+	if err := service.StartTrack(channel, actor, Track{URL: url}, 0, true); err != nil {
 		t.Fatal(err)
 	}
 	for range QueueLimit {

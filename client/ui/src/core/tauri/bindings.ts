@@ -562,6 +562,7 @@ export type ChannelMusicRequest_Deserialize = {
 	reason?: MusicStopReason,
 	trackId?: number,
 	entryId?: number,
+	provider?: MusicProviderView,
 };
 
 /**
@@ -575,6 +576,7 @@ export type ChannelMusicRequest_Serialize = {
 	reason: MusicStopReason,
 	trackId: number,
 	entryId: number,
+	provider: MusicProviderView,
 };
 
 /**
@@ -594,7 +596,10 @@ export type ChannelMusicView = ChannelMusicView_Serialize | ChannelMusicView_Des
  *  through the control plane or the media plane.
  */
 export type ChannelMusicView_Deserialize = {
-	/**  Canonical `https://soundcloud.com/<user>/<track>` link. */
+	/**
+	 *  Track link: the canonical SoundCloud link, or the link the starter
+	 *  pasted for the external gateway.
+	 */
 	url: string,
 	/**  User id of the participant who started the track. */
 	startedBy: number,
@@ -609,6 +614,17 @@ export type ChannelMusicView_Deserialize = {
 	revision: number,
 	trackId?: number,
 	queue?: QueuedMusicTrackView[],
+	/**
+	 *  Who plays the track. SoundCloud keeps the per-listener widget; external
+	 *  means one Opus track already published into the voice room.
+	 */
+	provider: MusicProviderView,
+	/**  Title reported by the external gateway; empty for SoundCloud. */
+	title: string,
+	/**  Author reported by the external gateway; empty for SoundCloud. */
+	author: string,
+	/**  Duration reported by the external gateway; zero for SoundCloud. */
+	durationMs: number,
 };
 
 /**
@@ -619,7 +635,10 @@ export type ChannelMusicView_Deserialize = {
  *  through the control plane or the media plane.
  */
 export type ChannelMusicView_Serialize = {
-	/**  Canonical `https://soundcloud.com/<user>/<track>` link. */
+	/**
+	 *  Track link: the canonical SoundCloud link, or the link the starter
+	 *  pasted for the external gateway.
+	 */
 	url: string,
 	/**  User id of the participant who started the track. */
 	startedBy: number,
@@ -634,6 +653,17 @@ export type ChannelMusicView_Serialize = {
 	revision: number,
 	trackId: number,
 	queue: QueuedMusicTrackView[],
+	/**
+	 *  Who plays the track. SoundCloud keeps the per-listener widget; external
+	 *  means one Opus track already published into the voice room.
+	 */
+	provider: MusicProviderView,
+	/**  Title reported by the external gateway; empty for SoundCloud. */
+	title: string,
+	/**  Author reported by the external gateway; empty for SoundCloud. */
+	author: string,
+	/**  Duration reported by the external gateway; zero for SoundCloud. */
+	durationMs: number,
 };
 
 /**  Effective permissions in one channel. */
@@ -1707,6 +1737,13 @@ export type MusicConsent =
 "accepted" | 
 /**  The user refused; the card stays hidden until they enable it. */
 "declined";
+
+/**  Who plays the shared track (stage P45). */
+export type MusicProviderView = 
+/**  Each listener plays the track in its own SoundCloud widget. */
+"soundcloud" | 
+/**  One server-side gateway publishes the audio into the voice room. */
+"external";
 
 /**
  *  Local playback of the shared channel music (stage P41).

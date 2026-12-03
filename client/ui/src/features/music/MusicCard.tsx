@@ -25,6 +25,7 @@ import {
 import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
+import { ExternalMusicCard } from "./ExternalMusicCard";
 import { useMusicWidget } from "./useMusicWidget";
 
 /** Time the widget gets to start playback before the listener gets a button. */
@@ -66,7 +67,7 @@ function errorKey(kind: MusicErrorKind): string {
  * controls (volume, mute, copy, stop). The iframe is 166 px tall and stays in
  * normal flow so the widget is never overlapped or made transparent.
  */
-export function MusicCard({
+function SoundCloudMusicCard({
   channel,
   speakingUserIds,
   canStop,
@@ -111,7 +112,9 @@ export function MusicCard({
     voice?.deafened === true ||
     self?.voice.selfDeafened === true ||
     self?.voice.serverDeafened === true;
-  const someoneSpeaking = speakingUserIds.size > 0;
+  // The listener's own microphone must not duck the music: with speakers it
+  // picks up the music itself and the duck/unduck becomes an audible pump.
+  const someoneSpeaking = [...speakingUserIds].some((id) => id !== selfId);
 
   const musicRef = useRef<ChannelMusicView | null>(null);
   const positionRef = useRef(localPositionMs);
@@ -657,4 +660,17 @@ export function MusicCard({
       ) : null}
     </section>
   );
+}
+
+/**
+ * Dispatches the shared-track card by who plays it (stage P45): a SoundCloud
+ * track keeps the per-listener widget, while an external track is already one
+ * Opus stream in the voice room and needs no widget or consent.
+ */
+export function MusicCard(props: MusicCardProps) {
+  if (props.channel.music?.provider === "external") {
+    // Remount on a new track so the local mute and the elapsed clock reset.
+    return <ExternalMusicCard key={props.channel.music.url} {...props} />;
+  }
+  return <SoundCloudMusicCard {...props} />;
 }

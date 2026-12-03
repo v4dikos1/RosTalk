@@ -163,6 +163,11 @@ func (s *Supervisor) emitChanges(current map[string]map[string]map[string]Track)
 		previousRoom := s.last[room]
 		for identity, tracks := range participants {
 			userID, kind, ours := ParseIdentity(identity)
+			if kind == KindMusic {
+				// The audio gateway is a media-only bot: the control plane
+				// neither lists it nor tracks its tracks.
+				continue
+			}
 			if !ours {
 				userID, kind = 0, 0
 			}
@@ -217,6 +222,9 @@ func (s *Supervisor) emitChanges(current map[string]map[string]map[string]Track)
 				continue
 			}
 			userID, kind, ours := ParseIdentity(identity)
+			if kind == KindMusic {
+				continue
+			}
 			if !ours {
 				userID, kind = 0, 0
 			}
@@ -238,6 +246,9 @@ func (s *Supervisor) emitChanges(current map[string]map[string]map[string]Track)
 		channelID, _ := ChannelOfRoom(room)
 		for identity := range participants {
 			userID, kind, ours := ParseIdentity(identity)
+			if kind == KindMusic {
+				continue
+			}
 			if !ours {
 				userID, kind = 0, 0
 			}
@@ -266,10 +277,10 @@ func (s *Supervisor) removeWithoutPresence(ctx context.Context, rooms []Room) {
 			continue
 		}
 		for _, participant := range room.Participants {
-			userID, _, ours := ParseIdentity(participant.Identity)
-			if !ours {
-				// Not a RosTalk participant (for example a test agent); the
-				// control plane has no say about it.
+			userID, kind, ours := ParseIdentity(participant.Identity)
+			if !ours || kind == KindMusic {
+				// Not a RosTalk participant (for example a test agent), or the
+				// audio gateway, which belongs to no user and has no presence.
 				continue
 			}
 			key := room.Name + "/" + participant.Identity

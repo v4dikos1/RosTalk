@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	rostalkv1 "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1"
@@ -22,6 +23,8 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/chat"
 	"github.com/v4dikos1/RosTalk/server/internal/media"
 	"github.com/v4dikos1/RosTalk/server/internal/music"
+	"github.com/v4dikos1/RosTalk/server/internal/music/gateway"
+	"github.com/v4dikos1/RosTalk/server/internal/musiccookies"
 	"github.com/v4dikos1/RosTalk/server/internal/nickname"
 	"github.com/v4dikos1/RosTalk/server/internal/perms"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
@@ -78,6 +81,18 @@ type Config struct {
 	// creates an empty service; the server wiring shares one instance with the
 	// hub so ChannelUpdated always carries the current track.
 	Music *music.Service
+	// MusicGateway is the optional external audio gateway. Nil disables the
+	// MUSIC_PROVIDER_EXTERNAL source; the plane in that case only accepts
+	// SoundCloud links.
+	MusicGateway MusicGateway
+	// MusicGatewayMediaURL is the LiveKit signalling URL handed to the gateway,
+	// normally ws://127.0.0.1:<signal port> because the gateway runs next to
+	// the server. Empty disables the external source even when a link is set.
+	MusicGatewayMediaURL string
+	// MusicCookies is the operator's cookie file. The control plane reads it
+	// when an external track starts and sends the contents to the trusted
+	// gateway; clients never see them.
+	MusicCookies *musiccookies.Store
 }
 
 // Plane is the authenticated control-plane request loop.
@@ -108,6 +123,11 @@ type Plane struct {
 	// the hub lock is held.
 	music        *music.Service
 	musicLimiter *music.Limiter
+	MusicCookies *musiccookies.Store
+	// extMusic holds the optional gateway. It is an atomic pointer because the
+	// server wiring creates the plane first (the gateway handler is the plane)
+	// and installs the link before the link starts accepting connections.
+	extMusic atomic.Pointer[externalMusic]
 
 	// mediaMu guards muted, deafened and removals. It is never taken while the
 	// hub lock is held: media calls may block, and the hub must stay
@@ -168,7 +188,7 @@ func New(cfg Config) (*Plane, error) {
 	if musicService == nil {
 		musicService = music.New(music.Config{})
 	}
-	return &Plane{
+	plane := &Plane{
 		store:            cfg.Store,
 		channels:         cfg.Channels,
 		hub:              cfg.Hub,
@@ -188,11 +208,51 @@ func New(cfg Config) (*Plane, error) {
 		chat:             cfg.Chat,
 		music:            musicService,
 		musicLimiter:     music.NewLimiter(music.DefaultRequestLimit, music.DefaultRequestWindow, now),
+		MusicCookies:     cfg.MusicCookies,
 		muted:            make(map[int64]struct{}),
 		deafened:         make(map[int64]struct{}),
 		removals:         make(map[int64]*time.Timer),
 		afkSelfMuted:     make(map[int64]bool),
-	}, nil
+	}
+	plane.SetMusicGateway(cfg.MusicGateway, cfg.MusicGatewayMediaURL)
+	return plane, nil
+}
+
+// MusicGateway is the control plane's view of the external audio gateway. The
+// concrete implementation is music/gateway.Link; tests substitute a fake.
+type MusicGateway interface {
+	Play(gateway.PlayRequest) error
+	Pause(channel uint64, positionMS uint64) error
+	Resume(channel uint64) error
+	Seek(channel uint64, positionMS uint64) error
+	Stop(channel uint64) error
+	Sessions() []uint64
+}
+
+// externalMusic is the optional gateway the plane may command.
+type externalMusic struct {
+	link     MusicGateway
+	mediaURL string
+}
+
+// SetMusicGateway installs or disables the external music source. The wiring
+// calls it once before the link starts accepting connections; a nil link or an
+// empty media URL disables MUSIC_PROVIDER_EXTERNAL.
+func (p *Plane) SetMusicGateway(link MusicGateway, mediaURL string) {
+	if link == nil || mediaURL == "" {
+		p.extMusic.Store(nil)
+		return
+	}
+	p.extMusic.Store(&externalMusic{link: link, mediaURL: mediaURL})
+}
+
+// external returns the installed gateway, or nil when the source is disabled.
+func (p *Plane) external() *externalMusic {
+	value := p.extMusic.Load()
+	if value == nil || value.link == nil || value.mediaURL == "" {
+		return nil
+	}
+	return value
 }
 
 // settingsSnapshot returns the current settings without a race.
@@ -852,7 +912,8 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 		// A screen share that publishes the unfiltered WebView system audio
 		// would carry the widget playback back to its viewers (stage P41).
 		// Refuse the start until the streamer turns that audio off.
-		if p.hub.ChannelHasSystemAudio(channelID) {
+		if req.GetStart().GetProvider() != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL &&
+			p.hub.ChannelHasSystemAudio(channelID) {
 			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
 				"stop the screen-share system audio before starting shared listening")
 			return
@@ -862,27 +923,30 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 				"you may not start shared listening in this channel")
 			return
 		}
-		url := req.GetStart().GetUrl()
-		if queued := req.GetEnqueue(); queued != nil {
+		if req.GetEnqueue() != nil {
 			action = "enqueue"
-			url = queued.GetUrl()
-		}
-		link, parseErr := music.ParseTrackURL(url)
-		if parseErr != nil {
-			if errors.Is(parseErr, music.ErrPrivateURL) {
-				p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
-					"Приватные ссылки не поддерживаются")
+			link, parseErr := music.ParseTrackURL(req.GetEnqueue().GetUrl())
+			if parseErr != nil {
+				p.replyMusicParseError(session, requestID, parseErr)
 				return
 			}
-			p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
-				"paste a full SoundCloud track link; short links, sets and profiles are not supported")
-			return
-		}
-		if action == "enqueue" {
 			err = p.music.Enqueue(channelID, actor, link)
 		} else {
-			start := req.GetStart()
-			err = p.music.StartTrack(channelID, actor, link, start.GetPositionMs(), start.GetSupportsQueue())
+			track, parseErr := p.musicStartTrack(req.GetStart())
+			if parseErr != nil {
+				p.replyMusicParseError(session, requestID, parseErr)
+				return
+			}
+			err = p.music.StartTrack(channelID, actor, track, req.GetStart().GetPositionMs(), req.GetStart().GetSupportsQueue())
+			if err == nil {
+				if beginErr := p.beginExternalTrack(channelID, track, req.GetStart().GetPositionMs()); beginErr != nil {
+					p.logger.Warn("external music could not start",
+						"channel_id", channelID, "user_id", session.UserID(), "error", beginErr)
+					p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_REJECTED,
+						"the external music source could not start the track")
+					return
+				}
+			}
 		}
 	case *rostalkv1.SetChannelMusic_RemoveQueued:
 		action = "removeQueued"
@@ -924,10 +988,221 @@ func (p *Plane) handleSetChannelMusic(session *state.Session, requestID uint64, 
 		return
 	}
 
+	p.forwardMusicAction(channelID, req)
 	p.hub.BroadcastChannelUpdated(channelID)
 	p.logger.Info("shared listening changed",
 		"channel_id", channelID, "user_id", session.UserID(), "action", action)
 	p.replyAck(session, requestID)
+}
+
+// replyMusicParseError maps the closed music link/provider error set to the
+// client contract.
+func (p *Plane) replyMusicParseError(session *state.Session, requestID uint64, parseErr error) {
+	switch {
+	case errors.Is(parseErr, music.ErrPrivateURL):
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"Приватные ссылки не поддерживаются")
+	case errors.Is(parseErr, music.ErrExternalDisabled):
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"external music is not configured on this server")
+	case errors.Is(parseErr, music.ErrUnknownProvider):
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"unknown music provider")
+	default:
+		p.replyError(session, requestID, rostalkv1.ErrorCode_ERROR_CODE_INVALID_REQUEST,
+			"paste a full track link; short links, sets and profiles are not supported")
+	}
+}
+
+// musicStartTrack turns a start request into a validated track. SoundCloud links
+// keep the strict parser of stage P41; an external link only has to be a plain
+// https URL, because the gateway owns the provider rules.
+func (p *Plane) musicStartTrack(start *rostalkv1.MusicStart) (music.Track, error) {
+	switch start.GetProvider() {
+	case rostalkv1.MusicProvider_MUSIC_PROVIDER_UNSPECIFIED,
+		rostalkv1.MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD:
+		link, err := music.ParseTrackURL(start.GetUrl())
+		if err != nil {
+			return music.Track{}, err
+		}
+		return music.Track{Provider: rostalkv1.MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD, URL: link}, nil
+	case rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL:
+		if p.external() == nil {
+			return music.Track{}, music.ErrExternalDisabled
+		}
+		link, err := music.ParseExternalURL(start.GetUrl())
+		if err != nil {
+			return music.Track{}, err
+		}
+		return music.Track{Provider: rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL, URL: link}, nil
+	default:
+		return music.Track{}, music.ErrUnknownProvider
+	}
+}
+
+// beginExternalTrack hands a freshly started track to the gateway. A SoundCloud
+// track also stops a leftover gateway session, so a replacement cannot be heard
+// twice. A failed handover clears the state again and broadcasts the removal.
+func (p *Plane) beginExternalTrack(channelID uint64, track music.Track, positionMS uint64) error {
+	ext := p.external()
+	if ext == nil {
+		return nil
+	}
+	if track.Provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		if err := ext.link.Stop(channelID); err != nil && !errors.Is(err, gateway.ErrUnavailable) {
+			p.logger.Debug("could not stop the gateway for a SoundCloud track",
+				"channel_id", channelID, "error", err)
+		}
+		return nil
+	}
+
+	revision, ok := p.music.Revision(channelID)
+	if !ok {
+		return errors.New("the started track disappeared")
+	}
+	token, err := p.issueMusicToken(channelID)
+	if err != nil {
+		if p.music.Clear(channelID) {
+			p.hub.BroadcastChannelUpdated(channelID)
+		}
+		return err
+	}
+	cookies := ""
+	if p.MusicCookies != nil {
+		cookies = string(p.MusicCookies.Get())
+	}
+	err = ext.link.Play(gateway.PlayRequest{
+		Channel:    channelID,
+		Revision:   revision,
+		URL:        track.URL,
+		PositionMS: positionMS,
+		Room:       media.RoomName(channelID),
+		MediaURL:   ext.mediaURL,
+		Token:      token.Value,
+		Identity:   media.IdentityFor(0, media.KindMusic),
+		Cookies:    cookies,
+	})
+	if err != nil {
+		if p.music.Clear(channelID) {
+			p.hub.BroadcastChannelUpdated(channelID)
+		}
+		return err
+	}
+	return nil
+}
+
+// issueMusicToken mints the room-bound token of the hidden "music" participant.
+func (p *Plane) issueMusicToken(channelID uint64) (media.Token, error) {
+	return p.media.IssueToken(media.TokenRequest{
+		Room:      media.RoomName(channelID),
+		ChannelID: channelID,
+		Kind:      media.KindMusic,
+		TTL:       media.MusicTokenTTL,
+		Grants: media.Grants{
+			CanPublish:     true,
+			PublishSources: []media.Source{media.SourceMicrophone},
+		},
+	})
+}
+
+// forwardMusicAction mirrors a successful control action to the gateway. A
+// transport failure does not fail the request: the gateway watchdog ends the
+// track, and the state machine is already consistent.
+func (p *Plane) forwardMusicAction(channelID uint64, req *rostalkv1.SetChannelMusic) {
+	ext := p.external()
+	if ext == nil {
+		return
+	}
+	var err error
+	switch payload := req.GetAction().(type) {
+	case *rostalkv1.SetChannelMusic_Pause:
+		if p.musicIsExternal(channelID) {
+			err = ext.link.Pause(channelID, payload.Pause.GetPositionMs())
+		}
+	case *rostalkv1.SetChannelMusic_Resume:
+		if p.musicIsExternal(channelID) {
+			err = ext.link.Resume(channelID)
+		}
+	case *rostalkv1.SetChannelMusic_Seek:
+		if p.musicIsExternal(channelID) {
+			err = ext.link.Seek(channelID, payload.Seek.GetPositionMs())
+		}
+	case *rostalkv1.SetChannelMusic_Stop:
+		err = ext.link.Stop(channelID)
+	}
+	if err != nil && !errors.Is(err, gateway.ErrUnavailable) {
+		p.logger.Warn("could not reach the music gateway",
+			"channel_id", channelID, "error", err)
+	}
+}
+
+func (p *Plane) musicIsExternal(channelID uint64) bool {
+	provider, ok := p.music.Provider(channelID)
+	return ok && provider == rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL
+}
+
+// GatewayMetadata records the track details the gateway reported.
+func (p *Plane) GatewayMetadata(channelID, revision uint64, title, author string, durationMS uint64) {
+	if p.music.SetMetadata(channelID, revision, title, author, durationMS) {
+		p.hub.BroadcastChannelUpdated(channelID)
+	}
+}
+
+// GatewayPosition aligns the anchor with the position the gateway is playing.
+// It is intentionally not broadcast: clients advance their own progress from
+// the last state frame, and the next pause, resume or seek carries the
+// corrected position.
+func (p *Plane) GatewayPosition(channelID, revision uint64, positionMS uint64) {
+	p.music.ReportPosition(channelID, revision, positionMS)
+}
+
+// GatewayFinished removes a track the gateway played to its end.
+func (p *Plane) GatewayFinished(channelID, revision uint64) {
+	if p.music.Finish(channelID, revision, music.StopFinished) {
+		p.hub.BroadcastChannelUpdated(channelID)
+		p.logger.Info("shared listening finished", "channel_id", channelID)
+	}
+}
+
+// GatewayFailed removes a track the gateway could not play or whose link broke.
+func (p *Plane) GatewayFailed(channelID, revision uint64, code string) {
+	if p.music.Finish(channelID, revision, music.StopFailed) {
+		p.hub.BroadcastChannelUpdated(channelID)
+		p.logger.Warn("external music failed",
+			"channel_id", channelID, "code", code)
+	}
+}
+
+// RunMusicGatewayReconciler stops gateway sessions whose channel no longer has
+// an external track. The hub clears the music state directly when the starter
+// leaves, moves or the channel is deleted, and it must not call the gateway
+// while holding its own lock; this loop closes that gap within one interval.
+func (p *Plane) RunMusicGatewayReconciler(ctx context.Context, interval time.Duration) {
+	ext := p.external()
+	if ext == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, channelID := range ext.link.Sessions() {
+				if !p.musicIsExternal(channelID) {
+					if err := ext.link.Stop(channelID); err != nil &&
+						!errors.Is(err, gateway.ErrUnavailable) {
+						p.logger.Debug("could not stop an orphaned gateway session",
+							"channel_id", channelID, "error", err)
+					}
+				}
+			}
+		}
+	}
 }
 
 // stopReason maps the wire reason to the state machine. An unset or unknown

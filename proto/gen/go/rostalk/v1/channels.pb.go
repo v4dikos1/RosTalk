@@ -415,8 +415,11 @@ func (x *SetWatching) GetStreamerIds() []uint64 {
 }
 
 // SetChannelMusic changes the shared track of the caller's voice channel
-// (stage P41). Every listener plays the track in its own SoundCloud widget;
-// the server only synchronises the link, the state and the position.
+// (stage P41). With MUSIC_PROVIDER_SOUNDCLOUD every listener plays the track in
+// its own SoundCloud widget and the server only synchronises the link, the
+// state and the position. With MUSIC_PROVIDER_EXTERNAL the server asks a local
+// audio gateway to publish one track into the channel's media room; the
+// gateway reports its title, author, position and end.
 //
 // The caller must be in a voice channel that is not the idle channel, and the
 // server checks permissions on every action. The reply is an Ack; everyone who
@@ -684,13 +687,18 @@ func (x *MusicRemoveQueued) GetEntryId() uint64 {
 // MusicStart starts a track in the caller's voice channel.
 type MusicStart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// SoundCloud track link, https://soundcloud.com/<user>/<track>. on.soundcloud.com
-	// short links, sets, profiles and non-SoundCloud hosts are rejected.
+	// Track link. With MUSIC_PROVIDER_SOUNDCLOUD (the default) it must be
+	// https://soundcloud.com/<user>/<track>; on.soundcloud.com short links, sets,
+	// profiles and non-SoundCloud hosts are rejected. With
+	// MUSIC_PROVIDER_EXTERNAL the server checks only that it is a plain https
+	// link; the external gateway decides whether it can play it.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// Initial position in milliseconds, normally 0.
 	PositionMs uint64 `protobuf:"varint,2,opt,name=position_ms,json=positionMs,proto3" json:"position_ms,omitempty"`
 	// The initiating client sends a track id with its playback reports.
 	SupportsQueue bool `protobuf:"varint,3,opt,name=supports_queue,json=supportsQueue,proto3" json:"supports_queue,omitempty"`
+	// Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD.
+	Provider      MusicProvider `protobuf:"varint,4,opt,name=provider,proto3,enum=rostalk.v1.MusicProvider" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -744,6 +752,13 @@ func (x *MusicStart) GetSupportsQueue() bool {
 		return x.SupportsQueue
 	}
 	return false
+}
+
+func (x *MusicStart) GetProvider() MusicProvider {
+	if x != nil {
+		return x.Provider
+	}
+	return MusicProvider_MUSIC_PROVIDER_UNSPECIFIED
 }
 
 // MusicPause pauses the current track.
@@ -1123,7 +1138,7 @@ var File_rostalk_v1_channels_proto protoreflect.FileDescriptor
 const file_rostalk_v1_channels_proto_rawDesc = "" +
 	"\n" +
 	"\x19rostalk/v1/channels.proto\x12\n" +
-	"rostalk.v1\"H\n" +
+	"rostalk.v1\x1a\x16rostalk/v1/state.proto\"H\n" +
 	"\vJoinChannel\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\x01 \x01(\x04R\tchannelId\x12\x1a\n" +
@@ -1153,13 +1168,14 @@ const file_rostalk_v1_channels_proto_rawDesc = "" +
 	"\fMusicEnqueue\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\".\n" +
 	"\x11MusicRemoveQueued\x12\x19\n" +
-	"\bentry_id\x18\x01 \x01(\x04R\aentryId\"f\n" +
+	"\bentry_id\x18\x01 \x01(\x04R\aentryId\"\x9d\x01\n" +
 	"\n" +
 	"MusicStart\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1f\n" +
 	"\vposition_ms\x18\x02 \x01(\x04R\n" +
 	"positionMs\x12%\n" +
-	"\x0esupports_queue\x18\x03 \x01(\bR\rsupportsQueue\"-\n" +
+	"\x0esupports_queue\x18\x03 \x01(\bR\rsupportsQueue\x125\n" +
+	"\bprovider\x18\x04 \x01(\x0e2\x19.rostalk.v1.MusicProviderR\bprovider\"-\n" +
 	"\n" +
 	"MusicPause\x12\x1f\n" +
 	"\vposition_ms\x18\x01 \x01(\x04R\n" +
@@ -1230,6 +1246,7 @@ var file_rostalk_v1_channels_proto_goTypes = []any{
 	(*MusicStop)(nil),               // 14: rostalk.v1.MusicStop
 	(*RequestMediaCredentials)(nil), // 15: rostalk.v1.RequestMediaCredentials
 	(*MediaCredentials)(nil),        // 16: rostalk.v1.MediaCredentials
+	(MusicProvider)(0),              // 17: rostalk.v1.MusicProvider
 }
 var file_rostalk_v1_channels_proto_depIdxs = []int32{
 	10, // 0: rostalk.v1.SetChannelMusic.start:type_name -> rostalk.v1.MusicStart
@@ -1239,14 +1256,15 @@ var file_rostalk_v1_channels_proto_depIdxs = []int32{
 	14, // 4: rostalk.v1.SetChannelMusic.stop:type_name -> rostalk.v1.MusicStop
 	8,  // 5: rostalk.v1.SetChannelMusic.enqueue:type_name -> rostalk.v1.MusicEnqueue
 	9,  // 6: rostalk.v1.SetChannelMusic.remove_queued:type_name -> rostalk.v1.MusicRemoveQueued
-	0,  // 7: rostalk.v1.MusicStop.reason:type_name -> rostalk.v1.MusicStopReason
-	1,  // 8: rostalk.v1.RequestMediaCredentials.kind:type_name -> rostalk.v1.MediaKind
-	1,  // 9: rostalk.v1.MediaCredentials.kind:type_name -> rostalk.v1.MediaKind
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	17, // 7: rostalk.v1.MusicStart.provider:type_name -> rostalk.v1.MusicProvider
+	0,  // 8: rostalk.v1.MusicStop.reason:type_name -> rostalk.v1.MusicStopReason
+	1,  // 9: rostalk.v1.RequestMediaCredentials.kind:type_name -> rostalk.v1.MediaKind
+	1,  // 10: rostalk.v1.MediaCredentials.kind:type_name -> rostalk.v1.MediaKind
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_channels_proto_init() }
@@ -1254,6 +1272,7 @@ func file_rostalk_v1_channels_proto_init() {
 	if File_rostalk_v1_channels_proto != nil {
 		return
 	}
+	file_rostalk_v1_state_proto_init()
 	file_rostalk_v1_channels_proto_msgTypes[3].OneofWrappers = []any{}
 	file_rostalk_v1_channels_proto_msgTypes[5].OneofWrappers = []any{
 		(*SetChannelMusic_Start)(nil),

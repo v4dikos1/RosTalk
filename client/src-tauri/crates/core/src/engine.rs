@@ -939,7 +939,7 @@ impl CoreHandle {
                 if url.is_empty() {
                     return Err(CoreError::new(
                         CoreErrorCode::InvalidRequest,
-                        "a SoundCloud track link is required",
+                        "a track link is required",
                     ));
                 }
                 if request.action == ChannelMusicAction::Enqueue {
@@ -949,6 +949,7 @@ impl CoreHandle {
                         url,
                         position_ms: request.position_ms,
                         supports_queue: true,
+                        provider: crate::model::music_provider_proto(request.provider) as i32,
                     })
                 }
             }

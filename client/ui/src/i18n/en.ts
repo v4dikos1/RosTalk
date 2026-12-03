@@ -821,6 +821,7 @@ export const en: typeof ru = {
       tokens: "API tokens",
       gif: "GIF",
       newYear: "New Year tree",
+      musicCookies: "External music",
     },
     ornaments: {
       filter: "Find an ornament",
@@ -1057,6 +1058,28 @@ export const en: typeof ru = {
         invalidKey: "That key does not fit: use 8 to 512 visible ASCII characters.",
         managedByEnvironment:
           "The environment variable sets the key. Change it and restart the server.",
+      },
+    },
+    musicCookies: {
+      title: "External music",
+      hint: "A cookies.txt file from the account of an external music source. Uploaded once and kept on the server.",
+      configured: "Cookies are uploaded: the source plays as this account for every participant.",
+      empty: "No cookies uploaded. The source may refuse requests without a sign-in.",
+      file: "cookies.txt file",
+      fileHint: "Netscape format. At most 512 KB.",
+      choose: "Choose a file",
+      save: "Save",
+      delete: "Remove cookies",
+      confirm: "Remove the cookies?",
+      help:
+        "Sign in to a dedicated account of the source, export cookies.txt and upload it here. The file is account access: it stays on the server, is never shown after saving and goes only to the local music gateway. Participants do not need their own accounts.",
+      errors: {
+        invalid: "Use a Netscape cookies.txt file.",
+        tooLarge: "The file is larger than 512 KB.",
+        forbidden: "Requires the “Manage server” permission.",
+        unsupported: "This server does not support cookie uploads.",
+        network: "The server did not answer.",
+        unavailable: "Could not read the cookie settings.",
       },
     },
   },
@@ -1343,9 +1366,9 @@ export const en: typeof ru = {
       startFromMessage: "Play in channel",
     },
     dialog: {
-      hint: "Paste a track link. Everyone hears it in their own player; the sound does not travel through the voice channel.",
+      hint: "Paste a track link. SoundCloud plays in each listener's own player; an external link is played by the server inside the voice channel.",
       linkLabel: "Track link",
-      placeholder: "SoundCloud track link",
+      placeholder: "SoundCloud track link or an external address",
     },
     error: {
       shortLink:
@@ -1389,6 +1412,15 @@ export const en: typeof ru = {
     startedBy: "Started by {{name}}",
     startedByUnknown: "a participant",
     widgetTitle: "Music player",
+    pause: "Pause",
+    resume: "Resume",
+    seek: "Seek",
+    external: {
+      untitled: "Untitled",
+      unknownAuthor: "Unknown author",
+      loading: "Loading the track on the server",
+      serverPlayback: "The track plays through the server: everyone in the channel hears it.",
+    },
   },
   controls: {
     mic: "Microphone",

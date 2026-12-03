@@ -36,6 +36,10 @@ const (
 	KindVoice Kind = 1
 	// KindStream is the screen-share participant "<user_id>:stream".
 	KindStream Kind = 2
+	// KindMusic is the audio gateway participant "music". It belongs to no
+	// user: one gateway publishes the shared track of a channel, and the
+	// control plane never puts it in the roster.
+	KindMusic Kind = 3
 )
 
 // Suffix is the part of the participant identity after the colon.
@@ -43,6 +47,8 @@ func (k Kind) Suffix() string {
 	switch k {
 	case KindStream:
 		return "stream"
+	case KindMusic:
+		return "music"
 	default:
 		return "voice"
 	}
@@ -122,6 +128,12 @@ type Token struct {
 // DefaultTokenTTL is the design lifetime of a media token (design 4.7: 60 s).
 // A client that is slow to connect asks for a new one; tokens are not reused.
 const DefaultTokenTTL = 60 * time.Second
+
+// MusicTokenTTL is the lifetime of the gateway token. The gateway joins once
+// per track and has no control-plane session to renew it, so it must outlive a
+// long track and a reconnect; the token is still bound to one room and one
+// non-publishing identity.
+const MusicTokenTTL = 12 * time.Hour
 
 // Track is one published track of a room participant.
 type Track struct {
@@ -244,13 +256,22 @@ func ChannelOfRoom(room string) (uint64, bool) {
 	return id, true
 }
 
-// IdentityFor builds the participant identity of a user.
+// IdentityFor builds the participant identity of a user. The music gateway is
+// the only participant without a user: its identity is the bare "music", so a
+// client can address its volume without inventing a user id.
 func IdentityFor(userID int64, kind Kind) string {
+	if kind == KindMusic {
+		return kind.Suffix()
+	}
 	return strconv.FormatInt(userID, 10) + ":" + kind.Suffix()
 }
 
-// ParseIdentity splits "<user_id>:<voice|stream>".
+// ParseIdentity splits "<user_id>:<voice|stream>" and recognises the music
+// gateway. It never reports a positive user id for the gateway.
 func ParseIdentity(identity string) (int64, Kind, bool) {
+	if identity == KindMusic.Suffix() {
+		return 0, KindMusic, true
+	}
 	idPart, kindPart, ok := strings.Cut(identity, ":")
 	if !ok || idPart == "" {
 		return 0, 0, false
@@ -276,13 +297,18 @@ func (r TokenRequest) Validate() error {
 	if r.ChannelID == 0 {
 		return errors.New("media: token request has no channel id")
 	}
-	if r.UserID <= 0 {
+	if r.Kind == KindMusic {
+		// The gateway belongs to no user: it is one bot per room.
+		if r.UserID != 0 {
+			return errors.New("media: the music gateway has no user id")
+		}
+	} else if r.UserID <= 0 {
 		return errors.New("media: token request has no user id")
 	}
 	if r.Room != RoomName(r.ChannelID) {
 		return fmt.Errorf("media: room %q does not belong to channel %d", r.Room, r.ChannelID)
 	}
-	if r.Kind != KindVoice && r.Kind != KindStream {
+	if r.Kind != KindVoice && r.Kind != KindStream && r.Kind != KindMusic {
 		return fmt.Errorf("media: unknown participant kind %d", r.Kind)
 	}
 	for _, source := range r.Grants.PublishSources {

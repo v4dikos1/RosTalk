@@ -77,6 +77,10 @@ describe("StreamStartDialog", () => {
               paused: false,
               positionMs: 0,
               revision: 1,
+              provider: "soundcloud",
+              title: "",
+              author: "",
+              durationMs: 0,
             },
           }
         : channel,

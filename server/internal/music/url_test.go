@@ -115,6 +115,38 @@ func TestParseTrackURLRejectsPrivateLinks(t *testing.T) {
 	}
 }
 
+func TestParseExternalURL(t *testing.T) {
+	valid := []string{
+		"https://example.test/track",
+		"https://media.example.test:8443/watch?v=1",
+		"  https://example.co.uk/track  ",
+	}
+	for _, raw := range valid {
+		if _, err := ParseExternalURL(raw); err != nil {
+			t.Fatalf("ParseExternalURL(%q) = %v", raw, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"http://example.test/track",
+		"https://127.0.0.1/track",
+		"https://[::1]/track",
+		"https://localhost/track",
+		"https://intranet/track",
+		"https://printer.local/track",
+		"https://user:pass@example.test/track",
+		"https://example.test\\@evil.test/track",
+		"javascript:alert(1)",
+		"https://example.test/track\x00",
+	}
+	for _, raw := range invalid {
+		if got, err := ParseExternalURL(raw); err == nil {
+			t.Fatalf("ParseExternalURL(%q) = %q, want an error", raw, got)
+		}
+	}
+}
+
 func TestParseTrackURLErrorsDoNotEchoInput(t *testing.T) {
 	raw := "https://soundcloud.com.evil.tld/secret-artist/secret-track"
 	_, err := ParseTrackURL(raw)

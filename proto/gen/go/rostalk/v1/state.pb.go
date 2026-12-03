@@ -84,6 +84,61 @@ func (LoginMode) EnumDescriptor() ([]byte, []int) {
 	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{0}
 }
 
+// MusicProvider selects who plays the shared track of a voice channel.
+type MusicProvider int32
+
+const (
+	// Not set; clients and servers must treat it as MUSIC_PROVIDER_SOUNDCLOUD.
+	MusicProvider_MUSIC_PROVIDER_UNSPECIFIED MusicProvider = 0
+	// Every listener plays the track in its own SoundCloud widget; the server
+	// only synchronises the link and the position.
+	MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD MusicProvider = 1
+	// An external audio gateway on the server publishes one Opus track into the
+	// channel's media room; every listener hears that single stream.
+	MusicProvider_MUSIC_PROVIDER_EXTERNAL MusicProvider = 2
+)
+
+// Enum value maps for MusicProvider.
+var (
+	MusicProvider_name = map[int32]string{
+		0: "MUSIC_PROVIDER_UNSPECIFIED",
+		1: "MUSIC_PROVIDER_SOUNDCLOUD",
+		2: "MUSIC_PROVIDER_EXTERNAL",
+	}
+	MusicProvider_value = map[string]int32{
+		"MUSIC_PROVIDER_UNSPECIFIED": 0,
+		"MUSIC_PROVIDER_SOUNDCLOUD":  1,
+		"MUSIC_PROVIDER_EXTERNAL":    2,
+	}
+)
+
+func (x MusicProvider) Enum() *MusicProvider {
+	p := new(MusicProvider)
+	*p = x
+	return p
+}
+
+func (x MusicProvider) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MusicProvider) Descriptor() protoreflect.EnumDescriptor {
+	return file_rostalk_v1_state_proto_enumTypes[1].Descriptor()
+}
+
+func (MusicProvider) Type() protoreflect.EnumType {
+	return &file_rostalk_v1_state_proto_enumTypes[1]
+}
+
+func (x MusicProvider) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MusicProvider.Descriptor instead.
+func (MusicProvider) EnumDescriptor() ([]byte, []int) {
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{1}
+}
+
 // ChannelKind distinguishes voice rooms from text channels.
 type ChannelKind int32
 
@@ -121,11 +176,11 @@ func (x ChannelKind) String() string {
 }
 
 func (ChannelKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_rostalk_v1_state_proto_enumTypes[1].Descriptor()
+	return file_rostalk_v1_state_proto_enumTypes[2].Descriptor()
 }
 
 func (ChannelKind) Type() protoreflect.EnumType {
-	return &file_rostalk_v1_state_proto_enumTypes[1]
+	return &file_rostalk_v1_state_proto_enumTypes[2]
 }
 
 func (x ChannelKind) Number() protoreflect.EnumNumber {
@@ -134,7 +189,7 @@ func (x ChannelKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChannelKind.Descriptor instead.
 func (ChannelKind) EnumDescriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{1}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{2}
 }
 
 // VoiceProfile is the per-channel Opus/APM preset (design 5.2).
@@ -178,11 +233,11 @@ func (x VoiceProfile) String() string {
 }
 
 func (VoiceProfile) Descriptor() protoreflect.EnumDescriptor {
-	return file_rostalk_v1_state_proto_enumTypes[2].Descriptor()
+	return file_rostalk_v1_state_proto_enumTypes[3].Descriptor()
 }
 
 func (VoiceProfile) Type() protoreflect.EnumType {
-	return &file_rostalk_v1_state_proto_enumTypes[2]
+	return &file_rostalk_v1_state_proto_enumTypes[3]
 }
 
 func (x VoiceProfile) Number() protoreflect.EnumNumber {
@@ -191,7 +246,7 @@ func (x VoiceProfile) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use VoiceProfile.Descriptor instead.
 func (VoiceProfile) EnumDescriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{2}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{3}
 }
 
 // Permission enumerates every right the server checks. Numeric values are part
@@ -326,11 +381,11 @@ func (x Permission) String() string {
 }
 
 func (Permission) Descriptor() protoreflect.EnumDescriptor {
-	return file_rostalk_v1_state_proto_enumTypes[3].Descriptor()
+	return file_rostalk_v1_state_proto_enumTypes[4].Descriptor()
 }
 
 func (Permission) Type() protoreflect.EnumType {
-	return &file_rostalk_v1_state_proto_enumTypes[3]
+	return &file_rostalk_v1_state_proto_enumTypes[4]
 }
 
 func (x Permission) Number() protoreflect.EnumNumber {
@@ -339,7 +394,7 @@ func (x Permission) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Permission.Descriptor instead.
 func (Permission) EnumDescriptor() ([]byte, []int) {
-	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{3}
+	return file_rostalk_v1_state_proto_rawDescGZIP(), []int{4}
 }
 
 // ServerSnapshot is the complete client-visible state of the server.
@@ -879,7 +934,9 @@ func (x *Channel) GetMusic() *ChannelMusic {
 // ChannelMusic is the shared track of one voice channel (stage P41).
 type ChannelMusic struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Canonical SoundCloud track link, https://soundcloud.com/<user>/<track>.
+	// Track link. For MUSIC_PROVIDER_SOUNDCLOUD it is the canonical
+	// https://soundcloud.com/<user>/<track> link; for MUSIC_PROVIDER_EXTERNAL it
+	// is the link the starter pasted, which the external gateway resolves itself.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	// User id of the participant who started the track. It may stop the track
 	// and report FINISHED or FAILED; a moderator may also stop or replace it.
@@ -894,8 +951,19 @@ type ChannelMusic struct {
 	// ignores any Channel.music with a revision not newer than the one it holds.
 	Revision uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	// Stable across seeks, pause and queue edits. Zero on older servers.
-	TrackId       uint64              `protobuf:"varint,6,opt,name=track_id,json=trackId,proto3" json:"track_id,omitempty"`
-	Queue         []*QueuedMusicTrack `protobuf:"bytes,7,rep,name=queue,proto3" json:"queue,omitempty"`
+	TrackId uint64              `protobuf:"varint,6,opt,name=track_id,json=trackId,proto3" json:"track_id,omitempty"`
+	Queue   []*QueuedMusicTrack `protobuf:"bytes,7,rep,name=queue,proto3" json:"queue,omitempty"`
+	// Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD for
+	// compatibility with servers that predate external sources.
+	Provider MusicProvider `protobuf:"varint,8,opt,name=provider,proto3,enum=rostalk.v1.MusicProvider" json:"provider,omitempty"`
+	// Track title reported by the external gateway. Empty for SoundCloud, where
+	// the widget provides the attribution.
+	Title string `protobuf:"bytes,9,opt,name=title,proto3" json:"title,omitempty"`
+	// Track author reported by the external gateway. Empty for SoundCloud.
+	Author string `protobuf:"bytes,10,opt,name=author,proto3" json:"author,omitempty"`
+	// Track duration in milliseconds reported by the external gateway. Zero when
+	// unknown; the position still advances from the server anchor.
+	DurationMs    uint64 `protobuf:"varint,11,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -977,6 +1045,34 @@ func (x *ChannelMusic) GetQueue() []*QueuedMusicTrack {
 		return x.Queue
 	}
 	return nil
+}
+
+func (x *ChannelMusic) GetProvider() MusicProvider {
+	if x != nil {
+		return x.Provider
+	}
+	return MusicProvider_MUSIC_PROVIDER_UNSPECIFIED
+}
+
+func (x *ChannelMusic) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ChannelMusic) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *ChannelMusic) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
 }
 
 type QueuedMusicTrack struct {
@@ -1579,7 +1675,7 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"\n" +
 	"user_count\x18\v \x01(\rR\tuserCount\x12\x10\n" +
 	"\x03afk\x18\f \x01(\bR\x03afk\x12.\n" +
-	"\x05music\x18\r \x01(\v2\x18.rostalk.v1.ChannelMusicR\x05music\"\xe3\x01\n" +
+	"\x05music\x18\r \x01(\v2\x18.rostalk.v1.ChannelMusicR\x05music\"\xe9\x02\n" +
 	"\fChannelMusic\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1d\n" +
 	"\n" +
@@ -1589,7 +1685,13 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"positionMs\x12\x1a\n" +
 	"\brevision\x18\x05 \x01(\x04R\brevision\x12\x19\n" +
 	"\btrack_id\x18\x06 \x01(\x04R\atrackId\x122\n" +
-	"\x05queue\x18\a \x03(\v2\x1c.rostalk.v1.QueuedMusicTrackR\x05queue\"O\n" +
+	"\x05queue\x18\a \x03(\v2\x1c.rostalk.v1.QueuedMusicTrackR\x05queue\x125\n" +
+	"\bprovider\x18\b \x01(\x0e2\x19.rostalk.v1.MusicProviderR\bprovider\x12\x14\n" +
+	"\x05title\x18\t \x01(\tR\x05title\x12\x16\n" +
+	"\x06author\x18\n" +
+	" \x01(\tR\x06author\x12\x1f\n" +
+	"\vduration_ms\x18\v \x01(\x04R\n" +
+	"durationMs\"O\n" +
 	"\x10QueuedMusicTrack\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x19\n" +
@@ -1638,7 +1740,11 @@ const file_rostalk_v1_state_proto_rawDesc = "" +
 	"\x16LOGIN_MODE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11LOGIN_MODE_INVITE\x10\x01\x12\x17\n" +
 	"\x13LOGIN_MODE_PASSWORD\x10\x02\x12\x13\n" +
-	"\x0fLOGIN_MODE_OPEN\x10\x03*Z\n" +
+	"\x0fLOGIN_MODE_OPEN\x10\x03*k\n" +
+	"\rMusicProvider\x12\x1e\n" +
+	"\x1aMUSIC_PROVIDER_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19MUSIC_PROVIDER_SOUNDCLOUD\x10\x01\x12\x1b\n" +
+	"\x17MUSIC_PROVIDER_EXTERNAL\x10\x02*Z\n" +
 	"\vChannelKind\x12\x1c\n" +
 	"\x18CHANNEL_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12CHANNEL_KIND_VOICE\x10\x01\x12\x15\n" +
@@ -1689,51 +1795,53 @@ func file_rostalk_v1_state_proto_rawDescGZIP() []byte {
 	return file_rostalk_v1_state_proto_rawDescData
 }
 
-var file_rostalk_v1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_rostalk_v1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_rostalk_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_rostalk_v1_state_proto_goTypes = []any{
 	(LoginMode)(0),             // 0: rostalk.v1.LoginMode
-	(ChannelKind)(0),           // 1: rostalk.v1.ChannelKind
-	(VoiceProfile)(0),          // 2: rostalk.v1.VoiceProfile
-	(Permission)(0),            // 3: rostalk.v1.Permission
-	(*ServerSnapshot)(nil),     // 4: rostalk.v1.ServerSnapshot
-	(*ServerInfo)(nil),         // 5: rostalk.v1.ServerInfo
-	(*Role)(nil),               // 6: rostalk.v1.Role
-	(*Channel)(nil),            // 7: rostalk.v1.Channel
-	(*ChannelMusic)(nil),       // 8: rostalk.v1.ChannelMusic
-	(*QueuedMusicTrack)(nil),   // 9: rostalk.v1.QueuedMusicTrack
-	(*User)(nil),               // 10: rostalk.v1.User
-	(*Member)(nil),             // 11: rostalk.v1.Member
-	(*VoiceState)(nil),         // 12: rostalk.v1.VoiceState
-	(*PermissionSet)(nil),      // 13: rostalk.v1.PermissionSet
-	(*ChannelPermissions)(nil), // 14: rostalk.v1.ChannelPermissions
-	(*MyPermissions)(nil),      // 15: rostalk.v1.MyPermissions
-	(*UnreadState)(nil),        // 16: rostalk.v1.UnreadState
+	(MusicProvider)(0),         // 1: rostalk.v1.MusicProvider
+	(ChannelKind)(0),           // 2: rostalk.v1.ChannelKind
+	(VoiceProfile)(0),          // 3: rostalk.v1.VoiceProfile
+	(Permission)(0),            // 4: rostalk.v1.Permission
+	(*ServerSnapshot)(nil),     // 5: rostalk.v1.ServerSnapshot
+	(*ServerInfo)(nil),         // 6: rostalk.v1.ServerInfo
+	(*Role)(nil),               // 7: rostalk.v1.Role
+	(*Channel)(nil),            // 8: rostalk.v1.Channel
+	(*ChannelMusic)(nil),       // 9: rostalk.v1.ChannelMusic
+	(*QueuedMusicTrack)(nil),   // 10: rostalk.v1.QueuedMusicTrack
+	(*User)(nil),               // 11: rostalk.v1.User
+	(*Member)(nil),             // 12: rostalk.v1.Member
+	(*VoiceState)(nil),         // 13: rostalk.v1.VoiceState
+	(*PermissionSet)(nil),      // 14: rostalk.v1.PermissionSet
+	(*ChannelPermissions)(nil), // 15: rostalk.v1.ChannelPermissions
+	(*MyPermissions)(nil),      // 16: rostalk.v1.MyPermissions
+	(*UnreadState)(nil),        // 17: rostalk.v1.UnreadState
 }
 var file_rostalk_v1_state_proto_depIdxs = []int32{
-	5,  // 0: rostalk.v1.ServerSnapshot.server:type_name -> rostalk.v1.ServerInfo
-	6,  // 1: rostalk.v1.ServerSnapshot.roles:type_name -> rostalk.v1.Role
-	7,  // 2: rostalk.v1.ServerSnapshot.channels:type_name -> rostalk.v1.Channel
-	10, // 3: rostalk.v1.ServerSnapshot.users:type_name -> rostalk.v1.User
-	15, // 4: rostalk.v1.ServerSnapshot.permissions:type_name -> rostalk.v1.MyPermissions
-	16, // 5: rostalk.v1.ServerSnapshot.unread:type_name -> rostalk.v1.UnreadState
-	11, // 6: rostalk.v1.ServerSnapshot.members:type_name -> rostalk.v1.Member
+	6,  // 0: rostalk.v1.ServerSnapshot.server:type_name -> rostalk.v1.ServerInfo
+	7,  // 1: rostalk.v1.ServerSnapshot.roles:type_name -> rostalk.v1.Role
+	8,  // 2: rostalk.v1.ServerSnapshot.channels:type_name -> rostalk.v1.Channel
+	11, // 3: rostalk.v1.ServerSnapshot.users:type_name -> rostalk.v1.User
+	16, // 4: rostalk.v1.ServerSnapshot.permissions:type_name -> rostalk.v1.MyPermissions
+	17, // 5: rostalk.v1.ServerSnapshot.unread:type_name -> rostalk.v1.UnreadState
+	12, // 6: rostalk.v1.ServerSnapshot.members:type_name -> rostalk.v1.Member
 	0,  // 7: rostalk.v1.ServerInfo.login_mode:type_name -> rostalk.v1.LoginMode
-	13, // 8: rostalk.v1.Role.permissions:type_name -> rostalk.v1.PermissionSet
-	1,  // 9: rostalk.v1.Channel.kind:type_name -> rostalk.v1.ChannelKind
-	2,  // 10: rostalk.v1.Channel.voice_profile:type_name -> rostalk.v1.VoiceProfile
-	8,  // 11: rostalk.v1.Channel.music:type_name -> rostalk.v1.ChannelMusic
-	9,  // 12: rostalk.v1.ChannelMusic.queue:type_name -> rostalk.v1.QueuedMusicTrack
-	12, // 13: rostalk.v1.User.voice_state:type_name -> rostalk.v1.VoiceState
-	3,  // 14: rostalk.v1.PermissionSet.permissions:type_name -> rostalk.v1.Permission
-	13, // 15: rostalk.v1.ChannelPermissions.effective:type_name -> rostalk.v1.PermissionSet
-	13, // 16: rostalk.v1.MyPermissions.server:type_name -> rostalk.v1.PermissionSet
-	14, // 17: rostalk.v1.MyPermissions.channels:type_name -> rostalk.v1.ChannelPermissions
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	14, // 8: rostalk.v1.Role.permissions:type_name -> rostalk.v1.PermissionSet
+	2,  // 9: rostalk.v1.Channel.kind:type_name -> rostalk.v1.ChannelKind
+	3,  // 10: rostalk.v1.Channel.voice_profile:type_name -> rostalk.v1.VoiceProfile
+	9,  // 11: rostalk.v1.Channel.music:type_name -> rostalk.v1.ChannelMusic
+	10, // 12: rostalk.v1.ChannelMusic.queue:type_name -> rostalk.v1.QueuedMusicTrack
+	1,  // 13: rostalk.v1.ChannelMusic.provider:type_name -> rostalk.v1.MusicProvider
+	13, // 14: rostalk.v1.User.voice_state:type_name -> rostalk.v1.VoiceState
+	4,  // 15: rostalk.v1.PermissionSet.permissions:type_name -> rostalk.v1.Permission
+	14, // 16: rostalk.v1.ChannelPermissions.effective:type_name -> rostalk.v1.PermissionSet
+	14, // 17: rostalk.v1.MyPermissions.server:type_name -> rostalk.v1.PermissionSet
+	15, // 18: rostalk.v1.MyPermissions.channels:type_name -> rostalk.v1.ChannelPermissions
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_rostalk_v1_state_proto_init() }
@@ -1747,7 +1855,7 @@ func file_rostalk_v1_state_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rostalk_v1_state_proto_rawDesc), len(file_rostalk_v1_state_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,

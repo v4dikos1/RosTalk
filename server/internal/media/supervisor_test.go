@@ -284,6 +284,18 @@ func TestSupervisorIgnoresForeignParticipants(t *testing.T) {
 	}
 }
 
+func TestSupervisorKeepsTheMusicGateway(t *testing.T) {
+	fixture := newSupervisorFixture(t)
+	room := RoomName(7)
+	fixture.backend.setRooms(Room{Name: room, Participants: []Participant{{Identity: "music"}}})
+	fixture.supervisor.Reconcile(context.Background())
+	fixture.advance(time.Minute)
+	fixture.supervisor.Reconcile(context.Background())
+	if removed := fixture.backend.removedParticipants(); len(removed) != 0 {
+		t.Fatalf("the music gateway was removed: %v", removed)
+	}
+}
+
 func TestSupervisorClosesEmptyRooms(t *testing.T) {
 	fixture := newSupervisorFixture(t)
 	room := RoomName(5)

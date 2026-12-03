@@ -1058,6 +1058,10 @@ export const fixtureCoreApi: CoreApi = {
           revision,
           trackId: revision,
           queue: current?.queue ?? [],
+          provider: request.provider ?? "soundcloud",
+          title: "",
+          author: "",
+          durationMs: 0,
         };
         break;
       case "enqueue":

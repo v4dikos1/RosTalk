@@ -73,3 +73,4 @@ ADR — журнал на момент решения. В них встреча�
 | [0058](0058-soundcloud-queue.md) | Очередь SoundCloud | предложено |
 | [0059](0059-soundcloud-search-and-widget-proxy.md) | Поиск SoundCloud и прокси виджета | предложено |
 | [0060](0060-new-year-server-catalog.md) | Серверный каталог игрушек | предложено |
+| [0061](0061-external-music-gateway.md) | Внешний музыкальный шлюз: провайдер, участник `music`, loopback-контракт | предложено |

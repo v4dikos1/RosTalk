@@ -9,7 +9,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { ChannelView } from "@/core/api";
+import type { ChannelView, MusicProviderView } from "@/core/api";
 import { coreApi } from "@/core";
 import {
   parseSoundCloudUrl,
@@ -30,6 +30,20 @@ export interface MusicStartDialogProps {
 
 /** The heads-up about IP and speakers is shown once per installation. */
 const MUSIC_NOTICE_KEY = "rostalk.music.noticeSeen";
+
+/**
+ * A plain https link is offered to the external gateway. The server decides
+ * whether such a source is configured; the dialog only avoids sending an
+ * obvious typo to SoundCloud validation.
+ */
+function isExternalCandidate(raw: string): boolean {
+  try {
+    const link = new URL(raw.trim());
+    return link.protocol === "https:" && link.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 function errorKey(error: SoundCloudError): string {
   switch (error) {
@@ -103,6 +117,9 @@ function MusicStartFields({
       return null;
     }
     const parsed = parseSoundCloudUrl(initial);
+    if (!parsed.ok && parsed.error === "notSoundCloud" && isExternalCandidate(initial)) {
+      return null;
+    }
     return parsed.ok ? null : parsed.error;
   });
   const [busy, setBusy] = useState(false);
@@ -137,8 +154,13 @@ function MusicStartFields({
   const unfilteredShare = (state?.users ?? []).find(
     (user) => user.channelId === channel.id && user.streamSystemAudio,
   );
-  const canStart = canReplace && unfilteredShare === undefined;
-  const canEnqueue = supportsQueue && unfilteredShare === undefined;
+  const externalCandidate = isExternalCandidate(url);
+  const canStart =
+    canReplace && (externalCandidate || unfilteredShare === undefined);
+  // The shared queue holds SoundCloud links: the server resolves an external
+  // link through the gateway only when it starts the track itself.
+  const canEnqueue =
+    supportsQueue && !externalCandidate && unfilteredShare === undefined;
   const currentStarter =
     state?.users.find((user) => user.id === music?.startedBy) ??
     state?.members.find((member) => member.id === music?.startedBy) ??
@@ -150,14 +172,26 @@ function MusicStartFields({
       return;
     }
     const parsed = parseSoundCloudUrl(url);
-    if (!parsed.ok) {
+    let provider: MusicProviderView = "soundcloud";
+    let link = "";
+    if (parsed.ok) {
+      link = parsed.url;
+    } else if (parsed.error === "notSoundCloud" && externalCandidate) {
+      provider = "external";
+      link = url.trim();
+    } else {
       setError(parsed.error);
       return;
     }
     setError(null);
     setBusy(true);
     void runCoreAction(
-      () => coreApi.setChannelMusic({ action, url: parsed.url }),
+      () =>
+        coreApi.setChannelMusic(
+          action === "enqueue"
+            ? { action, url: link }
+            : { action: "start", url: link, provider },
+        ),
       t(`music.action.${action}`),
     ).then((ok) => {
       setBusy(false);
@@ -166,13 +200,16 @@ function MusicStartFields({
           setUrl("");
           return;
         }
-        // Starting a track is the moment this installation agrees to load the
-        // external widget; later listeners on the same install inherit it.
-        const settings = useSettingsStore.getState().settings;
-        if (settings) {
-          void useSettingsStore.getState().updateVoice({
-            music: { ...settings.voice.music, listenerConsent: "accepted" },
-          });
+        // Starting a SoundCloud track is the moment this installation agrees
+        // to load the external widget; later listeners inherit it. An external
+        // gateway track needs no widget and no consent.
+        if (provider === "soundcloud") {
+          const settings = useSettingsStore.getState().settings;
+          if (settings) {
+            void useSettingsStore.getState().updateVoice({
+              music: { ...settings.voice.music, listenerConsent: "accepted" },
+            });
+          }
         }
         onOpenChange(false);
       }

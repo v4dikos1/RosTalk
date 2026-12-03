@@ -37,9 +37,12 @@ export type ChannelKindView = "voice" | "text";
 /** Per-channel Opus/APM preset. */
 export type VoiceProfileView = "voice" | "voiceHq" | "music";
 
-/** Shared SoundCloud track of one voice channel (stage P41). */
+/** Who plays the shared track (stage P45). */
+export type MusicProviderView = "soundcloud" | "external";
+
+/** Shared track of one voice channel (stages P41 and P45). */
 export interface ChannelMusicView {
-  /** Canonical `https://soundcloud.com/<user>/<track>` link. */
+  /** Canonical SoundCloud link or the link the starter pasted. */
   url: string;
   /** User id of the participant who started the track. */
   startedBy: number;
@@ -53,6 +56,14 @@ export interface ChannelMusicView {
   revision: number;
   trackId?: number;
   queue?: QueuedMusicTrack[];
+  /** SoundCloud keeps the per-listener widget; external is one server stream. */
+  provider: MusicProviderView;
+  /** Title reported by the external gateway; empty for SoundCloud. */
+  title: string;
+  /** Author reported by the external gateway; empty for SoundCloud. */
+  author: string;
+  /** Duration reported by the external gateway; zero for SoundCloud. */
+  durationMs: number;
 }
 
 export interface QueuedMusicTrack {
@@ -79,6 +90,8 @@ export interface ChannelMusicRequest {
   reason?: MusicStopReason;
   trackId?: number;
   entryId?: number;
+  /** Defaults to `soundcloud`; `external` needs a configured server gateway. */
+  provider?: MusicProviderView;
 }
 
 /** Failure categories of the core itself. */

@@ -34,6 +34,10 @@ func TestIdentityForAndParse(t *testing.T) {
 	if stream != "42:stream" {
 		t.Fatalf("stream identity = %q", stream)
 	}
+	music := IdentityFor(0, KindMusic)
+	if music != "music" {
+		t.Fatalf("music identity = %q", music)
+	}
 
 	userID, kind, ok := ParseIdentity(voice)
 	if !ok || userID != 42 || kind != KindVoice {
@@ -43,8 +47,12 @@ func TestIdentityForAndParse(t *testing.T) {
 	if !ok || userID != 42 || kind != KindStream {
 		t.Fatalf("ParseIdentity(%q) = %d, %v, %v", stream, userID, kind, ok)
 	}
+	userID, kind, ok = ParseIdentity(music)
+	if !ok || userID != 0 || kind != KindMusic {
+		t.Fatalf("ParseIdentity(%q) = %d, %v, %v", music, userID, kind, ok)
+	}
 
-	for _, identity := range []string{"", "42", "42:camera", "0:voice", "-1:voice", "abc:voice", ":voice"} {
+	for _, identity := range []string{"", "42", "42:camera", "0:voice", "-1:voice", "abc:voice", ":voice", "0:music"} {
 		if _, _, ok := ParseIdentity(identity); ok {
 			t.Fatalf("ParseIdentity(%q) succeeded", identity)
 		}
@@ -61,6 +69,22 @@ func TestTokenRequestValidate(t *testing.T) {
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
+	}
+
+	musicValid := TokenRequest{
+		Room:      RoomName(5),
+		ChannelID: 5,
+		Kind:      KindMusic,
+		TTL:       MusicTokenTTL,
+		Grants:    Grants{CanPublish: true, PublishSources: []Source{SourceMicrophone}},
+	}
+	if err := musicValid.Validate(); err != nil {
+		t.Fatalf("valid music request rejected: %v", err)
+	}
+	musicWithUser := musicValid
+	musicWithUser.UserID = 9
+	if err := musicWithUser.Validate(); err == nil {
+		t.Fatal("a music token with a user id was accepted")
 	}
 
 	cases := map[string]TokenRequest{

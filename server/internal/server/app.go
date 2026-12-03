@@ -36,6 +36,8 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/media"
 	"github.com/v4dikos1/RosTalk/server/internal/metrics"
 	"github.com/v4dikos1/RosTalk/server/internal/music"
+	musicgateway "github.com/v4dikos1/RosTalk/server/internal/music/gateway"
+	"github.com/v4dikos1/RosTalk/server/internal/musiccookies"
 	"github.com/v4dikos1/RosTalk/server/internal/nat"
 	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/newyear"
@@ -137,6 +139,17 @@ type Config struct {
 	GIFAPIKey              string
 	SoundCloudClientID     string
 	SoundCloudClientSecret string
+	// MusicGatewayAddress is ROSTALK_MUSIC_GATEWAY_ADDR: the loopback TCP
+	// address an external music gateway connects to. Empty disables the
+	// MUSIC_PROVIDER_EXTERNAL source.
+	MusicGatewayAddress string
+	// MusicGatewayToken is ROSTALK_MUSIC_GATEWAY_TOKEN: the shared secret the
+	// gateway presents in its hello message. Empty disables the source.
+	MusicGatewayToken string
+	// MusicGatewayMediaURL is ROSTALK_MUSIC_GATEWAY_MEDIA_URL: the LiveKit
+	// signalling URL the gateway joins. Empty derives
+	// ws://127.0.0.1:<MediaSignalPort>.
+	MusicGatewayMediaURL string
 	// GIFBaseURL, GIFAllowedHosts, GIFRootCAs, GIFAllowPrivate and
 	// GIFAllowNonStandardPort point the GIF catalogue at a mock provider in
 	// tests. Production leaves them empty for the release provider.
@@ -170,6 +183,9 @@ type App struct {
 	// Music is the in-memory shared-listening state of voice channels
 	// (stage P41). It is shared by the hub and the control plane.
 	Music *music.Service
+	// MusicGateway is the optional external audio gateway link. Nil when the
+	// source is not configured.
+	MusicGateway *musicgateway.Link
 	// Avatars stores user pictures by their content hash (stage P11).
 	Avatars *avatars.Service
 	// Tokens maps the chat HTTP bearer tokens to user sessions.
@@ -348,6 +364,10 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("open the gif catalogue: %w", err)
 	}
+	MusicCookies, cookiesErr := musiccookies.Open(filepath.Join(a.cfg.DataDir, "music-cookies.txt"))
+	if cookiesErr != nil {
+		a.logger.Warn("music cookies could not be read; the source stays unconfigured", "error", cookiesErr)
+	}
 	if a.ACME != nil {
 		material, acmeErr := a.ACME.Start(ctx)
 		if acmeErr != nil {
@@ -458,6 +478,9 @@ func (a *App) Start(ctx context.Context) error {
 		MediaURL: a.mediaURL,
 		Chat:     a.Chat,
 		Music:    a.Music,
+		// MusicCookies is the file the administrator uploads in the server
+		// settings; the control plane hands it to the music gateway.
+		MusicCookies: MusicCookies,
 		// GIFConfigured is the key half of ServerInfo.gif_enabled; the
 		// administrator's switch is stored in settings.
 		GIFConfigured: a.GIFs.Configured,
@@ -473,6 +496,33 @@ func (a *App) Start(ctx context.Context) error {
 	})
 	if err != nil {
 		return err
+	}
+
+	if a.cfg.MusicGatewayAddress != "" && a.cfg.MusicGatewayToken != "" {
+		mediaURL := a.cfg.MusicGatewayMediaURL
+		if mediaURL == "" && a.cfg.MediaSignalPort > 0 {
+			mediaURL = fmt.Sprintf("ws://127.0.0.1:%d", a.cfg.MediaSignalPort)
+		}
+		if mediaURL == "" {
+			return errors.New("server: the music gateway needs a media URL")
+		}
+		link, gwErr := musicgateway.New(musicgateway.Config{
+			Address: a.cfg.MusicGatewayAddress,
+			Token:   a.cfg.MusicGatewayToken,
+			Handler: a.Control,
+			Logger:  a.logger,
+		})
+		if gwErr != nil {
+			return gwErr
+		}
+		a.Control.SetMusicGateway(link, mediaURL)
+		if startErr := link.Start(); startErr != nil {
+			return startErr
+		}
+		a.MusicGateway = link
+		go a.Control.RunMusicGatewayReconciler(a.internal, time.Second)
+		a.logger.Info("music gateway enabled",
+			"address", a.cfg.MusicGatewayAddress, "media_url", mediaURL)
 	}
 
 	a.Auth, err = auth.New(auth.Config{
@@ -509,15 +559,16 @@ func (a *App) Start(ctx context.Context) error {
 	}
 
 	a.HTTPAPI, err = httpapi.New(httpapi.Config{
-		Plane:       a.Control,
-		Store:       a.Store,
-		Chat:        a.Chat,
-		Avatars:     a.Avatars,
-		Sessions:    a.Tokens,
-		Logger:      a.logger,
-		NewYear:     a.NewYear,
-		GIFs:        a.GIFs,
-		MusicSearch: music.NewSearcher(a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret),
+		Plane:        a.Control,
+		Store:        a.Store,
+		Chat:         a.Chat,
+		Avatars:      a.Avatars,
+		Sessions:     a.Tokens,
+		Logger:       a.logger,
+		NewYear:      a.NewYear,
+		GIFs:         a.GIFs,
+		MusicSearch:  music.NewSearcher(a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret),
+		MusicCookies: MusicCookies,
 		// Offline trees follow the roster ban policy in ADR 0041.
 		NewYearVisible: func(ctx context.Context, viewer, target int64) bool {
 			user, err := a.Store.UserByID(ctx, target)
@@ -689,6 +740,11 @@ func (a *App) Close(ctx context.Context) error {
 	}
 	if a.AdminSocket != nil {
 		if err := a.AdminSocket.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if a.MusicGateway != nil {
+		if err := a.MusicGateway.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}

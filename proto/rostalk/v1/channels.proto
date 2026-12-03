@@ -9,6 +9,8 @@ syntax = "proto3";
 // by the client directly except with these credentials.
 package rostalk.v1;
 
+import "rostalk/v1/state.proto";
+
 option go_package = "github.com/v4dikos1/RosTalk/proto/gen/go/rostalk/v1;rostalkv1";
 
 // JoinChannel asks the server to move the caller into a channel.
@@ -73,8 +75,11 @@ message SetWatching {
 }
 
 // SetChannelMusic changes the shared track of the caller's voice channel
-// (stage P41). Every listener plays the track in its own SoundCloud widget;
-// the server only synchronises the link, the state and the position.
+// (stage P41). With MUSIC_PROVIDER_SOUNDCLOUD every listener plays the track in
+// its own SoundCloud widget and the server only synchronises the link, the
+// state and the position. With MUSIC_PROVIDER_EXTERNAL the server asks a local
+// audio gateway to publish one track into the channel's media room; the
+// gateway reports its title, author, position and end.
 //
 // The caller must be in a voice channel that is not the idle channel, and the
 // server checks permissions on every action. The reply is an Ack; everyone who
@@ -110,14 +115,20 @@ message MusicRemoveQueued {
 
 // MusicStart starts a track in the caller's voice channel.
 message MusicStart {
-  // SoundCloud track link, https://soundcloud.com/<user>/<track>. on.soundcloud.com
-  // short links, sets, profiles and non-SoundCloud hosts are rejected.
+  // Track link. With MUSIC_PROVIDER_SOUNDCLOUD (the default) it must be
+  // https://soundcloud.com/<user>/<track>; on.soundcloud.com short links, sets,
+  // profiles and non-SoundCloud hosts are rejected. With
+  // MUSIC_PROVIDER_EXTERNAL the server checks only that it is a plain https
+  // link; the external gateway decides whether it can play it.
   string url = 1;
 
   // Initial position in milliseconds, normally 0.
   uint64 position_ms = 2;
   // The initiating client sends a track id with its playback reports.
   bool supports_queue = 3;
+
+  // Who plays the track. Unset means MUSIC_PROVIDER_SOUNDCLOUD.
+  MusicProvider provider = 4;
 }
 
 // MusicPause pauses the current track.

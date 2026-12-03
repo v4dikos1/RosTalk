@@ -21,7 +21,13 @@ var (
 	ErrConflict = errors.New("the shared track belongs to another user")
 	// ErrForbidden means the caller is neither the starter nor a moderator.
 	ErrForbidden = errors.New("only the starter or a moderator may change the track")
+	// ErrQueueFull means the shared track queue already holds QueueLimit items.
 	ErrQueueFull = errors.New("the shared track queue is full")
+	// ErrExternalDisabled means the server has no external music gateway.
+	ErrExternalDisabled = errors.New("external music is not configured on this server")
+	// ErrUnknownProvider means the request named a provider this server does
+	// not know.
+	ErrUnknownProvider = errors.New("unknown music provider")
 )
 
 // Actor is the participant issuing a music action.
@@ -41,12 +47,23 @@ type StopReason int
 const (
 	// StopStopped is a normal stop by the starter or a moderator.
 	StopStopped StopReason = iota
-	// StopFinished means the widget played the track to its end.
+	// StopFinished means the track played to its end.
 	StopFinished
-	// StopFailed means the widget could not play the track.
+	// StopFailed means the track could not be played.
 	StopFailed
 	StopSkipped
 )
+
+// Track is what starts in a channel. The link is the canonical SoundCloud
+// link for MUSIC_PROVIDER_SOUNDCLOUD and the link the starter pasted for
+// MUSIC_PROVIDER_EXTERNAL; the external gateway resolves it itself.
+type Track struct {
+	Provider   rostalkv1.MusicProvider
+	URL        string
+	Title      string
+	Author     string
+	DurationMS uint64
+}
 
 // Config wires a Service.
 type Config struct {
@@ -74,8 +91,8 @@ type channelState struct {
 }
 
 type track struct {
+	meta      Track
 	id        uint64
-	url       string
 	startedBy int64
 	paused    bool
 	baseMS    uint64
@@ -102,16 +119,22 @@ func New(cfg Config) *Service {
 	}
 }
 
-// Start puts a canonical track URL into the channel. When a track is already
-// playing, only its starter or a moderator may replace it; everyone else gets
-// ErrConflict. positionMS is the initial position, normally zero.
-func (s *Service) Start(channelID uint64, actor Actor, trackURL string, positionMS uint64) error {
-	return s.StartTrack(channelID, actor, trackURL, positionMS, false)
+// Start puts a track into the channel. When a track is already playing, only
+// its starter or a moderator may replace it; everyone else gets ErrConflict.
+// positionMS is the initial position, normally zero. Older clients that do not
+// report track ids call this form and keep no queue.
+func (s *Service) Start(channelID uint64, actor Actor, next Track, positionMS uint64) error {
+	return s.StartTrack(channelID, actor, next, positionMS, false)
 }
 
-func (s *Service) StartTrack(channelID uint64, actor Actor, trackURL string, positionMS uint64, supportsQueue bool) error {
+// StartTrack is Start for a client that understands the shared queue: it takes
+// a track id and keeps the waiting list across replacements.
+func (s *Service) StartTrack(channelID uint64, actor Actor, next Track, positionMS uint64, supportsQueue bool) error {
 	if channelID == 0 {
 		return ErrNoChannel
+	}
+	if next.Provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		next.Provider = rostalkv1.MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,7 +145,7 @@ func (s *Service) StartTrack(channelID uint64, actor Actor, trackURL string, pos
 	}
 	state.revision++
 	state.track = &track{
-		url:       trackURL,
+		meta:      next,
 		startedBy: actor.UserID,
 		baseMS:    positionMS,
 		anchor:    s.now(),
@@ -267,12 +290,108 @@ func (s *Service) StopTrack(channelID uint64, actor Actor, reason StopReason, tr
 	if (reason == StopFinished || reason == StopSkipped) && trackID != 0 && len(state.queue) > 0 {
 		next := state.queue[0]
 		state.queue = state.queue[1:]
-		state.track = &track{id: next.id, url: next.url, startedBy: state.track.startedBy, anchor: s.now()}
+		state.track = &track{
+			meta: Track{
+				URL:      next.url,
+				Provider: rostalkv1.MusicProvider_MUSIC_PROVIDER_SOUNDCLOUD,
+			},
+			id:        next.id,
+			startedBy: state.track.startedBy,
+			anchor:    s.now(),
+		}
 		return nil
 	}
 	state.track = nil
 	state.queue = nil
 	return nil
+}
+
+// SetMetadata records the title, author and duration an external gateway
+// reported for the track at revision. It reports whether the revision was
+// still current; a late report for a replaced track changes nothing.
+func (s *Service) SetMetadata(channelID, revision uint64, title, author string, durationMS uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, ok := s.channels[channelID]
+	if !ok || state.track == nil || state.revision != revision {
+		return false
+	}
+	if state.track.meta.Provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		return false
+	}
+	state.track.meta.Title = title
+	state.track.meta.Author = author
+	state.track.meta.DurationMS = durationMS
+	return true
+}
+
+// ReportPosition aligns the server anchor with the position the external
+// gateway is actually playing. Buffering makes the real start later than the
+// command, so the gateway is the clock for its own track. The report is
+// accepted only for the current revision.
+func (s *Service) ReportPosition(channelID, revision uint64, positionMS uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, ok := s.channels[channelID]
+	if !ok || state.track == nil || state.revision != revision {
+		return false
+	}
+	if state.track.meta.Provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		return false
+	}
+	if state.track.paused {
+		state.track.baseMS = positionMS
+		return true
+	}
+	state.track.baseMS = positionMS
+	state.track.anchor = s.now()
+	return true
+}
+
+// Finish ends the track at revision because the gateway reported its end or a
+// failure. It has no actor: the gateway speaks for the track the server told it
+// to play, and a stale revision is ignored.
+func (s *Service) Finish(channelID, revision uint64, _ StopReason) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, ok := s.channels[channelID]
+	if !ok || state.track == nil || state.revision != revision {
+		return false
+	}
+	if state.track.meta.Provider != rostalkv1.MusicProvider_MUSIC_PROVIDER_EXTERNAL {
+		return false
+	}
+	state.track = nil
+	state.revision++
+	return true
+}
+
+// Provider reports who plays the current track of a channel.
+func (s *Service) Provider(channelID uint64) (rostalkv1.MusicProvider, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, ok := s.channels[channelID]
+	if !ok || state.track == nil {
+		return rostalkv1.MusicProvider_MUSIC_PROVIDER_UNSPECIFIED, false
+	}
+	return state.track.meta.Provider, true
+}
+
+// Revision returns the current revision of a channel and whether a track is
+// playing. Callers use it to tell a gateway event from a replaced track.
+func (s *Service) Revision(channelID uint64) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, ok := s.channels[channelID]
+	if !ok || state.track == nil {
+		return 0, false
+	}
+	return state.revision, true
 }
 
 // ChannelMusic returns the wire state at this moment, or nil when nothing
@@ -293,13 +412,17 @@ func (s *Service) ChannelMusic(channelID uint64) *rostalkv1.ChannelMusic {
 		queue = append(queue, &rostalkv1.QueuedMusicTrack{Id: entry.id, Url: entry.url, AddedBy: uint64(entry.addedBy)})
 	}
 	return &rostalkv1.ChannelMusic{
-		Url:        state.track.url,
+		Url:        state.track.meta.URL,
 		StartedBy:  uint64(state.track.startedBy),
 		Paused:     state.track.paused,
 		PositionMs: s.positionLocked(state.track),
 		Revision:   state.revision,
 		TrackId:    state.track.id,
 		Queue:      queue,
+		Provider:   state.track.meta.Provider,
+		Title:      state.track.meta.Title,
+		Author:     state.track.meta.Author,
+		DurationMs: state.track.meta.DurationMS,
 	}
 }
 

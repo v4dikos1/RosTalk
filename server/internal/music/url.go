@@ -1,15 +1,19 @@
 // Package music owns the shared-listening state of a voice channel (stage
-// P41): the strict SoundCloud track-link parser, the per-channel state machine
-// and the request rate limiter.
+// P41): the strict SoundCloud track-link parser, the neutral link check for an
+// external audio gateway (stage P45), the per-channel state machine and the
+// request rate limiter.
 //
 // P41 is the legal "listen together" path: the server only relays the track
 // link and a playback position, and every participant plays the track in its
-// own SoundCloud widget. No audio is captured, published or stored here, and
-// the link is never written to a log.
+// own SoundCloud widget. P45 adds one server-side source: the server hands the
+// link to a separate gateway and follows the position it reports. This package
+// never downloads, decodes or stores media, and a link is never written to a
+// log.
 package music
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"strings"
 )
@@ -29,6 +33,52 @@ var ErrInvalidURL = errors.New("invalid SoundCloud track link")
 // everyone who can view the channel, so a secret must not be accepted until the
 // protocol can deliver it only to the room that may play it.
 var ErrPrivateURL = errors.New("private SoundCloud track link")
+
+// ErrInvalidExternalURL is returned for a link the external music gateway
+// should not receive. It never carries the input.
+var ErrInvalidExternalURL = errors.New("invalid external track link")
+
+// ParseExternalURL validates a link for the external music gateway. Unlike
+// ParseTrackURL it does not know any provider: it only enforces what the
+// server itself needs to stay safe and what the gateway contract requires —
+// a plain https URL without credentials or control characters. The gateway
+// decides whether the host is one it can resolve.
+func ParseExternalURL(raw string) (string, error) {
+	link := strings.TrimSpace(raw)
+	if link == "" || len(link) > MaxURLBytes {
+		return "", ErrInvalidExternalURL
+	}
+	if strings.ContainsRune(link, '\\') {
+		return "", ErrInvalidExternalURL
+	}
+	for i := 0; i < len(link); i++ {
+		if link[i] < 0x20 || link[i] == 0x7f {
+			return "", ErrInvalidExternalURL
+		}
+	}
+
+	parsed, err := url.Parse(link)
+	if err != nil {
+		return "", ErrInvalidExternalURL
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") || parsed.Opaque != "" || parsed.User != nil {
+		return "", ErrInvalidExternalURL
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return "", ErrInvalidExternalURL
+	}
+	// The gateway runs next to the server and fetches the link itself, so a
+	// literal address, localhost or a single-label intranet name would turn a
+	// music request into a request to the server's own network. Public sources
+	// are reached by a dotted name only.
+	if net.ParseIP(host) != nil || host == "localhost" ||
+		strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") ||
+		!strings.Contains(host, ".") {
+		return "", ErrInvalidExternalURL
+	}
+	return link, nil
+}
 
 // ParseTrackURL validates a SoundCloud track link and returns its canonical
 // form: https, no query or fragment, host soundcloud.com, and /<user>/<track>.
