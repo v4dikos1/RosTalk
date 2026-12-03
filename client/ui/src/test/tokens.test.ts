@@ -336,10 +336,12 @@ describe("design tokens", () => {
   });
 
   it("keeps the new-year styles free of decorative slop", () => {
-    // The redesign removed the decorated look: no gradients, no uppercase
-    // tracked labels, no Georgia, no letter-spacing. Painted colours inside
-    // the drawings and the five rarity inks stay (they are colours, not
-    // decoration).
+    // The redesign removed the decorated look from the window chrome: no
+    // gradients, no uppercase tracked labels, no Georgia, no letter-spacing.
+    // The scene art is a painting rather than chrome: its sky, snowbank and
+    // light are gradients by design (P44), so only the chrome files are held
+    // to the gradient ban. Painted colours inside the drawings and the five
+    // rarity inks stay (they are colours, not decoration).
     const files = [
       "src/features/new-year/game.css",
       "src/features/new-year/editor.css",
@@ -348,10 +350,14 @@ describe("design tokens", () => {
     ];
     const offenders: string[] = [];
     for (const file of files) {
+      const painted = file.endsWith("/art/scene.css");
       readFileSync(path.resolve(process.cwd(), file), "utf8")
         .split("\n")
         .forEach((line, index) => {
-          if (/gradient|uppercase|georgia|letter-spacing/i.test(line)) {
+          if (
+            (!painted && /gradient/i.test(line)) ||
+            /uppercase|georgia|letter-spacing/i.test(line)
+          ) {
             offenders.push(`${file}:${index + 1}`);
           }
         });

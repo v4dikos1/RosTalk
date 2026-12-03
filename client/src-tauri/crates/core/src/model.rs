@@ -654,6 +654,13 @@ pub enum StateDelta {
 }
 
 /// A typed event emitted to the UI through `tauri-specta`.
+//
+// `Delta` carries the largest payload. The event is built, published to the
+// WebView and dropped right away, and a delta is the common path, so boxing it
+// would add one allocation per state change without keeping memory down. The
+// wire format is identical either way. This note stays a plain comment so it
+// does not duplicate into the generated bindings.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", content = "payload", rename_all = "camelCase")]
 pub enum CoreEvent {

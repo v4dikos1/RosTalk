@@ -319,6 +319,7 @@ mod tests {
             gif_enabled: false,
             chat_typing: false,
             chat_reactions: false,
+            chat_replies: false,
         }
     }
 
