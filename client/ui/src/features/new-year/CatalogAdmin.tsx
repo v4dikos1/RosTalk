@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useChatStore } from "@/store/chatStore";
 import { Ornament } from "./art/Ornament";
+import { catalogChanceUnits, CHANCE_TOTAL, parseChance } from "./chances";
 import { catalogRarities, catalogRequest, catalogUploadLimit, CatalogProvider, useOrnamentCatalog, type CatalogItem } from "./catalog";
 
 const empty: CatalogItem = { id: "", title: "", rarity: "common", weight: 0 };
@@ -36,6 +37,8 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [chances, setChances] = useState<Record<string, string>>({});
+  const [chanceStatus, setChanceStatus] = useState<"saved" | "failed" | "conflict" | null>(null);
   const pending = useRef<AbortController | null>(null);
   const names = useOrnamentCatalog();
   useEffect(() => {
@@ -71,7 +74,7 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
         const file = remaining[0];
         const title = batch && file ? file.name.replace(/\.[^.]+$/, "").slice(0, 100) : draft.title;
         const image = file ? await imagePayload(file) : undefined;
-        const request = { ...draft, title, ...(image ? { image } : {}) };
+        const request = { ...draft, title, ...(draft.id ? { preserveWeight: true } : {}), ...(image ? { image } : {}) };
         let saved: CatalogItem;
         try {
           saved = await catalogRequest<CatalogItem>(proxy, request, requestScope.signal);
@@ -79,6 +82,11 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
           if (!batch || !(reason instanceof Error) || reason.message !== "429") throw reason;
           await new Promise((resolve) => window.setTimeout(resolve, 1100));
           saved = await catalogRequest<CatalogItem>(proxy, request, requestScope.signal);
+        }
+        const previous = items?.find((item) => item.id === saved.id);
+        if (previous && previous.weight !== saved.weight && Object.keys(chances).length > 0) {
+          setChances({});
+          setChanceStatus("conflict");
         }
         setItems((current) => current?.some((item) => item.id === saved.id)
           ? current.map((item) => item.id === saved.id ? saved : item)
@@ -98,8 +106,36 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
   }
 
   if (!items) return <p role="status">{t(`admin.ornaments.${error || "loading"}`)}</p>;
-  const total = items.reduce((sum, item) => sum + item.weight, 0);
+  const baseChances = catalogChanceUnits(items);
+  const changed = Object.keys(chances).length > 0;
+  const table = items.map((item) => ({
+    id: item.id,
+    expectedWeight: item.weight,
+    weight: chances[item.id] === undefined ? baseChances.get(item.id)! : (parseChance(chances[item.id]!) ?? -1),
+  }));
+  const valid = table.every(({ weight }) => weight >= 0);
+  const total = table.reduce((sum, item) => sum + item.weight, 0);
+  const format = (units: number) => (units / 100).toLocaleString(locale, { maximumFractionDigits: 2 });
   const shown = items.filter((item) => (item.title || names.name(item.id, locale)).toLowerCase().includes(query.trim().toLowerCase()));
+
+  async function saveChances() {
+    if (busy || !changed || !valid || total !== CHANCE_TOTAL) return;
+    const scope = new AbortController();
+    pending.current = scope;
+    setBusy(true);
+    setChanceStatus(null);
+    try {
+      setItems(await catalogRequest<CatalogItem[]>(proxy, { chances: table }, scope.signal));
+      setChances({});
+      setChanceStatus("saved");
+    } catch (reason) {
+      if (!scope.signal.aborted) {
+        setChanceStatus(reason instanceof Error && reason.message === "409" ? "conflict" : "failed");
+      }
+    } finally {
+      if (!scope.signal.aborted) setBusy(false);
+    }
+  }
   return (
     <CatalogProvider proxy={proxy} items={items}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -109,16 +145,54 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
             <Button size="sm" disabled={busy} onClick={() => choose(empty)}>{t("admin.ornaments.add")}</Button>
           </div>
           <ul className="max-h-[55vh] divide-y divide-border overflow-auto rounded-md border border-border">
-            {shown.map((item) => (
-              <li key={item.id}>
-                <button type="button" className="flex w-full items-center gap-2 p-2 text-left text-sm hover:bg-raised" aria-pressed={draft.id === item.id} disabled={busy} onClick={() => choose(item)}>
-                  <span className="new-year-game size-9 shrink-0"><Ornament itemId={item.id} locale={locale} /></span>
-                  <span className="min-w-0 flex-1 truncate">{item.title || names.name(item.id, locale)}</span>
-                  <span className="tabular-nums text-muted">{(item.weight / total).toLocaleString(locale, { style: "percent", maximumFractionDigits: 3 })}</span>
-                </button>
-              </li>
-            ))}
+            {shown.map((item) => {
+              const label = item.title || names.name(item.id, locale);
+              const value = chances[item.id] ?? format(baseChances.get(item.id)!);
+              return (
+                <li key={item.id} className="flex min-w-0 items-center gap-2 pr-2">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 p-2 text-left text-sm hover:bg-raised aria-pressed:bg-active"
+                    aria-pressed={draft.id === item.id}
+                    disabled={busy}
+                    onClick={() => choose(item)}
+                  >
+                    <span className="new-year-game size-9 shrink-0"><Ornament itemId={item.id} locale={locale} /></span>
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                  </button>
+                  <div className="flex w-20 shrink-0 items-center gap-1">
+                    <input
+                      className={`${input} text-right tabular-nums aria-invalid:border-danger`}
+                      inputMode="decimal"
+                      maxLength={6}
+                      value={value}
+                      aria-label={t("admin.ornaments.chance", { name: label })}
+                      aria-invalid={parseChance(value) === null}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setChances((current) => ({ ...current, [item.id]: next }));
+                        setChanceStatus(null);
+                      }}
+                    />
+                    <span className="text-xs text-muted" aria-hidden>%</span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs tabular-nums text-muted" aria-live="polite">
+              {valid ? t("admin.ornaments.chanceTotal", { total: format(total) }) : t("admin.ornaments.chanceInvalid")}
+            </p>
+            <Button size="sm" onClick={() => void saveChances()} disabled={busy || !changed || !valid || total !== CHANCE_TOTAL}>
+              {t("admin.ornaments.chanceSave")}
+            </Button>
+          </div>
+          <p className="text-xs text-muted">{t("admin.ornaments.chanceHint")}</p>
+          {chanceStatus && <p role={chanceStatus === "saved" ? "status" : "alert"} className="text-xs">
+            {t(chanceStatus === "conflict" ? "admin.ornaments.chanceConflict" : `admin.ornaments.${chanceStatus}`)}
+          </p>}
         </section>
         <form className="space-y-3 rounded-md border border-border p-3" onSubmit={(event) => void save(event)}>
           <fieldset className="space-y-2" disabled={busy}>
@@ -131,11 +205,6 @@ function Editor({ proxy }: { proxy: NonNullable<ReturnType<typeof useChatStore.g
                 {catalogRarities.map((rarity) => <option value={rarity} key={rarity}>{t(`admin.ornaments.levels.${rarity}`)}</option>)}
               </select>
             </label>
-            <label className="block text-xs">{t("admin.ornaments.weight")}
-              <input type="number" className={input} value={draft.weight} min={0} max={1_000_000} step={1} required
-                onChange={(event) => setDraft({ ...draft, weight: Number(event.target.value) })} />
-            </label>
-            <p className="text-xs text-muted">{t("admin.ornaments.weightHint")}</p>
             <label className="block text-xs">{t("admin.ornaments.image")}
               <input key={draft.id || "new"} className={input} type="file" accept="image/png,image/webp,image/jpeg" multiple={!draft.id}
                 onChange={(event) => {

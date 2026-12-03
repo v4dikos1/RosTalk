@@ -16,7 +16,11 @@ export const catalogRarities = ["common", "rare", "epic", "legendary"] as const;
 export const catalogUploadLimit = 2 * 1024 * 1024;
 const path = "/events/new-year/catalog";
 
-export async function catalogRequest<T>(proxy: ChatProxyView, item?: CatalogItem & { image?: string }, signal?: AbortSignal): Promise<T> {
+type CatalogWrite =
+  | (CatalogItem & { image?: string; preserveWeight?: boolean })
+  | { chances: { id: string; weight: number; expectedWeight: number }[] };
+
+export async function catalogRequest<T>(proxy: ChatProxyView, item?: CatalogWrite, signal?: AbortSignal): Promise<T> {
   const headers = { "X-RosTalk-Proxy-Token": proxy.token, "Content-Type": "application/json" };
   const response = await fetch(`${proxy.baseUrl}${path}`, item
     ? { method: "PUT", headers, body: JSON.stringify(item), signal: signal ?? null }

@@ -76,6 +76,7 @@ export type AdminTabId =
   | "audit"
   | "tokens"
   | "gif"
+  | "soundCloud"
   | "newYear"
   | "musicCookies";
 
@@ -113,9 +114,9 @@ export function adminTabIds(permissions: readonly string[] | null | undefined): 
   }
   if (hasPermission(permissions, "manageServer")) {
     out.push("tokens");
-    // The catalogue key and the music cookie file are server secrets: only
-    // manageServer may see either.
+    // Only manageServer may configure credentials and the ornament catalogue.
     out.push("gif");
+    out.push("soundCloud");
     out.push("newYear");
     out.push("musicCookies");
   }

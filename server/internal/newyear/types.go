@@ -28,6 +28,7 @@ const (
 	ErrAlreadyClaimed     RuleError = "already_claimed"
 	ErrInsufficientFlakes RuleError = "insufficient_flakes"
 	ErrLayoutConflict     RuleError = "layout_conflict"
+	ErrCatalogConflict    RuleError = "catalog_conflict"
 	ErrInvalidRequest     RuleError = "invalid_request"
 	ErrInvalidLayout      RuleError = "invalid_layout"
 	ErrNotOwned           RuleError = "not_owned"

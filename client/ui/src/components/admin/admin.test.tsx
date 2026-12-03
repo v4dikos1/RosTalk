@@ -16,6 +16,7 @@ import {
   type AdminResult,
 } from "@/proto/rostalk/v1/admin_pb";
 import type { ChannelView } from "@/core/api";
+import { coreApi } from "@/core";
 import { fixtureState } from "@/mock/fixtures";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
@@ -509,7 +510,7 @@ describe("admin UI", () => {
     ).toBe(true);
   });
 
-  it("hides the GIF tab and does not request its settings without manageServer", () => {
+  it("hides the GIF and SoundCloud tabs without manageServer", () => {
     setAdminState(["manageRoles", "viewAuditLog"]);
     useChatStore.setState({
       proxy: { baseUrl: "http://127.0.0.1:9", token: "proxy-token" },
@@ -521,6 +522,37 @@ describe("admin UI", () => {
 
     expect(screen.getByTestId("admin-tab-roles")).toBeInTheDocument();
     expect(screen.queryByTestId("admin-tab-gif")).toBeNull();
+    expect(screen.queryByTestId("admin-tab-soundCloud")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("verifies and saves SoundCloud credentials from the server settings tab", async () => {
+    setAdminState(["manageServer"]);
+    const proxy = { baseUrl: "http://127.0.0.1:9", token: "proxy-token" };
+    const chatProxy = vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      Response.json({ source: init?.method === "PUT" ? "saved" : "none" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderWithProviders(<ServerAdmin />);
+      fireEvent.click(screen.getByTestId("admin-tab-soundCloud"));
+      await screen.findByText("Поиск ещё не настроен");
+      const id = screen.getByLabelText("Client ID");
+      const secret = screen.getByLabelText("Client Secret");
+      expect(secret).toHaveAttribute("type", "password");
+      fireEvent.change(id, { target: { value: "test-id" } });
+      fireEvent.change(secret, { target: { value: "test-secret" } });
+      fireEvent.click(screen.getByRole("button", { name: "Проверить и сохранить" }));
+      await screen.findByText("Поиск настроен · ключи сохранены");
+      expect(secret).toHaveValue("");
+      expect(fetchMock).toHaveBeenLastCalledWith(`${proxy.baseUrl}/music/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-RosTalk-Proxy-Token": proxy.token },
+        body: JSON.stringify({ clientId: "test-id", clientSecret: "test-secret" }),
+      });
+    } finally {
+      chatProxy.mockRestore();
+    }
   });
 });

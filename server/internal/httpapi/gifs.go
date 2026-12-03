@@ -186,7 +186,7 @@ func (s *Server) handleGifSettingsPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
 	}
-	if !decodeGifBody(w, r, &body) {
+	if !decodeSettingsBody(w, r, gifBodyLimit, &body) {
 		return
 	}
 	if body.Enabled == nil {
@@ -224,7 +224,7 @@ func (s *Server) handleGifKeyPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Key *string `json:"key"`
 	}
-	if !decodeGifBody(w, r, &body) {
+	if !decodeSettingsBody(w, r, gifBodyLimit, &body) {
 		return
 	}
 	if body.Key == nil {
@@ -284,13 +284,18 @@ func (s *Server) handleGifKeyDelete(w http.ResponseWriter, r *http.Request) {
 // gifAdministrator authenticates a settings caller and requires manage_server.
 // Sessions and API tokens are judged by the same rule (ADR 0020).
 func (s *Server) gifAdministrator(w http.ResponseWriter, r *http.Request) (principal, bool) {
+	return s.requireServerManager(w, r, "changing the GIF catalogue requires manage_server")
+}
+
+func (s *Server) requireServerManager(w http.ResponseWriter, r *http.Request, message string) (principal, bool) {
 	p, authErr := s.authenticate(r)
 	if authErr != nil {
 		writeAPIError(w, authErr)
 		return principal{}, false
 	}
 	if !s.plane.SubjectCan(p.subject, rostalkv1.Permission_PERMISSION_MANAGE_SERVER, 0) {
-		writeGifErrorJSON(w, http.StatusForbidden, "permission_denied", "changing the GIF catalogue requires manage_server")
+		w.Header().Set("Cache-Control", "no-store")
+		writeError(w, http.StatusForbidden, "permission_denied", message)
 		return principal{}, false
 	}
 	return p, true
@@ -377,20 +382,21 @@ func writeGifErrorJSON(w http.ResponseWriter, status int, code, message string) 
 
 // decodeGifBody reads a strict JSON object of at most 1 KiB with an explicit
 // application/json content type. Unknown fields and trailing data are rejected.
-func decodeGifBody(w http.ResponseWriter, r *http.Request, target any) bool {
+func decodeSettingsBody(w http.ResponseWriter, r *http.Request, limit int64, target any) bool {
+	w.Header().Set("Cache-Control", "no-store")
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		writeGifErrorJSON(w, http.StatusBadRequest, "invalid_request", "the body must be application/json")
+		writeError(w, http.StatusBadRequest, "invalid_request", "the body must be application/json")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, gifBodyLimit)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
-		writeGifErrorJSON(w, http.StatusBadRequest, "invalid_request", "the request body is not valid JSON")
+		writeError(w, http.StatusBadRequest, "invalid_request", "the request body is not valid JSON")
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeGifErrorJSON(w, http.StatusBadRequest, "invalid_request", "the request body must contain one object")
+		writeError(w, http.StatusBadRequest, "invalid_request", "the request body must contain one object")
 		return false
 	}
 	return true

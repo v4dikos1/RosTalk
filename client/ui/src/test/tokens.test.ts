@@ -298,9 +298,20 @@ describe("design tokens", () => {
     // a preset-only token such as --background or --chrome must stay out, or
     // a preset swap could restyle the game and break the static-theme promise.
     // The scene keeps its own fixed colours; --fixed-scale is the interface
-    // scale every dialog shares.
+    // scale every dialog shares. The reel's --ny- values are component
+    // geometry and the rarity inks from ADR 0062, not theme tokens: they are
+    // listed explicitly so a future local value still has to be reviewed.
     const allowed = new Set([
       "--fixed-scale",
+      "--ny-prize-slot",
+      "--ny-reel-card-size",
+      "--ny-reel-gap",
+      "--ny-reel-step",
+      "--ny-spin-duration",
+      "--ny-rarity-edge",
+      "--ny-rarity-surface",
+      "--ny-rarity-ink",
+      "--ny-result-motion",
       "--surface",
       "--surface-raised",
       "--surface-hover",

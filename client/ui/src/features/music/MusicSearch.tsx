@@ -62,6 +62,9 @@ export function MusicSearch({ onSelect }: { onSelect: (url: string) => void }) {
         </Button>
       </form>
       {status ? <p role="status" className="text-xs text-muted">{t(`music.search.${status}`)}</p> : null}
+      {status === "unconfigured" ? (
+        <p className="text-xs text-muted">{t("music.search.setup")}</p>
+      ) : null}
       {tracks?.length === 0 ? <p role="status" className="text-xs text-muted">{t("music.search.empty")}</p> : null}
       {tracks?.length ? (
         <ul className="max-h-40 space-y-1 overflow-auto">

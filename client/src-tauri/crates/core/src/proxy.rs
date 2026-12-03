@@ -244,8 +244,10 @@ async fn route(
     // The widget host is token-free by design: it runs on the loopback origin
     // but has no WebView IPC, and the main frame only needs its HTML and one
     // script. It must be routed before the token check, otherwise a page could
-    // not embed it (stage P41). Music search uses the authenticated API below.
-    if path.starts_with(MUSIC_PREFIX) && path != "/music/search" {
+    // not embed it (stage P41). Search and settings use the authenticated API below.
+    if path.starts_with(MUSIC_PREFIX)
+        && !matches!(path.as_str(), "/music/search" | "/music/settings")
+    {
         return Ok(route_music(&method, &path));
     }
     // The query-string form of the token exists only for `<img src>` and
@@ -278,7 +280,9 @@ async fn route(
         let target = format!("{API_PREFIX}{path}");
         return match method {
             Method::GET => bounded_json_request(request, &state, &target, 0, 128 * 1024).await,
-            Method::PUT => proxy_json_request(request, &state, &target, 3 << 20).await,
+            Method::PUT => {
+                bounded_json_request(request, &state, &target, 3 << 20, 128 * 1024).await
+            }
             _ => Ok(status_response(StatusCode::NOT_FOUND, "not_found")),
         };
     }
@@ -326,6 +330,15 @@ async fn route(
         let query = request.uri().query().unwrap_or("");
         let target = form_target(&path, query, &["q"]);
         return proxy_json_request(request, &state, &target, 0).await;
+    }
+    if path == "/music/settings" {
+        let body_limit = match method {
+            Method::GET => 0,
+            Method::PUT => 2048,
+            _ => return Ok(method_not_allowed("GET, PUT")),
+        };
+        let target = format!("{API_PREFIX}{path}");
+        return bounded_json_request(request, &state, &target, body_limit, 4096).await;
     }
 
     // The administrator's music cookie file (stage P45). The body is the
@@ -3402,6 +3415,35 @@ mod tests {
         let requests = capture.lock().expect("capture");
         assert_eq!(requests.len(), 1);
         assert!(requests[0].starts_with("GET /api/v1/music/search?q=rose+june HTTP/1.1"));
+    }
+
+    #[tokio::test]
+    async fn music_settings_require_the_token_and_forward_credentials_only_in_the_body() {
+        let (proxy, capture) = gif_proxy(gif_json_ok()).await;
+        let token = proxy.token().to_owned();
+        let response = ask(
+            &proxy,
+            "GET /music/settings HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+        let body = r#"{"clientId":"test-id","clientSecret":"test-secret"}"#;
+        let response = ask(
+            &proxy,
+            &format!(
+                "PUT /music/settings?secret=test-secret HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let requests = capture.lock().expect("capture");
+        assert_eq!(requests.len(), 1);
+        let head = requests[0].split("\r\n\r\n").next().expect("request head");
+        assert!(head.starts_with("PUT /api/v1/music/settings HTTP/1.1"));
+        assert!(!head.contains("test-secret"));
+        assert!(!head.contains(&token));
+        assert!(head.contains(&format!("Content-Length: {}", body.len())));
     }
 
     #[tokio::test]

@@ -61,7 +61,7 @@ type Config struct {
 	// cache lifetime is read from the service, so the service TTL is the only
 	// switch for both caching and the advertised max-age.
 	GIFs        *gifs.Service
-	MusicSearch *music.Searcher
+	MusicSearch *music.SearchSettings
 	// MusicCookies is the operator's cookie file for the external music
 	// gateway. Nil disables the upload routes; the gateway then keeps its own
 	// fallback file, if it has one.
@@ -88,13 +88,14 @@ type Server struct {
 	musicCookies *musiccookies.Store
 	// The GIF buckets are per user for pages and media, per administrator for
 	// the key and the switch, and one for the whole server before KLIPY.
-	gifPageLimit     *gifLimiter
-	gifMediaLimit    *gifLimiter
-	gifActorLimit    *gifLimiter
-	gifProviderLimit *gifLimiter
-	musicSearch      *music.Searcher
-	musicSearchUsers *gifLimiter
-	musicSearchTotal *gifLimiter
+	gifPageLimit       *gifLimiter
+	gifMediaLimit      *gifLimiter
+	gifActorLimit      *gifLimiter
+	gifProviderLimit   *gifLimiter
+	musicSearch        *music.SearchSettings
+	musicSearchUsers   *gifLimiter
+	musicSearchTotal   *gifLimiter
+	musicSettingsLimit *gifLimiter
 }
 
 // New validates the wiring and builds the router.
@@ -129,15 +130,16 @@ func New(cfg Config) (*Server, error) {
 		newYear:        cfg.NewYear,
 		newYearVisible: cfg.NewYearVisible,
 
-		gifs:             cfg.GIFs,
-		musicCookies:     cfg.MusicCookies,
-		gifPageLimit:     newGifLimiter(gifPageBurst, gifPageInterval, now),
-		gifMediaLimit:    newGifLimiter(gifMediaBurst, gifMediaInterval, now),
-		gifActorLimit:    newGifLimiter(gifActorBurst, gifActorInterval, now),
-		gifProviderLimit: newGifLimiter(gifProviderBurst, gifProviderInterval, now),
-		musicSearch:      cfg.MusicSearch,
-		musicSearchUsers: newGifLimiter(5, 12*time.Second, now),
-		musicSearchTotal: newGifLimiter(30, 2*time.Second, now),
+		gifs:               cfg.GIFs,
+		musicCookies:       cfg.MusicCookies,
+		gifPageLimit:       newGifLimiter(gifPageBurst, gifPageInterval, now),
+		gifMediaLimit:      newGifLimiter(gifMediaBurst, gifMediaInterval, now),
+		gifActorLimit:      newGifLimiter(gifActorBurst, gifActorInterval, now),
+		gifProviderLimit:   newGifLimiter(gifProviderBurst, gifProviderInterval, now),
+		musicSearch:        cfg.MusicSearch,
+		musicSearchUsers:   newGifLimiter(5, 12*time.Second, now),
+		musicSearchTotal:   newGifLimiter(30, 2*time.Second, now),
+		musicSettingsLimit: newGifLimiter(3, 20*time.Second, now),
 	}
 	// The server-wide KLIPY budget is charged inside the catalogue service at
 	// the miss point, so a page cache hit never spends it and one upstream
@@ -180,6 +182,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/gifs/trending", s.handleGifTrending)
 	s.mux.HandleFunc("GET /api/v1/gifs/search", s.handleGifSearch)
 	s.mux.HandleFunc("GET /api/v1/music/search", s.handleMusicSearch)
+	s.mux.HandleFunc("GET /api/v1/music/settings", s.handleMusicSettings)
+	s.mux.HandleFunc("PUT /api/v1/music/settings", s.handleMusicSettings)
 	s.mux.HandleFunc("GET /api/v1/gifs/media/{id}", s.handleGifMedia)
 	s.mux.HandleFunc("GET /api/v1/gifs/settings", s.handleGifSettingsGet)
 	s.mux.HandleFunc("PUT /api/v1/gifs/settings", s.handleGifSettingsPut)

@@ -154,7 +154,8 @@ function MusicStartFields({
   const unfilteredShare = (state?.users ?? []).find(
     (user) => user.channelId === channel.id && user.streamSystemAudio,
   );
-  const externalCandidate = isExternalCandidate(url);
+  const parsed = parseSoundCloudUrl(url);
+  const externalCandidate = !parsed.ok && parsed.error === "notSoundCloud" && isExternalCandidate(url);
   const canStart =
     canReplace && (externalCandidate || unfilteredShare === undefined);
   // The shared queue holds SoundCloud links: the server resolves an external
@@ -171,12 +172,11 @@ function MusicStartFields({
     if (busy || (action === "start" ? !canStart : !canEnqueue)) {
       return;
     }
-    const parsed = parseSoundCloudUrl(url);
     let provider: MusicProviderView = "soundcloud";
     let link = "";
     if (parsed.ok) {
       link = parsed.url;
-    } else if (parsed.error === "notSoundCloud" && externalCandidate) {
+    } else if (externalCandidate) {
       provider = "external";
       link = url.trim();
     } else {

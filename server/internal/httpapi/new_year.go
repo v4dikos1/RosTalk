@@ -56,6 +56,7 @@ var newYearMessages = map[string]string{
 	"already_claimed":     "today's gift is already claimed",
 	"insufficient_flakes": "not enough snowflakes",
 	"layout_conflict":     "the tree layout changed elsewhere",
+	"catalog_conflict":    "the ornament catalogue changed elsewhere",
 	"not_owned":           "an ornament is not in the inventory",
 	"invalid_request":     "the request is not valid",
 	"invalid_layout":      "the tree layout is not valid",
@@ -108,12 +109,19 @@ func (s *Server) serveNewYearCatalog(w http.ResponseWriter, r *http.Request, suf
 		}
 		var body struct {
 			newyear.CatalogItem
-			Image []byte `json:"image"`
+			Image          []byte                   `json:"image"`
+			PreserveWeight bool                     `json:"preserveWeight"`
+			Chances        *[]newyear.CatalogChance `json:"chances"`
 		}
 		if !decodeNewYear(w, r, 3<<20, &body) {
 			return
 		}
-		item, err := s.newYear.SaveCatalogItem(r.Context(), body.CatalogItem, body.Image)
+		if body.Chances != nil {
+			items, err := s.newYear.SaveCatalogChances(r.Context(), *body.Chances)
+			s.writeNewYear(w, items, err)
+			return
+		}
+		item, err := s.newYear.SaveCatalogItem(r.Context(), body.CatalogItem, body.Image, body.PreserveWeight)
 		s.writeNewYear(w, item, err)
 	case strings.HasPrefix(suffix, "/catalog/images/") && r.Method == http.MethodGet:
 		hash := strings.TrimPrefix(suffix, "/catalog/images/")

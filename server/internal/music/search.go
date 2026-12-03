@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	ErrSearchUnavailable = errors.New("SoundCloud search unavailable")
-	ErrSearchLimited     = errors.New("SoundCloud search rate limited")
+	ErrSearchUnavailable   = errors.New("SoundCloud search unavailable")
+	ErrSearchLimited       = errors.New("SoundCloud search rate limited")
+	ErrCredentialsRejected = errors.New("SoundCloud rejected the credentials")
 )
 
 type SearchTrack struct {
@@ -127,11 +128,15 @@ func (s *Searcher) accessToken(ctx context.Context) (string, error) {
 	var token searchToken
 	status, err := s.decode(req, &token)
 	if err != nil || token.Access == "" || token.Seconds <= 0 {
+		rejected := s.token.Refresh == "" && (status == http.StatusBadRequest || status == http.StatusUnauthorized || status == http.StatusForbidden)
 		if status == http.StatusBadRequest || status == http.StatusUnauthorized {
 			s.token.Refresh = ""
 		}
 		if ctx.Err() == nil {
 			s.retryAfter = now.Add(15 * time.Second)
+		}
+		if rejected {
+			return "", ErrCredentialsRejected
 		}
 		if err != nil {
 			return "", err

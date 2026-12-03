@@ -20,6 +20,7 @@ import (
 
 	"github.com/v4dikos1/RosTalk/server/internal/channels"
 	"github.com/v4dikos1/RosTalk/server/internal/gifs"
+	"github.com/v4dikos1/RosTalk/server/internal/music"
 	"github.com/v4dikos1/RosTalk/server/internal/netutil"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
@@ -299,6 +300,15 @@ func TestBackupRestoresGifKeyPrivate(t *testing.T) {
 			t.Fatalf("chmod the key: %v", err)
 		}
 	}
+	const credentials = `{"clientId":"test-id","clientSecret":"test-secret"}`
+	credentialPath := filepath.Join(source, music.SearchCredentialsFile)
+	if err := os.WriteFile(credentialPath, []byte(credentials), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	temporaryName := "." + music.SearchCredentialsFile + ".tmp-partial"
+	if err := os.WriteFile(filepath.Join(source, temporaryName), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
 	if _, err := Create(context.Background(), CreateOptions{DataDir: source, OutPath: archive}); err != nil {
@@ -312,13 +322,22 @@ func TestBackupRestoresGifKeyPrivate(t *testing.T) {
 	if err != nil || string(restored) != key {
 		t.Fatalf("restored key = %q, %v", restored, err)
 	}
+	savedCredentials, err := os.ReadFile(filepath.Join(target, music.SearchCredentialsFile))
+	if err != nil || string(savedCredentials) != credentials {
+		t.Fatal("the saved SoundCloud credentials were not restored")
+	}
+	if _, err := os.Stat(filepath.Join(target, temporaryName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a temporary credentials file reached the archive")
+	}
 	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Join(target, gifs.KeyFileName))
-		if err != nil {
-			t.Fatalf("stat the restored key: %v", err)
-		}
-		if mode := info.Mode().Perm(); mode != 0o600 {
-			t.Fatalf("restored key mode = %04o, want 0600", mode)
+		for _, name := range []string{gifs.KeyFileName, music.SearchCredentialsFile} {
+			info, err := os.Stat(filepath.Join(target, name))
+			if err != nil {
+				t.Fatalf("stat restored %s: %v", name, err)
+			}
+			if mode := info.Mode().Perm(); mode != 0o600 {
+				t.Fatalf("restored %s mode = %04o, want 0600", name, mode)
+			}
 		}
 	}
 

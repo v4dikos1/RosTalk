@@ -135,8 +135,8 @@ func TestParseExternalURL(t *testing.T) {
 		"https://localhost/track",
 		"https://intranet/track",
 		"https://printer.local/track",
-		"https://user:pass@example.test/track",
-		"https://example.test\\@evil.test/track",
+		"https://user:pass@example.com/track",
+		"https://example.test\\@example.com/track",
 		"javascript:alert(1)",
 		"https://example.test/track\x00",
 	}

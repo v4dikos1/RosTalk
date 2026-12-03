@@ -142,13 +142,16 @@ test.describe("P41 shared music", () => {
     const session = musicSession();
     await installFakeSoundCloud(page.context());
     await openApp(page, session);
+    const footerHeight = (await page.getByTestId("control-bar").boundingBox())?.height;
     await startTrack(page);
 
     await expect(page.getByTestId("music-started-by")).toContainText(
       "Включил Alex",
     );
     await expect(page.getByTestId("music-copy")).toBeVisible();
-    await expect(page.getByTestId("control-bar").getByTestId("music-widget")).toBeVisible();
+    await expect(page.getByRole("main").getByTestId("music-widget")).toBeVisible();
+    await expect(page.getByTestId("control-bar").getByTestId("music-widget")).toHaveCount(0);
+    expect((await page.getByTestId("control-bar").boundingBox())?.height).toBe(footerHeight);
     await expect(page.getByTestId("music-widget")).toBeVisible();
     await expect(page.getByTestId("music-widget")).toHaveCSS("opacity", "1");
 

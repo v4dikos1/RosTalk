@@ -558,6 +558,10 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 
+	musicSearch, searchErr := music.OpenSearchSettings(a.cfg.DataDir, a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret)
+	if searchErr != nil {
+		a.logger.Warn("saved SoundCloud credentials could not be loaded")
+	}
 	a.HTTPAPI, err = httpapi.New(httpapi.Config{
 		Plane:        a.Control,
 		Store:        a.Store,
@@ -567,7 +571,7 @@ func (a *App) Start(ctx context.Context) error {
 		Logger:       a.logger,
 		NewYear:      a.NewYear,
 		GIFs:         a.GIFs,
-		MusicSearch:  music.NewSearcher(a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret),
+		MusicSearch:  musicSearch,
 		MusicCookies: MusicCookies,
 		// Offline trees follow the roster ban policy in ADR 0041.
 		NewYearVisible: func(ctx context.Context, viewer, target int64) bool {

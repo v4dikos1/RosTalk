@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/v4dikos1/RosTalk/server/internal/secretfile"
 )
 
 // KeyFileName is the key file in the server data directory. Backups copy the
@@ -108,7 +110,7 @@ func (s *KeyStore) Set(key Key) error {
 	if !key.Valid() {
 		return ErrInvalidKey
 	}
-	if err := writeFileAtomic(s.path, []byte(key.Reveal()), 0o600); err != nil {
+	if err := secretfile.WriteAtomic(s.path, []byte(key.Reveal())); err != nil {
 		return fmt.Errorf("write gif api key: %w", err)
 	}
 	return nil
@@ -146,43 +148,4 @@ func (s *KeyStore) repairPermissions() {
 		return
 	}
 	s.logger.Warn("gif api key permissions tightened", "path", s.path)
-}
-
-// writeFileAtomic writes data to a unique temp file in the same directory and
-// renames it over path. A fixed temp name would let two rotations truncate each
-// other's file and leave a mixed key behind; os.CreateTemp gives each writer
-// its own file and the rename is the atomic publish point. The temp name is
-// hidden and carries a random suffix.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	file, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := file.Name()
-	remove := func() {
-		_ = file.Close()
-		_ = os.Remove(tmp)
-	}
-	if err := file.Chmod(mode); err != nil {
-		remove()
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		remove()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		remove()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }

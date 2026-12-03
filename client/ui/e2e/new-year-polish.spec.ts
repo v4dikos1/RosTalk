@@ -111,6 +111,57 @@ for (const { label, window: [width, height], scale } of sizes) {
   }
 }
 
+test("the reel centers the server prize and gives each rarity its own reveal", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, { state: { flakes: 18 } });
+  await counterOf(page, "en", 18).click();
+  await page.evaluate(() => {
+    (window as unknown as FixtureWindow).nyFixture.server.rolls = ["bell-gold", "star-topper", "ball-aurora"];
+  });
+  const spin = page.locator(".ny-reel-actions button").first();
+  const track = page.locator(".ny-reel-track");
+  const result = page.locator(".ny-reel-result");
+  const art = result.locator(".ny-result-art");
+  const skip = page.locator(".ny-reel-actions button").last();
+
+  await spin.click();
+  await expect(result).toHaveAttribute("data-rarity", "rare");
+  await expect(track).toHaveCSS("animation-duration", "2.8s");
+  await expect(art).toHaveCSS("animation-name", "ny-rare-lift");
+  await expect(art).toHaveCSS("animation-delay", "2.8s");
+  await skip.click();
+  await expect(track).toHaveCSS("transform", "none");
+  await expect(art).toHaveCSS("animation-name", "none");
+
+  await spin.click();
+  await expect(result).toHaveAttribute("data-rarity", "legendary");
+  await expect(art).toHaveCSS("animation-name", "ny-legendary-reveal");
+  await expect(track).toHaveCSS("transform", "none");
+  const prize = await track.evaluate((element) => {
+    const slot = Number(element.style.getPropertyValue("--ny-prize-slot"));
+    const card = element.children[slot]!;
+    const center = (node: Element) => {
+      const { x, width } = node.getBoundingClientRect();
+      return x + width / 2;
+    };
+    return {
+      offset: Math.abs(center(card) - center(element.parentElement!)),
+      rarity: card.getAttribute("data-rarity"),
+      label: card.querySelector("img")?.alt,
+    };
+  });
+  expect(prize.offset).toBeLessThan(1);
+  expect(prize.rarity).toBe("legendary");
+  await expect(result).toContainText(prize.label!);
+  await page.locator(".ny-reel-panel").screenshot({ path: info.outputPath("legendary-reel.png"), animations: "disabled" });
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await spin.click();
+  await expect(result).toHaveAttribute("data-rarity", "epic");
+  await expect(track).toHaveCSS("transform", "none");
+  await expect(art).toHaveCSS("animation-name", "none");
+});
+
 test("the counter switches the panel and carries its number", async ({ page }, info) => {
   await open(page, { state: { flakes: 12, history } });
   await expect(page.getByTestId("ny-today")).toBeVisible();

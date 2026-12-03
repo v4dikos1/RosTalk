@@ -582,6 +582,18 @@ export function MainScreen() {
         <SeasonFrame />
         <Sidebar />
         <main className="sheet sheet-main flex min-w-0 flex-1 flex-col bg-background">
+          {musicChannel?.music ? (
+            <div className="shrink-0 border-b border-border px-4 py-2">
+              <ErrorBoundary name="music">
+                <MusicCard
+                  key={`${state?.server?.id ?? ""}:${musicChannel.id}`}
+                  channel={musicChannel}
+                  speakingUserIds={speaking}
+                  canStop={canStopMusic}
+                />
+              </ErrorBoundary>
+            </div>
+          ) : null}
           {!state ? (
             <LoadingPanel />
           ) : state.connection === "connecting" ? (
@@ -725,16 +737,7 @@ export function MainScreen() {
         ) : null}
       </div>
 
-      <ControlBar musicPlayer={musicChannel?.music ? (
-        <ErrorBoundary name="music" className="w-full max-w-[740px]">
-          <MusicCard
-            key={`${state?.server?.id ?? ""}:${musicChannel.id}`}
-            channel={musicChannel}
-            speakingUserIds={speaking}
-            canStop={canStopMusic}
-          />
-        </ErrorBoundary>
-      ) : null} />
+      <ControlBar />
       <CoreErrorNotice />
       {presenceChannel && presenceChannel.kind === "voice" ? (
         <StreamStartDialog

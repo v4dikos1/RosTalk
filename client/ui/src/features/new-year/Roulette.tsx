@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { SCENE_REWARDS, SPIN_COST, type SpinReceipt } from "./api";
 import { useOrnamentCatalog } from "./catalog";
@@ -7,6 +7,9 @@ import { Ornament } from "./art/Ornament";
 import type { ArtLocale } from "./locales/art";
 import { GAME_NS } from "./locales/game";
 import "./reel.css";
+
+const PRIZE_SLOT = 24;
+const CARD_COUNT = PRIZE_SLOT + 5;
 
 /** The reel itself: the strip, the result of the last open and the two actions. */
 export function Roulette({ balance, busy, retry, receipt, includeDecor = false, error, onOpen }: { balance: number; busy: boolean; retry: boolean; receipt: SpinReceipt | null; includeDecor?: boolean; error: string; onOpen: () => void }) {
@@ -28,14 +31,28 @@ export function Roulette({ balance, busy, retry, receipt, includeDecor = false, 
   const rarity = receipt ? rarityOf(receipt.itemId) : null;
   const eligible = catalog.filter((item) => !("weight" in item) || item.weight !== 0);
   const items = includeDecor ? [...SCENE_REWARDS, ...eligible] : eligible;
-  const cards = Array.from({ length: 15 }, (_, index) =>
-    index === 7 && receipt ? receipt.itemId : items[Math.floor(index * items.length / 15)]!.id,
-  );
+  const previews = receipt && items.length > 1 ? items.filter((item) => item.id !== receipt.itemId) : items;
+  const cards = Array.from({ length: CARD_COUNT }, (_, index) => {
+    if (index === PRIZE_SLOT && receipt) return receipt.itemId;
+    // Interleave previews from across the catalog, which is grouped by rarity.
+    const previewSlot = (index * 11) % CARD_COUNT;
+    return previews[Math.floor(previewSlot * previews.length / CARD_COUNT)]?.id;
+  });
+  const reveal = receipt && skippedId !== receipt.requestId && !document.hidden;
   return <section className="ny-reel-panel">
-    <div className="ny-reel" aria-hidden="true"><div key={receipt?.requestId ?? "empty"} className={`ny-reel-track${receipt && skippedId !== receipt.requestId ? " ny-reel-reveal" : ""}`}>{cards.map((id, i) => <div className={`ny-reel-card ny-border-${rarityOf(id) ?? "common"}`} key={i}><Ornament itemId={id} locale={locale} /></div>)}</div></div>
+    <div className="ny-reel" aria-hidden="true">
+      <div key={receiptId ?? "empty"} className={`ny-reel-track${reveal ? " ny-reel-reveal" : ""}`}
+        style={{ "--ny-prize-slot": PRIZE_SLOT } as CSSProperties}>
+        {cards.map((id, index) => (
+          <div className="ny-reel-card" data-rarity={id ? rarityOf(id) ?? undefined : undefined} key={index}>
+            {id && <Ornament itemId={id} locale={locale} />}
+          </div>
+        ))}
+      </div>
+    </div>
     <div aria-live="polite" className={receipt ? "ny-reel-result" : undefined} data-rarity={rarity ?? undefined}>
       {receipt && <>
-        <span key={receipt.requestId} className={`ny-result-art${skippedId !== receipt.requestId ? " ny-result-reveal" : ""}`}>
+        <span key={receipt.requestId} className={`ny-result-art${reveal ? " ny-result-reveal" : ""}`}>
           <Ornament itemId={receipt.itemId} locale={locale} />
         </span>
         <div>

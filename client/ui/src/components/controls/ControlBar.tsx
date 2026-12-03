@@ -1,5 +1,5 @@
 import { AlertTriangle, LogIn, RefreshCw } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { QualityIndicator } from "@/components/common/QualityIndicator";
@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import type { MediaIssue, MediaIssueKind } from "@/core/api";
 import { joinVoiceChannel } from "@/lib/channels";
 import { qualityFor } from "@/lib/quality";
-import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useVoiceStore } from "@/store/voiceStore";
@@ -125,7 +124,7 @@ function VoiceIssue({
  * A failed, opening or reconnecting room names the phase instead, and a media
  * issue adds its cause and countdown in the middle of the bar (P40 A5).
  */
-export function ControlBar({ musicPlayer }: { musicPlayer?: ReactNode }) {
+export function ControlBar() {
   const { t } = useTranslation();
   const state = useCoreStore((core) => core.state);
   const openConnect = useAppStore((app) => app.openConnect);
@@ -163,19 +162,13 @@ export function ControlBar({ musicPlayer }: { musicPlayer?: ReactNode }) {
   return (
     <footer
       data-testid="control-bar"
-      className={cn(
-        "flex min-h-14 shrink-0 items-end gap-x-3 bg-chrome px-3",
-        musicPlayer && "max-[760px]:grid max-[760px]:grid-cols-2",
-      )}
+      className="flex min-h-14 shrink-0 items-end gap-x-3 bg-chrome px-3"
     >
-      <div className={cn("flex min-h-14 w-[236px] min-w-0 items-center gap-2.5", musicPlayer && "max-[760px]:w-auto")}>
+      <div className="flex min-h-14 w-[236px] min-w-0 items-center gap-2.5">
         <ProfileMenu />
       </div>
 
-      <div className={cn(
-        "flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1",
-        musicPlayer && "max-[760px]:col-span-2 max-[760px]:row-start-1",
-      )}>
+      <div className="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1">
         {!connected ? (
           <Button
             variant="secondary"
@@ -189,10 +182,9 @@ export function ControlBar({ musicPlayer }: { musicPlayer?: ReactNode }) {
         ) : issue ? (
           <VoiceIssue issue={issue} channelId={issueChannelId} />
         ) : null}
-        {musicPlayer}
       </div>
 
-      <div className={cn("flex min-h-14 w-[260px] items-center justify-end gap-3", musicPlayer && "max-[760px]:w-auto")}>
+      <div className="flex min-h-14 w-[260px] items-center justify-end gap-3">
         <div className="flex items-center gap-1.5 text-[11px] text-muted">
           <QualityIndicator quality={connection} />
           <span className="tabular-nums">

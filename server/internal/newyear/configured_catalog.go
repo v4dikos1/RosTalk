@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	"image/png"
@@ -20,6 +22,14 @@ import (
 
 const CatalogLimit = 200
 const CatalogUploadLimit = 2 << 20
+const CatalogChanceTotal = 10_000
+const catalogChancesKey = "new_year_catalog_chances"
+
+type CatalogChance struct {
+	ID             string `json:"id"`
+	Weight         int64  `json:"weight"`
+	ExpectedWeight int64  `json:"expectedWeight"`
+}
 
 type CatalogItem struct {
 	ID        string `json:"id"`
@@ -74,7 +84,7 @@ func (s *Service) CatalogImage(ctx context.Context, hash string) ([]byte, error)
 	return s.store.Queries().GetNYCatalogImage(ctx, hash)
 }
 
-func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content []byte) (CatalogItem, error) {
+func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content []byte, preserveWeight bool) (CatalogItem, error) {
 	item.Title = strings.TrimSpace(item.Title)
 	if utf8.RuneCountInString(item.Title) > 100 || item.Weight < 0 || item.Weight > 1_000_000 ||
 		(item.Rarity != "common" && item.Rarity != "rare" && item.Rarity != "epic" && item.Rarity != "legendary") {
@@ -103,6 +113,9 @@ func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content
 		item.ID = "custom-" + hex.EncodeToString(id[:])
 	}
 	err = s.store.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockNYSeason(ctx, Season); err != nil {
+			return err
+		}
 		items, _, err := configuredCatalog(ctx, q)
 		if err != nil {
 			return err
@@ -111,13 +124,16 @@ func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content
 			return ErrInvalidRequest
 		}
 		found := create
-		total := item.Weight
+		total := int64(0)
 		for _, current := range items {
 			if current.ID != item.ID {
 				total += current.Weight
 				continue
 			}
 			found = true
+			if preserveWeight {
+				item.Weight = current.Weight
+			}
 			if !knownItem(item.ID) && item.Title == "" {
 				return ErrInvalidRequest
 			}
@@ -125,7 +141,7 @@ func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content
 				item.ImageHash = current.ImageHash
 			}
 		}
-		if !found || total == 0 {
+		if !found || total+item.Weight == 0 {
 			return ErrInvalidRequest
 		}
 		return q.PutNYCatalogItem(ctx, db.PutNYCatalogItemParams{
@@ -134,6 +150,59 @@ func (s *Service) SaveCatalogItem(ctx context.Context, item CatalogItem, content
 		})
 	})
 	return item, err
+}
+
+// SaveCatalogChances commits the complete percentage table under one transaction.
+func (s *Service) SaveCatalogChances(ctx context.Context, changes []CatalogChance) ([]CatalogItem, error) {
+	if len(changes) == 0 || len(changes) > CatalogLimit {
+		return nil, ErrInvalidRequest
+	}
+	byID := make(map[string]CatalogChance, len(changes))
+	var total int64
+	for _, change := range changes {
+		if _, exists := byID[change.ID]; exists || change.Weight < 0 || change.Weight > CatalogChanceTotal {
+			return nil, ErrInvalidRequest
+		}
+		byID[change.ID] = change
+		total += change.Weight
+	}
+	if total != CatalogChanceTotal {
+		return nil, ErrInvalidRequest
+	}
+	var result []CatalogItem
+	err := s.store.InTx(ctx, func(q *db.Queries) error {
+		// Take the SQLite write lock before reading weights. This flag also
+		// keeps an explicitly saved default table on the weighted draw.
+		if err := q.UpsertSetting(ctx, db.UpsertSettingParams{
+			Key: catalogChancesKey, Value: "1", UpdatedAt: s.now().Unix(),
+		}); err != nil {
+			return err
+		}
+		items, _, err := configuredCatalog(ctx, q)
+		if err != nil {
+			return err
+		}
+		if len(items) != len(changes) {
+			return ErrCatalogConflict
+		}
+		for i, item := range items {
+			change, ok := byID[item.ID]
+			if !ok || change.ExpectedWeight != item.Weight {
+				return ErrCatalogConflict
+			}
+			if change.Weight != item.Weight {
+				if err := q.PutNYCatalogItem(ctx, db.PutNYCatalogItemParams{
+					ItemID: item.ID, Title: item.Title, Rarity: item.Rarity, Weight: change.Weight,
+				}); err != nil {
+					return err
+				}
+				items[i].Weight = change.Weight
+			}
+		}
+		result = items
+		return nil
+	})
+	return result, err
 }
 
 func catalogSprite(data []byte) ([]byte, error) {
@@ -180,7 +249,13 @@ func (s *Service) drawCatalog(ctx context.Context, q *db.Queries, decor int64) (
 		return "", err
 	}
 	if !configured {
-		return s.drawItem(decor)
+		_, err := q.GetSetting(ctx, catalogChancesKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return s.drawItem(decor)
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 	for _, reward := range []CatalogItem{
 		{ID: "scene-gifts", Weight: 500}, {ID: "scene-snowman", Weight: 300}, {ID: "scene-deer", Weight: 92},

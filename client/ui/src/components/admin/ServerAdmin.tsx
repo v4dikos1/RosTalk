@@ -40,6 +40,7 @@ import { MembersPanel } from "./MembersPanel";
 import { RoleEditor } from "./RoleEditor";
 import { ServerGeneral } from "./ServerGeneral";
 import { MusicCookiesPanel } from "./MusicCookiesPanel";
+import { SoundCloudPanel } from "./SoundCloudPanel";
 
 type AdminTab = AdminTabId;
 const CatalogAdmin = lazy(() => import("@/features/new-year/CatalogAdmin"));
@@ -53,6 +54,7 @@ const TAB_ICONS = {
   audit: ScrollText,
   tokens: KeyRound,
   gif: Film,
+  soundCloud: Music2,
   newYear: TreePine,
   musicCookies: Music2,
 } as const;
@@ -77,6 +79,7 @@ export function ServerAdmin() {
       "audit",
       "tokens",
       "gif",
+      "soundCloud",
       "newYear",
       "musicCookies",
     ];
@@ -225,6 +228,7 @@ export function ServerAdmin() {
           <ApiTokensPanel roles={roles} actorHighest={actorHighest} manageServer={manageServer} />
         ) : null}
         {tab === "gif" ? <GifPanel /> : null}
+        {tab === "soundCloud" && manageServer && state.server ? <SoundCloudPanel key={state.server.id} /> : null}
         {tab === "newYear" ? <Suspense fallback={null}><CatalogAdmin /></Suspense> : null}
         {tab === "musicCookies" ? <MusicCookiesPanel /> : null}
       </div>

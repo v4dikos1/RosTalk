@@ -15,7 +15,29 @@
 .new-year-game .ny-flakes-balance strong { color: var(--foreground); font-weight: 500; }
 .new-year-game .ny-reel-source { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
 
-.new-year-game .ny-reel-panel { display: grid; gap: 8px; }
+.new-year-game .ny-reel-panel {
+  --ny-spin-duration: 2800ms;
+  display: grid;
+  gap: 8px;
+}
+.new-year-game .ny-reel-panel [data-rarity="rare"] {
+  --ny-rarity-edge: #8bc7ed;
+  --ny-rarity-surface: #1c2a33;
+  --ny-rarity-ink: #bbdef5;
+  --ny-result-motion: ny-rare-lift 320ms ease-out;
+}
+.new-year-game .ny-reel-panel [data-rarity="epic"] {
+  --ny-rarity-edge: #c8a9f3;
+  --ny-rarity-surface: #2c2338;
+  --ny-rarity-ink: #e6cef9;
+  --ny-result-motion: ny-epic-bounce 440ms ease-out;
+}
+.new-year-game .ny-reel-panel [data-rarity="legendary"] {
+  --ny-rarity-edge: #f5c670;
+  --ny-rarity-surface: #362715;
+  --ny-rarity-ink: #ffe7b5;
+  --ny-result-motion: ny-legendary-reveal 600ms ease-out;
+}
 .new-year-game .ny-reel {
   position: relative;
   height: 76px;
@@ -36,26 +58,33 @@
   border-right: 4px solid transparent;
   pointer-events: none;
 }
-/* Fifteen 56 px cards with 8 px gaps, centered on the mark. */
 .new-year-game .ny-reel-track {
+  --ny-reel-card-size: 56px;
+  --ny-reel-gap: 8px;
+  --ny-reel-step: calc(var(--ny-reel-card-size) + var(--ny-reel-gap));
   position: relative;
   left: 50%;
   display: flex;
   width: max-content;
   height: 100%;
   align-items: center;
-  gap: 8px;
-  margin-left: -476px;
+  gap: var(--ny-reel-gap);
+  margin-left: calc(-1 * (var(--ny-prize-slot) * var(--ny-reel-step) + var(--ny-reel-card-size) / 2));
 }
-.new-year-game .ny-reel-reveal { animation: ny-reel-reveal 1100ms cubic-bezier(.15, .55, .15, 1); }
-@keyframes ny-reel-reveal { from { transform: translateX(280px); } to { transform: none; } }
+.new-year-game .ny-reel-reveal {
+  animation: ny-reel-reveal var(--ny-spin-duration) cubic-bezier(.12, .52, .22, 1);
+}
+@keyframes ny-reel-reveal {
+  from { transform: translateX(calc(19 * var(--ny-reel-step))); }
+  to { transform: none; }
+}
 .new-year-game .ny-reel-card {
-  width: 56px;
-  height: 56px;
+  width: var(--ny-reel-card-size);
+  height: var(--ny-reel-card-size);
   flex: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--ny-rarity-edge, var(--border));
   border-radius: var(--ui-radius-sm);
-  background: var(--surface);
+  background: var(--ny-rarity-surface, var(--surface));
 }
 .new-year-game .ny-reel-result {
   display: flex;
@@ -63,25 +92,51 @@
   align-items: center;
   gap: 8px;
   padding: 8px;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--ny-rarity-edge, var(--border));
   border-radius: var(--ui-radius-sm);
-  background: var(--surface-raised);
+  background: var(--ny-rarity-surface, var(--surface-raised));
   font-size: 13px;
   line-height: 18px;
 }
 .new-year-game .ny-reel-result p { margin: 0; }
-.new-year-game .ny-reel-result .ny-rarity-text { color: var(--muted-foreground); }
-.new-year-game .ny-reel-result[data-rarity="legendary"] { border-color: #e6b866; background: #302214; color: #ffe7b5; }
-.new-year-game .ny-result-art { width: 48px; height: 48px; flex: none; }
-.new-year-game .ny-reel-result[data-rarity="legendary"] .ny-result-reveal { animation: ny-legendary-reveal 850ms ease-out; }
-@keyframes ny-legendary-reveal {
-  from { transform: scale(.78); opacity: .55; }
-  35% { transform: scale(1.12); opacity: 1; }
-  to { transform: none; opacity: 1; }
+.new-year-game .ny-reel-result :is(.ny-rarity-rare, .ny-rarity-epic, .ny-rarity-legendary) {
+  color: var(--ny-rarity-ink);
 }
-.new-year-game .ny-shell[data-hidden] :is(.ny-reel-reveal, .ny-result-reveal) { animation: none; }
+.new-year-game .ny-result-art { position: relative; isolation: isolate; width: 48px; height: 48px; flex: none; }
+.new-year-game .ny-result-reveal {
+  animation: var(--ny-result-motion, none);
+  animation-delay: var(--ny-spin-duration);
+}
+.new-year-game [data-rarity="legendary"] > .ny-result-reveal::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 18px 8px #f5c670aa;
+  opacity: 0;
+  animation: ny-legendary-halo 600ms ease-out var(--ny-spin-duration);
+}
+@keyframes ny-rare-lift {
+  45% { transform: translateY(-4px); }
+}
+@keyframes ny-epic-bounce {
+  38% { transform: translateY(-5px) scale(1.11); }
+  73% { transform: scale(.97); }
+}
+@keyframes ny-legendary-reveal {
+  35% { transform: translateY(-3px) scale(1.16); }
+}
+@keyframes ny-legendary-halo {
+  from { transform: scale(.65); }
+  32% { opacity: 1; }
+  to { transform: none; }
+}
+.new-year-game .ny-shell[data-hidden] :is(.ny-reel-reveal, .ny-result-reveal),
+.new-year-game .ny-shell[data-hidden] [data-rarity="legendary"] > .ny-result-reveal::before { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .new-year-game .ny-reel-reveal, .new-year-game .ny-reel-result[data-rarity="legendary"] .ny-result-reveal { animation: none; }
+  .new-year-game :is(.ny-reel-reveal, .ny-result-reveal),
+  .new-year-game [data-rarity="legendary"] > .ny-result-reveal::before { animation: none; }
 }
 .new-year-game .ny-reel-actions { display: grid; gap: 8px; }
 .new-year-game .ny-reel-actions > button { width: 100%; }

@@ -1,6 +1,6 @@
 // Package backup writes and restores the single RosTalk server archive: the
 // SQLite database, the TLS/identity keys, ACME state, the pending admin invite
-// and the GIF API key. `rostalk-server backup` and `rostalk-server restore` are
+// and the GIF and SoundCloud credentials. `rostalk-server backup` and `rostalk-server restore` are
 // thin wrappers.
 //
 // The database goes into the archive through store.Snapshot (VACUUM INTO), so a
@@ -29,6 +29,7 @@ import (
 
 	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/legacy"
+	"github.com/v4dikos1/RosTalk/server/internal/music"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
 )
 
@@ -246,6 +247,10 @@ func collectFiles(dataDir, outPath, snapshotDir string) ([]collectedFile, error)
 		}
 		name := filepath.ToSlash(rel)
 		if name == DatabaseName || name == DatabaseName+"-wal" || name == DatabaseName+"-shm" {
+			return nil
+		}
+		if strings.HasPrefix(name, "."+gifs.KeyFileName+".tmp-") ||
+			strings.HasPrefix(name, "."+music.SearchCredentialsFile+".tmp-") {
 			return nil
 		}
 		if p == outPath || p == outPath+".tmp" {
@@ -677,7 +682,7 @@ func restoredMode(name string, recorded uint32) fs.FileMode {
 		name == "ca.key",
 		name == "server.key",
 		name == "admin-invite",
-		name == gifs.KeyFileName:
+		name == gifs.KeyFileName || name == music.SearchCredentialsFile:
 		return 0o600
 	case strings.HasPrefix(name, "files/"):
 		// Attachments are private to the conversations that reference them.

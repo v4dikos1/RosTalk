@@ -40,6 +40,7 @@ const ACTION_KEYS: Record<string, string> = {
   "api_token.create": "tokenCreate",
   "api_token.revoke": "tokenRevoke",
   "gif.key_set": "gifKeySet",
+  "music.credentials_set": "soundCloudCredentialsSet",
   "gif.key_clear": "gifKeyClear",
   "gif.enable": "gifEnable",
   "gif.disable": "gifDisable",

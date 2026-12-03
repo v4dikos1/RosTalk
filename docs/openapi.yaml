@@ -904,25 +904,39 @@ paths:
         '200': { description: The catalogue, with optional image hashes and drop weights. }
         '401': { description: A connected user's session token is required. }
     put:
-      summary: Add or update an ornament with the manage_server permission.
-      description: An empty id creates an ornament. Image is optional when updating and required when creating.
+      summary: Update the ornament catalogue with the manage_server permission.
+      description: An empty id creates an ornament. Image is optional when updating and required when creating. A chances request replaces the complete chance table atomically.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [id, title, rarity, weight]
+              oneOf:
+                - required: [id, title, rarity, weight]
+                - required: [chances]
               properties:
                 id: { type: string }
                 title: { type: string, maxLength: 100 }
                 rarity: { type: string, enum: [common, rare, epic, legendary] }
                 weight: { type: integer, minimum: 0, maximum: 1000000 }
                 image: { type: string, format: byte }
+                preserveWeight: { type: boolean, description: Keep the current weight on metadata updates. }
+                chances:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [id, weight, expectedWeight]
+                    properties:
+                      id: { type: string }
+                      weight: { type: integer, minimum: 0, maximum: 10000, description: Hundredths of a percent. All entries must sum to 10000. }
+                      expectedWeight: { type: integer, description: The original weight from the loaded catalogue. }
       responses:
-        '200': { description: The saved ornament. }
+        '200': { description: The saved ornament or the updated catalogue for a chances request. }
         '400': { description: Invalid ornament or image. }
         '403': { description: The manage_server permission is required. }
+        '409': { description: The catalogue changed after the chances editor opened. }
         '413': { description: Request body too large. }
         '429': { description: Rate limit reached. }
   /events/new-year/catalog/images/{hash}:
@@ -1211,6 +1225,48 @@ paths:
         '401': { description: A connected user's session token is required. }
         '429': { description: Search rate limit reached. }
         '501': { description: SoundCloud search is unavailable on this server. }
+        '502': { description: The SoundCloud API request failed. }
+  /music/settings:
+    get:
+      summary: Read the source of the SoundCloud search credentials.
+      description: Requires manage_server.
+      responses:
+        '200': &soundCloudSettings
+          description: The credential source.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source]
+                properties:
+                  source: { type: string, enum: [none, environment, saved] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '501': { description: The server has no SoundCloud settings service. }
+    put:
+      summary: Verify and replace SoundCloud search credentials.
+      description: Requires manage_server. A successful response never includes credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [clientId, clientSecret]
+              properties:
+                clientId: { type: string, maxLength: 256 }
+                clientSecret: { type: string, maxLength: 256, writeOnly: true }
+      responses:
+        '200': *soundCloudSettings
+        '400': { description: The request is invalid or SoundCloud rejected the credentials. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { description: The credential verification rate limit was reached. }
+        '500': { description: The credentials could not be saved. }
+        '501': { description: The server has no SoundCloud settings service. }
         '502': { description: The SoundCloud API request failed. }
   /gifs/trending:
     get:
