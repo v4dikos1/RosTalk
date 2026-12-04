@@ -21,6 +21,12 @@
 # Running it again upgrades the binary and the unit; the data directory is
 # never touched (except for the one-time data-directory permissions).
 #
+# The optional --gateway-tar installs the external music gateway from the
+# release tarball: it extracts under /usr/local/lib/rostalk-music-gateway,
+# writes a 0600 environment file with a generated token and a free loopback
+# port, and adds the gateway unit and the server's EnvironmentFile. The token
+# is preserved on upgrade and is never printed.
+#
 # This file is POSIX sh on purpose: ubuntu, debian and fedora minimal images have
 # no bash guarantee. See docs/INSTALL.md.
 
@@ -37,6 +43,10 @@ SERVICE=rostalk-server
 UNIT=/etc/systemd/system/$SERVICE.service
 DEFAULT_DATA=/var/lib/rostalk
 DEFAULT_BIN=/usr/local/bin/rostalk-server
+GATEWAY_SERVICE=rostalk-music-gateway
+GATEWAY_UNIT=/etc/systemd/system/$GATEWAY_SERVICE.service
+GATEWAY_ROOT=/usr/local/lib/rostalk-music-gateway
+GATEWAY_BIN=/usr/local/bin/rostalk-music-gateway
 
 BASE_URL=${ROSTALK_RELEASE_BASE:-}
 # GitHub repository of the official releases, owner/name. Used only when no
@@ -60,6 +70,7 @@ NAT=${ROSTALK_NAT:-off}
 LISTEN=${ROSTALK_LISTEN:-:7443}
 NO_SYSTEMD=0
 NO_START=0
+GATEWAY_TAR=
 
 # Which settings were given explicitly (command line or environment). During a
 # migration from Hearth these win over the old unit; everything else is
@@ -103,6 +114,8 @@ Usage: install.sh [options]
   --listen ADDR       control plane listen address (default :7443)
   --log-file PATH     size-rotated log file (default <data>/logs/rostalk-server.log;
                       pass an empty value to log to the journal only)
+  --gateway-tar PATH  optional music gateway release tarball; installs the
+                      gateway unit, a 0600 env file and a loopback address
   --no-systemd        do not call systemctl (containers and tests)
   --no-start          install files and the unit, but do not start anything
   -h, --help          this text
@@ -148,6 +161,8 @@ while [ $# -gt 0 ]; do
 	--listen=*) LISTEN=${1#--listen=}; LISTEN_SET=1; shift ;;
 	--log-file) [ $# -ge 2 ] || die "--log-file needs a value (use --log-file= for the journal only)"; LOG_FILE=$2; LOG_FILE_SET=1; shift 2 ;;
 	--log-file=*) LOG_FILE=${1#--log-file=}; LOG_FILE_SET=1; shift ;;
+	--gateway-tar) [ $# -ge 2 ] || die "--gateway-tar needs a value"; GATEWAY_TAR=$2; shift 2 ;;
+	--gateway-tar=*) GATEWAY_TAR=${1#--gateway-tar=}; shift ;;
 	--no-systemd) NO_SYSTEMD=1; shift ;;
 	--no-start) NO_START=1; shift ;;
 	-h | --help) usage; exit 0 ;;
@@ -343,6 +358,7 @@ verify_signature() { # file-with-checksums signature
 
 BIN_TMP=$TMP/rostalk-server
 ASSET_NAME=
+SUMS_FILE=
 
 if [ -n "$FROM_FILE" ]; then
 	[ -f "$FROM_FILE" ] || die "$FROM_FILE does not exist"
@@ -357,6 +373,7 @@ if [ -n "$FROM_FILE" ]; then
 		if [ -f "$SUMS.sig" ]; then
 			verify_signature "$VERIFY_SUMS" "$SUMS.sig"
 		fi
+		SUMS_FILE=$VERIFY_SUMS
 		want=$(awk -v n="$ASSET_NAME" '{ name=$2; sub(/^\*/, "", name); if (name == n) { print $1; exit } }' "$VERIFY_SUMS")
 		[ -n "$want" ] || die "$ASSET_NAME is not listed in $SUMS"
 		[ "$want" = "$(sha256_of "$BIN_TMP")" ] || die "checksum mismatch for $ASSET_NAME"
@@ -396,11 +413,59 @@ else
 
 	info "downloading $ASSET_NAME"
 	fetch "$BASE_URL/$ASSET_NAME" "$BIN_TMP" || die "cannot download $BASE_URL/$ASSET_NAME"
+	SUMS_FILE=$TMP/SHA256SUMS
 	want=$(awk -v n="$ASSET_NAME" '{ name=$2; sub(/^\*/, "", name); if (name == n) { print $1; exit } }' "$TMP/SHA256SUMS")
 	[ -n "$want" ] || die "$ASSET_NAME is not listed in SHA256SUMS"
 	[ "$want" = "$(sha256_of "$BIN_TMP")" ] || die "checksum mismatch for $ASSET_NAME"
 	chmod 0755 "$BIN_TMP"
 	info "checksum verified for $ASSET_NAME"
+fi
+
+# ------------------------------------------------------- gateway tarball ---
+
+GATEWAY_VERSION=
+if [ -n "$GATEWAY_TAR" ]; then
+	[ -f "$GATEWAY_TAR" ] || die "$GATEWAY_TAR does not exist"
+	gw_name=$(basename "$GATEWAY_TAR")
+	case "$gw_name" in
+	rostalk-music-gateway_*_linux_"$ARCH".tar.gz) ;;
+	*) die "--gateway-tar must be named rostalk-music-gateway_<version>_linux_$ARCH.tar.gz, got $gw_name" ;;
+	esac
+	GATEWAY_VERSION=${gw_name#rostalk-music-gateway_}
+	GATEWAY_VERSION=${GATEWAY_VERSION%_linux_"$ARCH".tar.gz}
+	case "$GATEWAY_VERSION" in
+	'' | .* | *..* | *[!A-Za-z0-9._-]*) die "bad gateway version in $gw_name" ;;
+	esac
+	if [ -n "$VERSION" ] && [ "$GATEWAY_VERSION" != "$VERSION" ]; then
+		die "$gw_name is version $GATEWAY_VERSION, but the release is $VERSION"
+	fi
+	if [ -n "$SUMS_FILE" ]; then
+		want=$(awk -v n="$gw_name" '{ name=$2; sub(/^\*/, "", name); if (name == n) { print $1; exit } }' "$SUMS_FILE")
+		[ -n "$want" ] || die "$gw_name is not listed in SHA256SUMS"
+		[ "$want" = "$(sha256_of "$GATEWAY_TAR")" ] || die "checksum mismatch for $gw_name"
+		info "checksum verified for $gw_name"
+	elif [ "$INSECURE" -eq 0 ]; then
+		die "SHA256SUMS is not available to verify $gw_name"
+	else
+		echo "install.sh: WARNING: $gw_name was not checked against SHA256SUMS" >&2
+	fi
+	tar_list=$(tar -tzf "$GATEWAY_TAR" 2>/dev/null) ||
+		die "$gw_name is not a readable .tar.gz"
+	set -f
+	for entry in $tar_list; do
+		case "$entry" in
+		/* | .. | ../* | */.. | */../*)
+			set +f
+			die "$gw_name contains an unsafe path: $entry"
+			;;
+		esac
+	done
+	set +f
+	for need in bin/rostalk-music-gateway bin/yt-dlp bin/ffmpeg VERSION \
+		LICENSES/yt-dlp.txt LICENSES/ffmpeg.txt; do
+		printf '%s\n' "$tar_list" | grep -qx "$need" ||
+			die "$gw_name is missing $need"
+	done
 fi
 
 # ------------------------------------------------- migration from Hearth ---
@@ -636,6 +701,158 @@ fi
 # repeated run still reads the parked unit and keeps its settings.
 MIGRATION_ACTIVE=0
 
+# ----------------------------------------------------------- music gateway ---
+# The gateway is optional. It is enabled by --gateway-tar or by an existing
+# environment file from an earlier install; the token is never printed and is
+# shared with the server through one 0600 file.
+
+GATEWAY_ENV=$DATA/music-gateway.env
+GATEWAY_DATA=$DATA/music-gateway
+GATEWAY_ENABLED=0
+GATEWAY_WAS_ACTIVE=0
+GATEWAY_INSTALLED=
+GATEWAY_ADDR=
+GATEWAY_TOKEN=
+
+if [ -n "$GATEWAY_TAR" ] || [ -f "$GATEWAY_ENV" ]; then
+	GATEWAY_ENABLED=1
+fi
+
+port_busy() { # port
+	if command -v ss >/dev/null 2>&1; then
+		ss -ltn 2>/dev/null | awk -v p="$1" '$4 ~ (":" p "$") { found = 1 } END { exit !found }'
+	elif command -v netstat >/dev/null 2>&1; then
+		netstat -ltn 2>/dev/null | awk -v p="$1" '$4 ~ (":" p "$") { found = 1 } END { exit !found }'
+	else
+		return 1
+	fi
+}
+
+pick_gateway_port() {
+	for p in 7893 7894 7895 7896 7897 7898 7899; do
+		if ! port_busy "$p"; then
+			printf '%s' "$p"
+			return 0
+		fi
+	done
+	return 1
+}
+
+new_gateway_token() {
+	token=
+	if command -v od >/dev/null 2>&1; then
+		token=$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\r\n')
+	fi
+	if [ -z "$token" ] && command -v openssl >/dev/null 2>&1; then
+		token=$(openssl rand -hex 32 2>/dev/null || true)
+	fi
+	case "$token" in
+	'' | *[!0-9a-fA-F]*) return 1 ;;
+	esac
+	if [ ${#token} -ne 64 ]; then
+		return 1
+	fi
+	printf '%s' "$token" | tr 'A-F' 'a-f'
+}
+
+if [ "$GATEWAY_ENABLED" -eq 1 ]; then
+	if [ -f "$GATEWAY_ENV" ]; then
+		GATEWAY_ADDR=$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_ADDR=//p' "$GATEWAY_ENV" | sed -n '1p')
+		GATEWAY_TOKEN=$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_TOKEN=//p' "$GATEWAY_ENV" | sed -n '1p')
+	fi
+	case "$GATEWAY_ADDR" in
+	127.0.0.1:*) GATEWAY_PORT=${GATEWAY_ADDR#127.0.0.1:} ;;
+	*) GATEWAY_ADDR=; GATEWAY_PORT= ;;
+	esac
+	case "$GATEWAY_PORT" in
+	'' | *[!0-9]*) GATEWAY_ADDR= ;;
+	esac
+	case "$GATEWAY_TOKEN" in
+	'' | *[!0-9a-fA-F]*) GATEWAY_TOKEN= ;;
+	esac
+	if [ ${#GATEWAY_TOKEN} -ne 64 ]; then
+		GATEWAY_TOKEN=
+	fi
+	GATEWAY_TOKEN=$(printf '%s' "$GATEWAY_TOKEN" | tr 'A-F' 'a-f')
+
+	gateway_env_needs_write=0
+	if [ -z "$GATEWAY_ADDR" ]; then
+		gw_port=$(pick_gateway_port) ||
+			die "no free loopback port in 7893-7899 for the music gateway"
+		GATEWAY_ADDR=127.0.0.1:$gw_port
+		gateway_env_needs_write=1
+	fi
+	if [ -z "$GATEWAY_TOKEN" ]; then
+		GATEWAY_TOKEN=$(new_gateway_token) ||
+			die "cannot generate the music gateway token (need od or openssl)"
+		gateway_env_needs_write=1
+	fi
+	if [ ! -f "$GATEWAY_ENV" ] || [ "$gateway_env_needs_write" -eq 1 ] ||
+		! grep -Fqx "ROSTALK_MUSIC_GATEWAY_ADDR=$GATEWAY_ADDR" "$GATEWAY_ENV" 2>/dev/null ||
+		! grep -Fqx "ROSTALK_MUSIC_GATEWAY_TOKEN=$GATEWAY_TOKEN" "$GATEWAY_ENV" 2>/dev/null; then
+		(
+			umask 077
+			cat >"$GATEWAY_ENV.new" <<EOF
+# Generated by install.sh. Shared by rostalk-server and rostalk-music-gateway.
+ROSTALK_MUSIC_GATEWAY_ADDR=$GATEWAY_ADDR
+ROSTALK_MUSIC_GATEWAY_TOKEN=$GATEWAY_TOKEN
+EOF
+		)
+		chown "$SVC_USER:$GROUP" "$GATEWAY_ENV.new"
+		chmod 0600 "$GATEWAY_ENV.new"
+		mv -f "$GATEWAY_ENV.new" "$GATEWAY_ENV"
+	fi
+	chown "$SVC_USER:$GROUP" "$GATEWAY_ENV"
+	chmod 0600 "$GATEWAY_ENV"
+	install -d -m 0750 -o "$SVC_USER" -g "$GROUP" "$GATEWAY_DATA"
+	install -d -m 0700 -o "$SVC_USER" -g "$GROUP" "$GATEWAY_DATA/cache" "$GATEWAY_DATA/tmp"
+	info "music gateway: $GATEWAY_ADDR, env $GATEWAY_ENV (0600, token hidden)"
+fi
+
+# Stop the old gateway before its binary is replaced. --no-start leaves a
+# running instance untouched; the next real start picks up the new files.
+if [ "$GATEWAY_ENABLED" -eq 1 ] && [ -n "$GATEWAY_TAR" ] && [ "$NO_START" -eq 0 ] &&
+	[ "$NO_SYSTEMD" -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+	if systemctl is-active --quiet "$GATEWAY_SERVICE" 2>/dev/null; then
+		GATEWAY_WAS_ACTIVE=1
+		systemctl stop "$GATEWAY_SERVICE"
+	fi
+fi
+
+if [ -n "$GATEWAY_TAR" ]; then
+	install -d -m 0755 "$GATEWAY_ROOT"
+	old_gateway_version=$(readlink "$GATEWAY_ROOT/current" 2>/dev/null || true)
+	case "$old_gateway_version" in
+	'' | .* | *..* | *[!A-Za-z0-9._-]*) old_gateway_version= ;;
+	esac
+	if [ -n "$old_gateway_version" ] && [ "$old_gateway_version" != "$GATEWAY_VERSION" ] &&
+		[ -d "$GATEWAY_ROOT/$old_gateway_version" ]; then
+		rm -f "$GATEWAY_ROOT/previous"
+		ln -s "$old_gateway_version" "$GATEWAY_ROOT/previous"
+	fi
+	# Replacing the same version in place is safe: the service is stopped and
+	# the previous symlink still points at the last different version.
+	rm -rf "$GATEWAY_ROOT/$GATEWAY_VERSION"
+	install -d -m 0755 "$GATEWAY_ROOT/$GATEWAY_VERSION"
+	tar -xzf "$GATEWAY_TAR" -C "$GATEWAY_ROOT/$GATEWAY_VERSION" \
+		--no-same-owner --no-same-permissions ||
+		die "cannot unpack $GATEWAY_TAR"
+	find "$GATEWAY_ROOT/$GATEWAY_VERSION" -type d -exec chmod 0755 {} +
+	chmod 0755 "$GATEWAY_ROOT/$GATEWAY_VERSION/bin/rostalk-music-gateway" \
+		"$GATEWAY_ROOT/$GATEWAY_VERSION/bin/yt-dlp" \
+		"$GATEWAY_ROOT/$GATEWAY_VERSION/bin/ffmpeg"
+	chmod 0644 "$GATEWAY_ROOT/$GATEWAY_VERSION/VERSION" \
+		"$GATEWAY_ROOT/$GATEWAY_VERSION/LICENSES/yt-dlp.txt" \
+		"$GATEWAY_ROOT/$GATEWAY_VERSION/LICENSES/ffmpeg.txt"
+	ln -sfn "$GATEWAY_VERSION" "$GATEWAY_ROOT/current"
+	install -d -m 0755 "$(dirname "$GATEWAY_BIN")"
+	ln -sfn "$GATEWAY_ROOT/current/bin/rostalk-music-gateway" "$GATEWAY_BIN"
+	GATEWAY_INSTALLED=$GATEWAY_VERSION
+	info "installed music gateway $GATEWAY_INSTALLED in $GATEWAY_ROOT/$GATEWAY_VERSION"
+elif [ "$GATEWAY_ENABLED" -eq 1 ]; then
+	GATEWAY_INSTALLED=$(readlink "$GATEWAY_ROOT/current" 2>/dev/null || true)
+fi
+
 # --------------------------------------------------------------- binary ---
 
 WAS_ACTIVE=0
@@ -699,6 +916,10 @@ if [ -n "$LOG_FILE" ]; then
 fi
 
 UNIT_TMP=$TMP/rostalk-server.service
+GATEWAY_ENV_LINE=
+if [ "$GATEWAY_ENABLED" -eq 1 ]; then
+	GATEWAY_ENV_LINE="EnvironmentFile=-$GATEWAY_ENV"
+fi
 cat >"$UNIT_TMP" <<EOF
 [Unit]
 Description=RosTalk voice server
@@ -711,6 +932,7 @@ Type=simple
 User=$SVC_USER
 Group=$GROUP
 WorkingDirectory=$DATA
+$GATEWAY_ENV_LINE
 ExecStart=$BIN $EXEC_ARGS
 Restart=on-failure
 RestartSec=3
@@ -729,6 +951,52 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 EOF
 install -m 0644 "$UNIT_TMP" "$UNIT"
+
+if [ "$GATEWAY_ENABLED" -eq 1 ]; then
+	info "writing $GATEWAY_UNIT"
+	GATEWAY_UNIT_TMP=$TMP/rostalk-music-gateway.service
+	cat >"$GATEWAY_UNIT_TMP" <<EOF
+[Unit]
+Description=RosTalk external music gateway
+Documentation=https://github.com/v4dikos1/RosTalk/blob/main/docs/music-gateway.md
+After=network-online.target $SERVICE.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=$SVC_USER
+Group=$GROUP
+# No ports are opened: the gateway only connects out, to the loopback server
+# address and to the sources the participants ask for.
+WorkingDirectory=$GATEWAY_DATA
+EnvironmentFile=-$GATEWAY_ENV
+Environment=HOME=$GATEWAY_DATA
+Environment=XDG_CACHE_HOME=$GATEWAY_DATA/cache
+Environment=TMPDIR=$GATEWAY_DATA/tmp
+Environment=PATH=$GATEWAY_ROOT/current/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$GATEWAY_BIN
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=$GATEWAY_DATA
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	install -m 0644 "$GATEWAY_UNIT_TMP" "$GATEWAY_UNIT"
+fi
 
 # ---------------------------------------------------------------- firewall ---
 
@@ -769,6 +1037,16 @@ if [ "$NO_SYSTEMD" -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl
 		else
 			info "starting $SERVICE"
 			systemctl enable --now "$SERVICE"
+		fi
+		if [ "$GATEWAY_ENABLED" -eq 1 ]; then
+			if [ "$GATEWAY_WAS_ACTIVE" -eq 1 ]; then
+				info "restarting $GATEWAY_SERVICE"
+				systemctl enable "$GATEWAY_SERVICE" >/dev/null 2>&1 || true
+				systemctl restart "$GATEWAY_SERVICE"
+			else
+				info "starting $GATEWAY_SERVICE"
+				systemctl enable --now "$GATEWAY_SERVICE"
+			fi
 		fi
 	fi
 else
@@ -816,6 +1094,14 @@ echo "RosTalk server installed:"
 echo "  binary: $BIN"
 echo "  data:   $DATA"
 echo "  unit:   $SERVICE"
+if [ "$GATEWAY_ENABLED" -eq 1 ]; then
+	if [ -n "$GATEWAY_INSTALLED" ]; then
+		echo "  gateway: $GATEWAY_INSTALLED ($GATEWAY_BIN)"
+	else
+		echo "  gateway: enabled, binary missing (rerun with --gateway-tar)"
+	fi
+	echo "  gateway env: $GATEWAY_ENV (0600; the token is not shown)"
+fi
 if [ -n "$EFFECTIVE_HOST" ]; then
 	echo "  host:   $EFFECTIVE_HOST"
 fi

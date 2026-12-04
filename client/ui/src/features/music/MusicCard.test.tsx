@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
+import { useAppStore } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useMusicStore } from "@/store/music";
@@ -28,6 +29,7 @@ function channelWithMusic(): ChannelView {
     afk: false,
     music: {
       url: "https://soundcloud.com/artist/track",
+      trackId: 42,
       startedBy: 2,
       paused: false,
       positionMs: 5_000,
@@ -48,10 +50,10 @@ function installStores(consent: "unset" | "accepted" | "declined") {
   useSettingsStore.setState({ settings, loaded: true });
 }
 
-function renderCard() {
+function renderCard(channel: ChannelView = channelWithMusic()) {
   return render(
     <MusicCard
-      channel={channelWithMusic()}
+      channel={channel}
       speakingUserIds={new Set<number>()}
       canStop
     />,
@@ -169,5 +171,43 @@ describe("MusicCard listener consent", () => {
     );
     expect(send).toHaveBeenCalledWith({ type: "play" }, origin);
     expect(second).toBeVisible();
+  });
+
+  it("gives a non-starter in the voice channel the shared queue", async () => {
+    installStores("accepted");
+    const open = vi.spyOn(useAppStore.getState(), "openMusicDialog");
+    renderCard();
+
+    await userEvent.click(screen.getByRole("button", { name: "Очередь" }));
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("hides the queue without the stream right", () => {
+    installStores("accepted");
+    const state = structuredClone(useCoreStore.getState().state!);
+    const channel = state.permissions!.channels.find((entry) => entry.channelId === 3)!;
+    channel.permissions = channel.permissions.filter((permission) => permission !== "stream");
+    useCoreStore.setState({ state });
+    renderCard();
+
+    expect(screen.queryByTestId("music-queue")).toBeNull();
+  });
+
+  it("hides the queue for a track without a queue id", () => {
+    installStores("accepted");
+    const channel = channelWithMusic();
+    channel.music!.trackId = 0;
+    renderCard(channel);
+
+    expect(screen.queryByTestId("music-queue")).toBeNull();
+  });
+
+  it("keeps the queue entry point for the starter", () => {
+    installStores("accepted");
+    const channel = channelWithMusic();
+    channel.music!.startedBy = fixtureState.selfUserId;
+    renderCard(channel);
+
+    expect(screen.getByRole("button", { name: "Очередь" })).toBeInTheDocument();
   });
 });

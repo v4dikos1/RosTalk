@@ -87,6 +87,11 @@ export function MessageList({
   // arrived meanwhile.
   const [showJump, setShowJump] = useState(false);
   const [jumpCount, setJumpCount] = useState(0);
+  // The first paint of a remounted feed must not show the top of the cache
+  // while the virtualizer is still estimating row heights (P47). The rows
+  // exist and measure, but stay invisible until the restored position has
+  // settled for a couple of frames; a brief blank feed is not a jump.
+  const [positioned, setPositioned] = useState(false);
   // P31 fallback: when a hide happened before any scroll could be remembered,
   // the raw offset still restores the streams-tab round-trip exactly.
   const savedOffset = useRef<number | null>(null);
@@ -96,6 +101,8 @@ export function MessageList({
   const restoring = useRef(false);
   const rememberFrame = useRef(0);
   const restoreFrame = useRef(0);
+  const revealFrame = useRef(0);
+  const positionedRef = useRef(false);
   const rowsRef = useRef<FeedRow[]>([]);
   const messages = useMemo(
     () => conversation?.messages ?? [],
@@ -280,6 +287,42 @@ export function MessageList({
     [],
   );
 
+  /**
+   * Reveals the feed once the first placement has stopped moving. Estimated
+   * row heights are replaced by measured ones over a few frames, which shifts
+   * every row below a measured one; showing that correction is the jump P47
+   * reports. The hidden rows still lay out and measure, so this wait is short.
+   */
+  const revealWhenSettled = useCallback(() => {
+    if (positionedRef.current) {
+      return;
+    }
+    cancelAnimationFrame(revealFrame.current);
+    let attempts = 0;
+    let quiet = 0;
+    let lastTop = Number.NaN;
+    let lastTotal = Number.NaN;
+    const check = () => {
+      const element = parentRef.current;
+      if (!element) {
+        return;
+      }
+      const top = element.scrollTop;
+      const total = virtualizerRef.current.getTotalSize();
+      quiet = top === lastTop && total === lastTotal ? quiet + 1 : 0;
+      lastTop = top;
+      lastTotal = total;
+      attempts += 1;
+      if (quiet >= 2 || attempts >= 24) {
+        positionedRef.current = true;
+        setPositioned(true);
+        return;
+      }
+      revealFrame.current = requestAnimationFrame(check);
+    };
+    revealFrame.current = requestAnimationFrame(check);
+  }, []);
+
   const restore = useCallback(
     (memory: ScrollMemory | null) => {
       if (rowsRef.current.length === 0) {
@@ -312,6 +355,7 @@ export function MessageList({
     if (memory) {
       savedOffset.current = null;
       restore(memory);
+      revealWhenSettled();
       return;
     }
     // A first page that finished while hidden has no captured offset, and a
@@ -320,11 +364,13 @@ export function MessageList({
     const offset = savedOffset.current;
     if (offset === null) {
       restore(null);
+      revealWhenSettled();
       return;
     }
     savedOffset.current = null;
     if (nearBottom.current) {
       restore(null);
+      revealWhenSettled();
       return;
     }
     let frame = 0;
@@ -338,8 +384,9 @@ export function MessageList({
       }
     };
     restoreOffset();
+    revealWhenSettled();
     return () => cancelAnimationFrame(frame);
-  }, [active, canRestore, readMemory, restore]);
+  }, [active, canRestore, readMemory, restore, revealWhenSettled]);
 
   const stale = conversation?.stale ?? false;
   useEffect(() => {
@@ -484,6 +531,7 @@ export function MessageList({
     return () => {
       cancelAnimationFrame(rememberFrame.current);
       cancelAnimationFrame(restoreFrame.current);
+      cancelAnimationFrame(revealFrame.current);
       rememberNow();
     };
   }, [rememberNow]);
@@ -607,7 +655,11 @@ export function MessageList({
         ) : null}
         <div
           data-testid="message-column"
-          className="relative mt-auto w-full"
+          className={cn(
+            "relative mt-auto w-full shrink-0",
+            // Keep layout and measurement, skip the visible correction.
+            !positioned && "invisible",
+          )}
           style={{ height: `${virtualizer.getTotalSize()}px` }}
         >
           {virtualizer.getVirtualItems().map((item) => {

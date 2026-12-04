@@ -47,6 +47,38 @@ services:
       ROSTALK_DOMAIN: ${ROSTALK_DOMAIN:-}
       ROSTALK_SOUNDCLOUD_CLIENT_ID: ${ROSTALK_SOUNDCLOUD_CLIENT_ID:-}
       ROSTALK_SOUNDCLOUD_CLIENT_SECRET: ${ROSTALK_SOUNDCLOUD_CLIENT_SECRET:-}
+      # Optional music gateway (the "music-gateway" service below). Both values
+      # must be set in .env for that profile; empty disables the external
+      # source and keeps SoundCloud working.
+      ROSTALK_MUSIC_GATEWAY_ADDR: ${ROSTALK_MUSIC_GATEWAY_ADDR:-}
+      ROSTALK_MUSIC_GATEWAY_TOKEN: ${ROSTALK_MUSIC_GATEWAY_TOKEN:-}
+    restart: unless-stopped
+
+  # Optional external music gateway (P46). It shares the server's network
+  # namespace because the embedded LiveKit signal port is loopback only, so it
+  # publishes no ports of its own and has no incoming traffic. Enable it with
+  # `docker compose --profile music up -d` after setting both gateway variables
+  # in .env. The image is built from the release tarball (docs/music-gateway.md).
+  music-gateway:
+    profiles: ["music"]
+    build:
+      context: .
+      dockerfile: music-gateway.Dockerfile
+    image: ${ROSTALK_GATEWAY_IMAGE:-rostalk-music-gateway:latest}
+    network_mode: "service:server"
+    depends_on:
+      - server
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /home/rostalk:mode=0700,uid=10001,gid=10001,size=256m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ROSTALK_MUSIC_GATEWAY_ADDR: ${ROSTALK_MUSIC_GATEWAY_ADDR:-127.0.0.1:7893}
+      ROSTALK_MUSIC_GATEWAY_TOKEN: ${ROSTALK_MUSIC_GATEWAY_TOKEN:-}
+      HOME: /home/rostalk
+      XDG_CACHE_HOME: /home/rostalk/.cache
     restart: unless-stopped
 
 volumes:

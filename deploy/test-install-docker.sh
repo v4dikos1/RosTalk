@@ -9,17 +9,27 @@
 # containers have no systemd. It covers the full path: signature, checksum,
 # architecture, user, data directory, unit and a second run (upgrade).
 #
+# The clean-container gateway cases use install.sh from the working tree, a
+# stub server binary and a fake music gateway tarball built here, because the
+# gateway tar is a release artefact and its checksum/signature path is covered
+# by the release run. They assert the unit, the 0600 env file, the symlinks,
+# the token stability on a second run and on an upgrade, and that the token is
+# never printed. GATEWAY_ONLY=1 runs only those cases (no signed release).
+#
 # MIGRATION_ONLY=1 runs only the Hearth migration cases below. They use the
 # installer from the working tree and a stub binary with --from-file, so they
 # need no signed release:
 #
 #   MIGRATION_ONLY=1 sh deploy/test-install-docker.sh
+#   GATEWAY_ONLY=1 sh deploy/test-install-docker.sh
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+HOST_ROOT=$ROOT
 DIST=${1:-"$ROOT/dist"}
 DOCKER=${DOCKER:-docker}
 MIGRATION_ONLY=${MIGRATION_ONLY:-0}
+GATEWAY_ONLY=${GATEWAY_ONLY:-0}
 
 # Git Bash converts /release into a Windows path for docker.exe unless told
 # otherwise, and docker needs a Windows path for the volume. Handle both.
@@ -34,8 +44,8 @@ MSYS* | MINGW* | CYGWIN*)
 	;;
 esac
 
-if [ "$MIGRATION_ONLY" -eq 0 ] && [ ! -f "$DIST/SHA256SUMS.sig" ]; then
-	echo "test-install-docker.sh: $DIST has no signed release; run deploy/release.sh first (or MIGRATION_ONLY=1)" >&2
+if [ "$MIGRATION_ONLY" -eq 0 ] && [ "$GATEWAY_ONLY" -eq 0 ] && [ ! -f "$DIST/SHA256SUMS.sig" ]; then
+	echo "test-install-docker.sh: $DIST has no signed release; run deploy/release.sh first (or MIGRATION_ONLY=1/GATEWAY_ONLY=1)" >&2
 	exit 1
 fi
 
@@ -56,6 +66,8 @@ run_case() {
 		test -f /etc/systemd/system/rostalk-server.service
 		id rostalk >/dev/null
 		/usr/local/bin/rostalk-server version | grep -q 'rostalk-server'
+		test ! -e /usr/local/bin/rostalk-music-gateway
+		test ! -e /var/lib/rostalk/music-gateway.env
 		sh /release/install.sh --base-url file:///release --no-systemd --preverified-signature \
 			--data /var/lib/rostalk --user rostalk --public-host $public_host >/tmp/second 2>&1
 		echo '  ok: install, verify, unit, second run'
@@ -73,16 +85,146 @@ run_case() {
 	fi
 }
 
+# ------------------------------------------------------- music gateway ---
+# A fake gateway tarball exercises install.sh --gateway-tar without a signed
+# release: the installer comes from the working tree and the server binary is a
+# stub passed with --from-file. Clean containers still prove the file layout,
+# modes, unit contents, token stability and the upgrade/rollback symlink.
+
+make_gateway_fixture() {
+	dir="$HOST_ROOT/dist/gateway-test-fixture"
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	cat >"$dir/fake-server" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+	chmod 0755 "$dir/fake-server"
+	for version in 0.0.0 0.0.1; do
+		for arch in amd64 arm64; do
+			stage="$dir/stage-$version-$arch"
+			mkdir -p "$stage/bin" "$stage/LICENSES"
+			for tool in rostalk-music-gateway yt-dlp ffmpeg; do
+				cp "$dir/fake-server" "$stage/bin/$tool"
+			done
+			echo "version=$version" >"$stage/VERSION"
+			echo "test licence" >"$stage/LICENSES/yt-dlp.txt"
+			echo "test licence" >"$stage/LICENSES/ffmpeg.txt"
+			chmod 0755 "$stage/bin/"*
+			tar -czf "$dir/rostalk-music-gateway_${version}_linux_${arch}.tar.gz" \
+				-C "$stage" bin VERSION LICENSES
+			rm -rf "$stage"
+		done
+	done
+}
+
+gateway_case() { # image, package prepare command
+	image=$1
+	prepare=$2
+	echo "== $image, music gateway install, token and upgrade =="
+	"$DOCKER" run --rm -v "$ROOT:/src:ro" "$image" sh -c "
+		set -e
+		$prepare >/dev/null 2>&1
+		case \"\$(uname -m)\" in
+		x86_64 | amd64) a=amd64 ;;
+		aarch64 | arm64) a=arm64 ;;
+		*) echo 'unsupported test architecture' >&2; exit 1 ;;
+		esac
+		fx=/src/dist/gateway-test-fixture
+		tar0=\$fx/rostalk-music-gateway_0.0.0_linux_\$a.tar.gz
+		tar1=\$fx/rostalk-music-gateway_0.0.1_linux_\$a.tar.gz
+		install_gateway() {
+			sh /src/deploy/install.sh --from-file \$fx/fake-server --insecure \
+				--gateway-tar \"\$1\" --data /var/lib/rostalk --user rostalk \
+				--public-host 192.0.2.30 --no-systemd
+		}
+		install_gateway \$tar0 >/tmp/gw1 2>&1
+		env=/var/lib/rostalk/music-gateway.env
+		gwroot=/usr/local/lib/rostalk-music-gateway
+		unit=/etc/systemd/system/rostalk-music-gateway.service
+		test -x \$gwroot/0.0.0/bin/rostalk-music-gateway
+		test \"\$(readlink \$gwroot/current)\" = 0.0.0
+		test -x /usr/local/bin/rostalk-music-gateway
+		test -f \$env
+		test \"\$(stat -c %a \$env)\" = 600
+		test \"\$(stat -c %U \$env)\" = rostalk
+		grep -q '^ROSTALK_MUSIC_GATEWAY_ADDR=127.0.0.1:789[3-9]\$' \$env
+		token1=\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_TOKEN=//p' \$env)
+		test \${#token1} -eq 64
+		case \$token1 in *[!0-9a-f]*) echo 'token is not lowercase hex' >&2; exit 1 ;; esac
+		addr1=\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_ADDR=//p' \$env)
+		grep -q '^EnvironmentFile=-/var/lib/rostalk/music-gateway.env\$' /etc/systemd/system/rostalk-server.service
+		test -f \$unit
+		grep -q '^EnvironmentFile=-/var/lib/rostalk/music-gateway.env\$' \$unit
+		for line in User=rostalk Restart=on-failure ExecStart=/usr/local/bin/rostalk-music-gateway \
+			ReadWritePaths=/var/lib/rostalk/music-gateway NoNewPrivileges=true PrivateTmp=true \
+			ProtectSystem=strict; do
+			grep -qx \"\$line\" \$unit || { echo \"gateway unit misses \$line\" >&2; exit 1; }
+		done
+		if grep -q \"\$token1\" /tmp/gw1; then echo 'the installer printed the token' >&2; exit 1; fi
+		if grep -q \"\$token1\" \$unit; then echo 'the token leaked into the unit' >&2; exit 1; fi
+		install_gateway \$tar0 >/tmp/gw2 2>&1
+		test \"\$token1\" = \"\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_TOKEN=//p' \$env)\"
+		test \"\$addr1\" = \"\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_ADDR=//p' \$env)\"
+		test \"\$(readlink \$gwroot/current)\" = 0.0.0
+		if grep -q \"\$token1\" /tmp/gw2; then echo 'the installer printed the token on the second run' >&2; exit 1; fi
+		{
+			printf '%s  %s\n' \"\$(sha256sum \$fx/fake-server | cut -d' ' -f1)\" fake-server
+			printf '%s  %s\n' \"\$(sha256sum \$tar0 | cut -d' ' -f1)\" \"\$(basename \$tar0)\"
+		} >/tmp/good-sums
+		sh /src/deploy/install.sh --from-file \$fx/fake-server --sums /tmp/good-sums --insecure \
+			--gateway-tar \$tar0 --data /var/lib/rostalk --user rostalk --no-systemd >/tmp/gwsums 2>&1
+		grep -q 'checksum verified for rostalk-music-gateway' /tmp/gwsums
+		install_gateway \$tar1 >/tmp/gw3 2>&1
+		test \"\$token1\" = \"\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_TOKEN=//p' \$env)\"
+		test \"\$(readlink \$gwroot/current)\" = 0.0.1
+		test \"\$(readlink \$gwroot/previous)\" = 0.0.0
+		test -x \$gwroot/previous/bin/rostalk-music-gateway
+		if grep -q \"\$token1\" /tmp/gw3; then echo 'the installer printed the token on upgrade' >&2; exit 1; fi
+		sh /src/deploy/install.sh --from-file \$fx/fake-server --insecure \
+			--data /var/lib/rostalk --user rostalk --no-systemd >/tmp/gw4 2>&1
+		test \"\$token1\" = \"\$(sed -n 's/^ROSTALK_MUSIC_GATEWAY_TOKEN=//p' \$env)\"
+		test -f \$unit
+		test \"\$(readlink \$gwroot/current)\" = 0.0.1
+		if grep -q \"\$token1\" /tmp/gw4; then echo 'the installer printed the token on a server-only rerun' >&2; exit 1; fi
+		{
+			printf '%s  %s\n' \"\$(sha256sum \$fx/fake-server | cut -d' ' -f1)\" fake-server
+			printf '0000000000000000000000000000000000000000000000000000000000000000  %s\n' \"\$(basename \$tar0)\"
+		} >/tmp/bad-sums
+		if sh /src/deploy/install.sh --from-file \$fx/fake-server --sums /tmp/bad-sums --insecure \
+			--gateway-tar \$tar0 --data /var/lib/rostalk --user rostalk --no-systemd >/tmp/bad 2>&1; then
+			echo 'the installer accepted a bad gateway checksum' >&2
+			exit 1
+		fi
+		grep -q 'checksum mismatch for rostalk-music-gateway' /tmp/bad
+		test \"\$(readlink \$gwroot/current)\" = 0.0.1
+		echo '  ok: unit, 0600 env, symlinks, token stable, previous kept, nothing printed'
+	"
+}
+
+
 # Package names differ: Debian needs the passwd package for useradd, Fedora
 # ships shadow-utils. openssl verifies the Ed25519 signature. The RHEL family
 # gets the same minimal set; AlmaLinux 8 has OpenSSL 1.1.1, so the client-side
 # signature fallback is checked there.
-if [ "$MIGRATION_ONLY" -eq 0 ]; then
+if [ "$MIGRATION_ONLY" -eq 0 ] && [ "$GATEWAY_ONLY" -eq 0 ]; then
 	run_case ubuntu:24.04 'apt-get update -qq && apt-get install -y -qq curl openssl ca-certificates' 192.0.2.21
 	run_case debian:12-slim 'apt-get update -qq && apt-get install -y -qq curl openssl ca-certificates passwd' 192.0.2.22
 	run_case fedora:41 'dnf install -y -q curl openssl ca-certificates shadow-utils' 192.0.2.23
 	run_case almalinux:8 'dnf install -y -q curl openssl ca-certificates shadow-utils tar iproute' 192.0.2.24 1
 	run_case rockylinux:9 'dnf install -y -q openssl ca-certificates shadow-utils tar iproute' 192.0.2.25
+fi
+
+if [ "$MIGRATION_ONLY" -eq 0 ]; then
+	make_gateway_fixture
+	gateway_case ubuntu:24.04 'apt-get update -qq && apt-get install -y -qq ca-certificates coreutils passwd tar'
+	gateway_case debian:12-slim 'apt-get update -qq && apt-get install -y -qq ca-certificates coreutils passwd tar'
+	gateway_case fedora:41 'dnf install -y -q ca-certificates coreutils shadow-utils tar'
+fi
+
+if [ "$GATEWAY_ONLY" -eq 1 ]; then
+	echo "all music gateway container checks passed"
+	exit 0
 fi
 
 # ------------------------------------------------- migration from Hearth ---

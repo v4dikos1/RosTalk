@@ -31,6 +31,9 @@ export function PluginHost() {
   const setting = settings?.plugins.newYear ?? "absent";
   const enabled = setting === "enabled" && persisted === "enabled";
   const seenKey = `rostalk.newYear.seen:${serverId}:2026-12`;
+  // The auto-open marker survives reconnects: it belongs to the reader and the
+  // server, not to one connection's clock or proxy address.
+  const openKey = `rostalk.newYear.open:${serverId}:${self?.id}:2026-12`;
   const modalBusy = app.settingsOpen || app.wizardOpen || app.connectOpen || app.hostingOpen || app.serverSettingsOpen || app.serverListOpen || app.inviteOpen || app.paletteOpen || app.avatarViewerOpen || app.channelPasswordId !== null;
 
   useEffect(() => {
@@ -67,10 +70,10 @@ export function PluginHost() {
     if (!scope || !available || modalBusy || app.newYearUninstalling || app.newYearTarget || !result?.support) return;
     if (setting === "absent" && read(seenKey) !== "1" && read(`rostalk.newYear.uninstalled:${scope}`) !== "1" && result.support.phase === "active") {
       write(seenKey, "1"); queueMicrotask(() => setPromoScope(scope));
-    } else if (enabled && result.support.phase === "active" && read(`rostalk.newYear.open:${scope}`) !== "1") {
-      write(`rostalk.newYear.open:${scope}`, "1"); app.openNewYear({ kind: "self" });
+    } else if (enabled && result.support.phase === "active" && read(openKey) !== "1") {
+      write(openKey, "1"); app.openNewYear({ kind: "self" });
     }
-  }, [scope, available, modalBusy, app.newYearUninstalling, app.newYearTarget, app.openNewYear, result, setting, enabled, seenKey]);
+  }, [scope, available, modalBusy, app.newYearUninstalling, app.newYearTarget, app.openNewYear, result, setting, enabled, seenKey, openKey]);
 
   useEffect(() => {
     const changed = previousScope.current !== "" && previousScope.current !== scope;

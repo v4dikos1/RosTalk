@@ -1380,6 +1380,7 @@ export const ru = {
       empty: "Ничего не найдено",
     },
     queue: {
+      open: "Очередь",
       title: "Треки SoundCloud",
       empty: "Очередь пуста",
       next: "Следующие треки",

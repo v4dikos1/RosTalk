@@ -38,6 +38,9 @@ client/src-tauri/gen/
 client/src-tauri/apps/server-setup/gen/
 client/src-tauri/resources/server/
 
+# Music gateway release tarball (deploy/docker); a build artifact, not a source.
+deploy/docker/music-gateway.tar.gz
+
 # Local env
 .env
 .env.local

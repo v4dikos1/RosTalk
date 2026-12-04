@@ -24,7 +24,12 @@ const DATA_DIR: &str = "/var/lib/rostalk";
 const BINARY: &str = "/usr/local/bin/rostalk-server";
 const UNIT: &str = "/etc/systemd/system/rostalk-server.service";
 const BACKUP_DIR: &str = "/var/backups/rostalk";
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+/// Bound for the pre-upload steps (package installation, backup) and the
+/// preflight. The bundle upload uses [`INSTALL_TIMEOUT`], which also covers a
+/// music gateway archive capped by `release::MAX_GATEWAY_BYTES`: 256 MiB at
+/// 1 Mbit/s alone takes about 35 minutes, so the previous 20 minutes could
+/// expire mid-upload on a slow VPS link.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// What to do when RosTalk is already installed.
@@ -597,7 +602,7 @@ impl Installer {
         redactor: &Redactor,
     ) -> Result<CommandOutput> {
         let tar = bundle.tar_stream()?;
-        let script = install_script(&bundle.binary_name, request);
+        let script = install_script(bundle, request);
         let command = RemoteCommand::root(
             ["sh", "-c", script.as_str()],
             request.sudo_password.as_ref(),
@@ -933,13 +938,22 @@ pub fn firewall_commands(kind: FirewallKind, domain: bool) -> Vec<String> {
 /// [`crate::command::shell_quote`]. `set -e` plus the EXIT trap means a failed
 /// step aborts the install and still removes the root-owned staging directory.
 #[must_use]
-fn install_script(binary_name: &str, request: &InstallRequest) -> String {
+fn install_script(bundle: &Bundle, request: &InstallRequest) -> String {
+    let binary_name = &bundle.binary_name;
     let mut install =
         format!("sh \"$d/install.sh\" --from-file \"$d/{binary_name}\" --sums \"$d/SHA256SUMS\"");
     // The client verified the Ed25519 signature with ring before upload. This
     // lets install.sh fall back to checksum-only on OpenSSL 1.1.1 (AlmaLinux 8)
     // with an explicit warning.
     install.push_str(" --preverified-signature");
+    if let Some(gateway) = &bundle.gateway {
+        // The name is the plain file name from the signed SHA256SUMS and is
+        // restricted to [A-Za-z0-9._+-] by Bundle::open, so it cannot close the
+        // double quotes or add a shell command.
+        install.push_str(" --gateway-tar \"$d/");
+        install.push_str(&gateway.name);
+        install.push('"');
+    }
     let host = effective_public_host(request);
     if !host.is_empty() {
         install.push_str(" --public-host ");
@@ -1230,6 +1244,26 @@ mod tests {
         assert!(validate_request(&value).is_err());
     }
 
+    fn bundle_with_gateway(gateway: Option<&str>) -> Bundle {
+        use crate::release::{Arch, GatewayAsset};
+
+        Bundle {
+            directory: PathBuf::from("resources/server"),
+            version: "1.2.3".to_owned(),
+            arch: Arch::Amd64,
+            binary_name: "rostalk-server_1.2.3_linux_amd64".to_owned(),
+            binary: PathBuf::from("rostalk-server_1.2.3_linux_amd64"),
+            install_sh: PathBuf::from("install.sh"),
+            sums: PathBuf::from("SHA256SUMS"),
+            sums_sig: PathBuf::from("SHA256SUMS.sig"),
+            release_pub: None,
+            gateway: gateway.map(|name| GatewayAsset {
+                name: name.to_owned(),
+                path: PathBuf::from(name),
+            }),
+        }
+    }
+
     #[test]
     fn the_install_script_unpacks_as_root_and_quotes_its_arguments() {
         let mut value = request();
@@ -1240,7 +1274,7 @@ mod tests {
         value.advertise_ip = Some("198.51.100.7".to_owned());
         value.server_password = Some(Secret::new("integration-server-pass"));
 
-        let script = install_script("rostalk-server_1.2.3_linux_amd64", &value);
+        let script = install_script(&bundle_with_gateway(None), &value);
         assert!(script
             .starts_with("set -eu; umask 077; d=$(mktemp -d /var/tmp/rostalk-install.XXXXXX);"));
         assert!(script.contains("trap 'rm -rf \"$d\"' EXIT HUP INT TERM"));
@@ -1255,6 +1289,25 @@ mod tests {
         // Secrets never enter the script: the server password goes through the
         // admin CLI's stdin, the sudo password through sudo's stdin.
         assert!(!script.contains("integration-server-pass"));
+    }
+
+    #[test]
+    fn the_install_script_passes_the_gateway_only_when_the_bundle_has_one() {
+        let gateway = "rostalk-music-gateway_1.2.3_linux_amd64.tar.gz";
+        let with = install_script(&bundle_with_gateway(Some(gateway)), &request());
+        assert!(with.contains(&format!("--gateway-tar \"$d/{gateway}\"")));
+        let without = install_script(&bundle_with_gateway(None), &request());
+        assert!(!without.contains("--gateway-tar"));
+    }
+
+    #[test]
+    fn install_timeout_covers_a_capped_gateway_on_a_slow_link() {
+        // Worst-case upload at 1 Mbit/s, in seconds.
+        let seconds_at_one_megabit = crate::release::MAX_GATEWAY_BYTES * 8 / 1_000_000;
+        assert!(
+            INSTALL_TIMEOUT.as_secs() > seconds_at_one_megabit,
+            "the install timeout must cover a capped bundle on a slow link"
+        );
     }
 
     #[test]

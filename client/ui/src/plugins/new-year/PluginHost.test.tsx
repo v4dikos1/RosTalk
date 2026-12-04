@@ -159,6 +159,38 @@ it("does not offer the game before December 1", async () => {
   enabled.unmount();
 });
 
+it("opens the game once and keeps it closed after a reconnect", async () => {
+  const state = structuredClone(fixtureState);
+  state.server!.id = "reconnect-scope";
+  const proxy = { baseUrl: "http://localhost:63", token: "test" };
+  useCoreStore.setState({ state });
+  useChatStore.setState({ proxy });
+  useSettingsStore.setState({ settings: { ...fixtureSettings, plugins: { newYear: "enabled" } }, persistedNewYear: "enabled", newYearUpdatePending: false });
+  useAppStore.setState({ newYearTarget: null, newYearPhase: null, settingsOpen: false, avatarViewerOpen: false, newYearUninstalling: false });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
+  vi.spyOn(window, "fetch").mockImplementation(async () => new Response(JSON.stringify({ apiVersion: 1, season: "2026-12", phase: "active" })));
+  const first = render(<PluginHost />);
+  await waitFor(() => expect(useAppStore.getState().newYearTarget).toEqual({ kind: "self" }));
+  first.unmount();
+
+  // A reconnect changes the connection clock and the proxy address; the same
+  // reader on the same server must not get the tree thrown at them again.
+  const reconnected = structuredClone(state);
+  reconnected.users.find((user) => user.id === reconnected.selfUserId)!.connectedAtUnixMs += 60_000;
+  const nextProxy = { baseUrl: "http://localhost:64", token: "test" };
+  act(() => {
+    useCoreStore.setState({ state: reconnected });
+    useChatStore.setState({ proxy: nextProxy });
+    // The reader closed the tree before the connection dropped.
+    useAppStore.setState({ newYearTarget: null, newYearPhase: null });
+  });
+  vi.spyOn(coreApi, "chatProxy").mockResolvedValue(nextProxy);
+  render(<PluginHost />);
+  await waitFor(() => expect(useAppStore.getState().newYearPhase).toBe("active"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useAppStore.getState().newYearTarget).toBeNull();
+});
+
 it("keeps a peer tree open for an offline roster member", async () => {
   await i18n.changeLanguage("en");
   const proxy = { baseUrl: "http://localhost:62", token: "test" };

@@ -29,7 +29,7 @@ pub use preflight::{
     check_domain, missing_packages, FirewallKind, PreflightProblem, PreflightReport,
     PreflightRequest,
 };
-pub use release::{Arch, Bundle};
+pub use release::{Arch, Bundle, GatewayAsset, MAX_GATEWAY_BYTES};
 pub use secret::{Redactor, Secret};
 pub use ssh::{Auth, CommandOutput, HostKeyInfo, SshSession, SshTarget};
 

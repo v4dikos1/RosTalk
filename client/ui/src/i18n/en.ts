@@ -1379,6 +1379,7 @@ export const en: typeof ru = {
       empty: "No tracks found",
     },
     queue: {
+      open: "Queue",
       title: "SoundCloud tracks",
       empty: "The queue is empty",
       next: "Up next",

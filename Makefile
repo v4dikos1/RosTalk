@@ -54,6 +54,7 @@ PROTO_DIR := proto
 GEN_GO_DIR := proto/gen/go
 SERVER_DIR := server
 HCTL_DIR := tools/rostalkctl
+GATEWAY_DIR := tools/music-gateway
 TAURI_DIR := client/src-tauri
 UI_DIR := client/ui
 COMPOSE_FILE := deploy/dev/compose.yaml
@@ -207,14 +208,17 @@ verify-generated: gen
 go-lint:
 	cd $(SERVER_DIR) && $(GOLANGCI_LINT) run -c "$(CURDIR)/.golangci.yml" ./...
 	cd $(HCTL_DIR) && $(GOLANGCI_LINT) run -c "$(CURDIR)/.golangci.yml" ./...
+	cd $(GATEWAY_DIR) && $(GOLANGCI_LINT) run -c "$(CURDIR)/.golangci.yml" ./...
 
 go-fmt:
 	cd $(SERVER_DIR) && $(GOLANGCI_LINT) fmt -c "$(CURDIR)/.golangci.yml" --diff
 	cd $(HCTL_DIR) && $(GOLANGCI_LINT) fmt -c "$(CURDIR)/.golangci.yml" --diff
+	cd $(GATEWAY_DIR) && $(GOLANGCI_LINT) fmt -c "$(CURDIR)/.golangci.yml" --diff
 
 go-test:
 	cd $(SERVER_DIR) && $(GO) test ./... $(GO_RACE)
 	cd $(HCTL_DIR) && $(GO) test ./... $(GO_RACE)
+	cd $(GATEWAY_DIR) && $(GO) test ./... $(GO_RACE)
 	cd $(GEN_GO_DIR) && $(GO) test ./...
 
 # ------------------------------------------------------------------- rust ---

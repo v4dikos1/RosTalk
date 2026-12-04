@@ -103,6 +103,30 @@ Docker: `-e ROSTALK_GIF_API_KEY=...` тоже виден в `docker inspect`; н
 Серверные запросы, проксирование и кэш требуют письменного согласия KLIPY,
 поэтому до него каталог в выпуске остаётся выключенным по умолчанию.
 
+### Музыкальный шлюз (необязательно)
+
+Сервер умеет играть трек, который публикует отдельный процесс-шлюз
+(`docs/music-gateway.md`). В релизе есть готовый архив с внешними инструментами,
+поэтому на VPS не нужны Python и пакеты дистрибутива. Из `RosTalk-Server-Setup`
+клиент передаёт архив сам; вручную:
+
+```sh
+sudo sh install.sh --gateway-tar rostalk-music-gateway_<версия>_linux_amd64.tar.gz
+```
+
+Установщик распаковывает архив в `/usr/local/lib/rostalk-music-gateway/<версия>`,
+ведёт ссылки `current`/`previous`, создаёт `$DATA/music-gateway.env` с режимом
+0600 и сам выбирает свободный loopback-порт 7893–7899. Секрет генерируется один
+раз, не печатается и сохраняется при обновлении. Появляется отдельная служба
+`rostalk-music-gateway` без входящих портов; сервер получает
+`EnvironmentFile=-$DATA/music-gateway.env`. Архив и его контрольная сумма входят
+в `SHA256SUMS` релиза.
+
+Отключить: `sudo systemctl disable --now rostalk-music-gateway`, убрать строку
+`EnvironmentFile` из юнита `rostalk-server` (или удалить env-файл) и перезапустить
+сервер. Docker — вторичный путь: профиль `music` в
+`deploy/docker/compose.yaml`, см. `docs/music-gateway.md`.
+
 ### UDP-буфер ядра
 
 LiveKit просит у ядра 16 МиБ на приём UDP, но практический минимум для

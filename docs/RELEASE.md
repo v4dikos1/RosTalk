@@ -47,9 +47,23 @@ git -C ..\RosTalk push origin main v0.3.0
 | `RosTalk-<v>-portable.zip` | `rostalk.exe` + README (`deploy/portable-client.sh`) |
 | `RosTalk-Server-Setup-<v>.zip` | `rostalk-server-setup.exe` + `server/` (подписанный `deploy/release.sh`) + README |
 | `rostalk-server_<v>_linux_amd64`, `…_arm64` | `deploy/release.sh` (`GOOS=linux`, `CGO_ENABLED=0`) |
+| `rostalk-music-gateway_<v>_linux_amd64.tar.gz`, `…_arm64.tar.gz` | `deploy/release.sh` → `deploy/fetch-music-helpers.sh` (шлюз + закреплённые внешние инструменты); необязательный ассет P46 |
 | `install.sh` | `deploy/install.sh` с этим репозиторием по умолчанию |
 | `latest.json` | манифест апдейтера: URL `…/releases/download/v<v>/RosTalk-Setup-<v>.exe` |
-| `SHA256SUMS`, `SHA256SUMS.sig` | SHA-256 всех файлов выше, подпись Ed25519 ключом релиза |
+| `SHA256SUMS`, `SHA256SUMS.sig` | SHA-256 всех файлов выше (включая архивы шлюза, если они есть), подпись Ed25519 ключом релиза |
+
+Архив музыкального шлюза (P46) необязателен для обычной сборки сервера.
+`release.sh` собирает его для обеих архитектур, когда в дереве есть
+`tools/music-gateway`, или берёт готовые файлы из
+`ROSTALK_GATEWAY_TAR_amd64`/`ROSTALK_GATEWAY_TAR_arm64`; без них пишет
+предупреждение и выпускает только серверные ассеты. Первый запуск скачивает
+закреплённые standalone-сборки в `dist/helper-cache` (около 150 МБ на обе
+архитектуры), повторный работает офлайн. Версии и SHA-256 записаны в
+`deploy/fetch-music-helpers.sh`, порядок обновления описан в его заголовке.
+Архивы попадают в `RosTalk-Server-Setup-<v>.zip`, внешний `SHA256SUMS` и
+заметки релиза; `install.sh --gateway-tar` ставит шлюз рядом с сервером.
+Серверный бандл проверяет их по подписи (`deploy/bundle-server.sh`), клиентский
+апдейтер от них не зависит.
 
 Ключи (вне репозитория, в лог не печатаются): `ROSTALK_SIGN_KEY` (по умолчанию
 `%USERPROFILE%/.rostalk/release/rostalk-release.key`) и `TAURI_SIGNING_PRIVATE_KEY` (по

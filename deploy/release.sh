@@ -11,6 +11,16 @@
 #   VERSION=1.2.3 ROSTALK_SIGN_KEY=... sh deploy/release.sh
 #   sh deploy/release.sh --unsigned      # local test, update will refuse it
 #
+# The optional music gateway asset (P46) is built for both arches when
+# tools/music-gateway is present, or consumed from a prepared directory:
+#
+#   ROSTALK_GATEWAY_TAR_amd64=/path/rostalk-music-gateway_1.2.3_linux_amd64.tar.gz
+#   ROSTALK_GATEWAY_TAR_arm64=/path/rostalk-music-gateway_1.2.3_linux_arm64.tar.gz
+#
+# deploy/fetch-music-helpers.sh downloads the pinned standalone helpers into
+# dist/helper-cache (so a rerun works offline) and writes the tarballs. Set
+# ROSTALK_GATEWAY_SKIP=1 for a server-only build without the gateway asset.
+#
 # The private key never enters the repository. The matching public key is
 # deploy/release.pub; it is also embedded in install.sh and in every released
 # binary (`rostalk-server version` prints its fingerprint).
@@ -26,7 +36,7 @@ for arg in "$@"; do
 	case "$arg" in
 	--unsigned) UNSIGNED=1 ;;
 	-h | --help)
-		sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -75,7 +85,10 @@ if ! grep -q "$PUB_B64" "$INSTALL_SH" 2>/dev/null; then
 fi
 
 mkdir -p "$DIST"
-rm -f "$DIST"/rostalk-server_* "$DIST/SHA256SUMS" "$DIST/SHA256SUMS.sig" "$DIST/release.json" "$DIST/install.sh" "$DIST/release.pub"
+rm -f "$DIST"/rostalk-server_* "$DIST"/rostalk-music-gateway_* "$DIST/SHA256SUMS" "$DIST/SHA256SUMS.sig" "$DIST/release.json" "$DIST/install.sh" "$DIST/release.pub"
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/rostalk-release.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
 
 LDFLAGS="-s -w
   -X github.com/v4dikos1/RosTalk/server/internal/version.Version=$VERSION
@@ -93,6 +106,78 @@ for arch in amd64 arm64; do
 	)
 done
 
+# ------------------------------------------------------- music gateway ---
+# Optional: the release is complete without it, but a P46 release ships it.
+# Both arches or none, so the setup zip and the manifest stay symmetric.
+
+GATEWAY_AMD64=
+GATEWAY_ARM64=
+prepare_gateway_tar() { # arch source
+	arch=$1
+	src=$2
+	[ -f "$src" ] || {
+		echo "release.sh: $src does not exist" >&2
+		exit 1
+	}
+	name="rostalk-music-gateway_${VERSION}_linux_${arch}.tar.gz"
+	if [ "$src" = "$DIST/$name" ]; then
+		return 0
+	fi
+	ok=0
+	if tar_list=$(tar -tzf "$src" 2>/dev/null); then
+		ok=1
+		for need in bin/rostalk-music-gateway bin/yt-dlp bin/ffmpeg VERSION \
+			LICENSES/yt-dlp.txt LICENSES/ffmpeg.txt; do
+			printf '%s\n' "$tar_list" | grep -qx "$need" || ok=0
+		done
+	fi
+	if [ "$ok" -eq 1 ]; then
+		cp "$src" "$DIST/$name"
+	else
+		echo "release.sh: $src is not a complete music gateway tarball" >&2
+		exit 1
+	fi
+}
+
+if [ "${ROSTALK_GATEWAY_SKIP:-0}" = "1" ]; then
+	echo "release.sh: music gateway skipped (ROSTALK_GATEWAY_SKIP=1)"
+else
+	eval 'gw_amd64=${ROSTALK_GATEWAY_TAR_amd64:-}'
+	eval 'gw_arm64=${ROSTALK_GATEWAY_TAR_arm64:-}'
+	if [ -n "$gw_amd64" ] || [ -n "$gw_arm64" ]; then
+		[ -n "$gw_amd64" ] && [ -n "$gw_arm64" ] ||
+			{
+				echo "release.sh: set both ROSTALK_GATEWAY_TAR_amd64 and _arm64 (or neither)" >&2
+				exit 1
+			}
+		echo "using the prepared music gateway tarballs"
+		prepare_gateway_tar amd64 "$gw_amd64"
+		prepare_gateway_tar arm64 "$gw_arm64"
+		GATEWAY_AMD64="rostalk-music-gateway_${VERSION}_linux_amd64.tar.gz"
+		GATEWAY_ARM64="rostalk-music-gateway_${VERSION}_linux_arm64.tar.gz"
+	elif [ -f "$ROOT/tools/music-gateway/go.mod" ] &&
+		[ -f "$ROOT/tools/music-gateway/cmd/rostalk-music-gateway/main.go" ]; then
+		for arch in amd64 arm64; do
+			echo "building rostalk-music-gateway for linux/$arch"
+			(
+				cd "$ROOT/tools/music-gateway"
+				CGO_ENABLED=0 GOOS=linux GOARCH="$arch" "$GO" build -trimpath \
+					-ldflags "-s -w -X main.version=$VERSION" \
+					-o "$TMP/rostalk-music-gateway-$arch" \
+					./cmd/rostalk-music-gateway
+			)
+			sh "$ROOT/deploy/fetch-music-helpers.sh" \
+				--arch "$arch" --version "$VERSION" \
+				--gateway "$TMP/rostalk-music-gateway-$arch" --out "$DIST"
+		done
+		GATEWAY_AMD64="rostalk-music-gateway_${VERSION}_linux_amd64.tar.gz"
+		GATEWAY_ARM64="rostalk-music-gateway_${VERSION}_linux_arm64.tar.gz"
+	else
+		echo "release.sh: WARNING: tools/music-gateway is absent; the music gateway asset is not built" >&2
+		echo "  (a P46 release needs it; pass ROSTALK_GATEWAY_TAR_amd64/arm64 or build from the full tree)" >&2
+	fi
+fi
+
 cp "$INSTALL_SH" "$DIST/install.sh"
 cp "$PUB_PEM" "$DIST/release.pub"
 chmod 0755 "$DIST/install.sh"
@@ -106,15 +191,21 @@ cat >"$DIST/release.json" <<EOF
   "assets": {
     "amd64": "rostalk-server_${VERSION}_linux_amd64",
     "arm64": "rostalk-server_${VERSION}_linux_arm64"
-  }
+  }$(if [ -n "$GATEWAY_AMD64" ]; then printf ',\n  "gateway": {\n    "amd64": "%s",\n    "arm64": "%s"\n  }' "$GATEWAY_AMD64" "$GATEWAY_ARM64"; fi)
 }
 EOF
 
 # SHA256SUMS covers every downloadable file, so the signature protects the
-# installer and the public key copy as well as the binaries.
+# installer, the public key copy and the optional gateway tarballs as well.
 (
 	cd "$DIST"
-	sha256sum rostalk-server_* install.sh release.pub >SHA256SUMS
+	set -- rostalk-server_* install.sh release.pub
+	for tar in rostalk-music-gateway_*; do
+		if [ -f "$tar" ]; then
+			set -- "$@" "$tar"
+		fi
+	done
+	sha256sum "$@" >SHA256SUMS
 )
 
 if [ "$UNSIGNED" -eq 0 ]; then

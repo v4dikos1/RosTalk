@@ -1,5 +1,6 @@
 import {
   Copy,
+  ListMusic,
   Loader2,
   Music2,
   Play,
@@ -14,7 +15,9 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { coreApi } from "@/core";
 import type { ChannelMusicView, ChannelView, MusicConsent } from "@/core/api";
+import { canStartMusicInChannel } from "@/lib/musicAccess";
 import { MUSIC_SEEK_THRESHOLD_MS, musicPositionAt, syncMusic } from "@/lib/musicSync";
+import { useAppStore } from "@/store/appStore";
 import { useCoreStore } from "@/store/coreStore";
 import {
   useMusicStore,
@@ -108,6 +111,21 @@ function SoundCloudMusicCard({
   const volume = settings?.voice.music?.volume ?? 70;
   const ducking = settings?.voice.music?.ducking ?? true;
   const self = state?.users.find((user) => user.id === selfId);
+  const channelPermissions =
+    state?.permissions?.channels.find((entry) => entry.channelId === channel.id)
+      ?.permissions ??
+    state?.permissions?.server ??
+    [];
+  // The queue belongs to the room, not to the starter: anyone in the voice
+  // channel with the stream right gets the same entry point (stage P47).
+  const canQueue =
+    trackId > 0 &&
+    canStartMusicInChannel(
+      channel,
+      self?.channelId ?? 0,
+      state?.connection === "connected",
+      channelPermissions,
+    );
   const deafened =
     voice?.deafened === true ||
     self?.voice.selfDeafened === true ||
@@ -564,6 +582,18 @@ function SoundCloudMusicCard({
                 {volume}%
               </span>
             </>
+          ) : null}
+
+          {canQueue ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => useAppStore.getState().openMusicDialog()}
+              data-testid="music-queue"
+            >
+              <ListMusic className="size-3.5" aria-hidden />
+              {t("music.queue.open")}
+            </Button>
           ) : null}
 
           <Button

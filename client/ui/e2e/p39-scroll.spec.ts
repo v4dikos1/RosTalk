@@ -20,6 +20,20 @@ interface Reading {
   offset: number;
 }
 
+/** One painted frame of a feed that was actually visible to the reader. */
+interface VisibleFrame {
+  conversation: string;
+  scrollTop: number;
+  messageId: number;
+  offset: number;
+}
+
+declare global {
+  interface Window {
+    __p47Frames?: VisibleFrame[];
+  }
+}
+
 /** The first visible message and how it sits in the viewport. */
 async function readReading(page: Page): Promise<Reading> {
   return page.getByTestId("message-list").evaluate((list) => {
@@ -42,6 +56,75 @@ async function readReading(page: Page): Promise<Reading> {
     }
     return { scrollTop: list.scrollTop, messageId: null, offset: 0 };
   });
+}
+
+/**
+ * Records the first visible message of every painted frame from now on.
+ *
+ * A frame counts only when the feed is on screen: a hidden skeleton or a feed
+ * that is still being placed (P47) is not what the reader saw. The regression
+ * test below then asks what the *first* frame of the switched conversation
+ * showed, not where it ended up.
+ */
+async function recordVisibleFrames(page: Page) {
+  await page.evaluate(() => {
+    window.__p47Frames = [];
+    const record = () => {
+      const list = document.querySelector<HTMLElement>(
+        '[data-testid="message-list"]',
+      );
+      const column = document.querySelector<HTMLElement>(
+        '[data-testid="message-column"]',
+      );
+      if (
+        list &&
+        column &&
+        getComputedStyle(column).visibility !== "hidden"
+      ) {
+        const top = list.getBoundingClientRect().top;
+        for (const row of Array.from(
+          list.querySelectorAll<HTMLElement>("[data-index]"),
+        )) {
+          const rect = row.getBoundingClientRect();
+          if (rect.bottom <= top + 1) {
+            continue;
+          }
+          const message = row.querySelector<HTMLElement>("[data-message-id]");
+          if (!message) {
+            continue;
+          }
+          window.__p47Frames?.push({
+            conversation: list.dataset.conversation ?? "",
+            scrollTop: list.scrollTop,
+            messageId: Number(message.dataset.messageId),
+            offset: Math.round(rect.top - top),
+          });
+          break;
+        }
+      }
+      requestAnimationFrame(record);
+    };
+    requestAnimationFrame(record);
+  });
+}
+
+async function clearRecordedFrames(page: Page) {
+  await page.evaluate(() => {
+    window.__p47Frames = [];
+  });
+}
+
+async function recordedFrames(
+  page: Page,
+  conversation: string,
+): Promise<VisibleFrame[]> {
+  return page.evaluate(
+    (key) =>
+      (window.__p47Frames ?? []).filter(
+        (frame) => frame.conversation === key,
+      ),
+    conversation,
+  );
 }
 
 async function openChannel3(page: Page) {
@@ -143,6 +226,53 @@ test.describe("P39 chat scroll memory", () => {
     );
     await expect(page.getByTestId("message").first()).toBeVisible();
     await expectSameReading(page, before);
+  });
+
+  test("starts a switched conversation at its real position, without a top flash", async ({
+    page,
+  }) => {
+    await openChannel3(page);
+    await scrollUp(page);
+    const before = await readReading(page);
+    const list = page.getByTestId("message-list");
+
+    await recordVisibleFrames(page);
+
+    // B was never open. A long history must start at its newest message: the
+    // first visible frame must not be the top of the loaded page.
+    await page.getByTestId("channel-1").click();
+    await expect(list).toHaveAttribute("data-conversation", "channel:1");
+    await expect(page.getByTestId("message").first()).toBeVisible();
+    await expect
+      .poll(() =>
+        list.evaluate(
+          (node) => node.scrollHeight - node.scrollTop - node.clientHeight,
+        ),
+      )
+      .toBeLessThan(4);
+    const bottom = await readReading(page);
+    expect(bottom.messageId).not.toBeNull();
+
+    const entered = await recordedFrames(page, "channel:1");
+    expect(entered.length).toBeGreaterThan(0);
+    // The first frame the reader could see was already the newest message.
+    expect(entered[0]?.messageId).toBe(bottom.messageId);
+    expect(entered[0]?.scrollTop).toBeGreaterThan(0);
+
+    // Return to A: its first visible frame is the message that was left on
+    // screen, with the same offset, not the start of the history.
+    await clearRecordedFrames(page);
+    await page.getByTestId("channel-3").click();
+    await expect(list).toHaveAttribute("data-conversation", "channel:3");
+    await expectSameReading(page, before);
+
+    const returned = await recordedFrames(page, "channel:3");
+    expect(returned.length).toBeGreaterThan(0);
+    expect(returned[0]?.messageId).toBe(before.messageId);
+    expect(
+      Math.abs((returned[0]?.offset ?? 0) - before.offset),
+    ).toBeLessThanOrEqual(4);
+    expect(returned[0]?.scrollTop).toBeGreaterThan(0);
   });
 
   test("keeps the position across settings and member profiles", async ({

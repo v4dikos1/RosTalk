@@ -12,6 +12,8 @@
 #   RosTalk-Server-Setup-<v>.zip        rostalk-server-setup.exe + server/ bundle
 #   rostalk-server_<v>_linux_amd64      server binaries for install.sh
 #   rostalk-server_<v>_linux_arm64
+#   rostalk-music-gateway_<v>_linux_amd64.tar.gz   optional music gateway (P46)
+#   rostalk-music-gateway_<v>_linux_arm64.tar.gz
 #   install.sh                         Linux installer, defaults to this repo
 #   latest.json                        manifest for the client updater
 #   SHA256SUMS, SHA256SUMS.sig         checksums of every file above, Ed25519
@@ -354,6 +356,18 @@ for arch in amd64 arm64; do
 done
 cp "$TMP/install.sh" "$OUT/install.sh"
 
+# The music gateway tarballs (P46) are optional. release.sh leaves them in the
+# server directory; the setup zip above already received them with the
+# `cp "$TMP/server/"*` step. The public release carries the same files.
+GATEWAY_ASSETS=
+for arch in amd64 arm64; do
+	gateway="rostalk-music-gateway_${VERSION}_linux_${arch}.tar.gz"
+	if [ -f "$TMP/server/$gateway" ]; then
+		cp "$TMP/server/$gateway" "$OUT/"
+		GATEWAY_ASSETS="$GATEWAY_ASSETS $gateway"
+	fi
+done
+
 notes_file=${RELEASE_NOTES_FILE:-}
 if [ -n "$notes_file" ]; then
 	[ -f "$notes_file" ] || die "RELEASE_NOTES_FILE=$notes_file does not exist"
@@ -375,9 +389,13 @@ sh "$ROOT/deploy/client/latest-json.sh" \
 step "SHA256SUMS and its Ed25519 signature"
 (
 	cd "$OUT"
-	sha256sum RosTalk-Setup-"$VERSION".exe RosTalk-"$VERSION"-portable.zip \
+	set -- RosTalk-Setup-"$VERSION".exe RosTalk-"$VERSION"-portable.zip \
 		RosTalk-Server-Setup-"$VERSION".zip rostalk-server_"$VERSION"_linux_amd64 \
-		rostalk-server_"$VERSION"_linux_arm64 install.sh latest.json >SHA256SUMS
+		rostalk-server_"$VERSION"_linux_arm64 install.sh latest.json
+	for gateway in $GATEWAY_ASSETS; do
+		set -- "$@" "$gateway"
+	done
+	sha256sum "$@" >SHA256SUMS
 )
 (
 	cd "$ROOT/server"
@@ -397,6 +415,16 @@ $notes
 \`\`\`
 curl -fsSL https://github.com/$REPO/releases/download/v$VERSION/install.sh | sudo sh -s -- --version $VERSION
 \`\`\`
+EOF
+
+if [ -n "$GATEWAY_ASSETS" ]; then
+	cat >>"$OUT.notes.md" <<EOF
+
+**Музыкальный шлюз (по желанию):** \`rostalk-music-gateway_$VERSION_linux_amd64.tar.gz\` и \`…_arm64.tar.gz\`; установка — \`install.sh --gateway-tar <архив>\`. Архив уже лежит в \`RosTalk-Server-Setup-$VERSION.zip\` рядом с сервером.
+EOF
+fi
+
+cat >>"$OUT.notes.md" <<EOF
 
 Проверка файлов: \`SHA256SUMS\` (подпись Ed25519 — \`SHA256SUMS.sig\`, ключ — \`deploy/release.pub\`).
 
