@@ -365,6 +365,9 @@ async fn install_update_and_client_connect() {
 
     // 10. Reinstall keeps the data and writes a backup.
     let mut reinstall = install_request(&config, &probe.fingerprint, ExistingAction::Reinstall);
+    // The owner did not touch the name field: the wizard sends no name and the
+    // stored one must survive the reinstall (P45).
+    reinstall.server_name = None;
     // Exercise password login too: the secret must travel on stdin, never in
     // the command line of the admin CLI.
     reinstall.login_mode = LoginMode::Password;
@@ -429,6 +432,10 @@ async fn install_update_and_client_connect() {
     assert!(
         settings_text.contains("login_mode=password"),
         "settings: {settings_text}"
+    );
+    assert!(
+        settings_text.contains("server_name=RosTalk Integration"),
+        "the stored name must survive an update without a name: {settings_text}"
     );
     assert!(
         settings_text.contains("password_set=true"),

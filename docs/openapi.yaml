@@ -1202,7 +1202,7 @@ paths:
   /music/search:
     get:
       summary: Search for playable SoundCloud tracks.
-      description: Requires a connected user's session token and server-side SoundCloud application credentials.
+      description: Requires a connected user's session token. Search uses the public SoundCloud web catalogue and needs no application credentials.
       parameters:
         - in: query
           name: q
@@ -1228,11 +1228,11 @@ paths:
         '502': { description: The SoundCloud API request failed. }
   /music/settings:
     get:
-      summary: Read the source of the SoundCloud search credentials.
-      description: Requires manage_server.
+      summary: Read the SoundCloud search source.
+      description: Requires manage_server. Search always uses the public web catalogue.
       responses:
         '200': &soundCloudSettings
-          description: The credential source.
+          description: The search source.
           headers:
             Cache-Control: { schema: { type: string, enum: [no-store] } }
           content:
@@ -1241,33 +1241,18 @@ paths:
                 type: object
                 required: [source]
                 properties:
-                  source: { type: string, enum: [none, environment, saved] }
+                  source: { type: string, enum: [web] }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '501': { description: The server has no SoundCloud settings service. }
     put:
-      summary: Verify and replace SoundCloud search credentials.
-      description: Requires manage_server. A successful response never includes credentials.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [clientId, clientSecret]
-              properties:
-                clientId: { type: string, maxLength: 256 }
-                clientSecret: { type: string, maxLength: 256, writeOnly: true }
+      summary: Kept for older clients; no longer changes search settings.
+      description: Requires manage_server. Returns the same source; the request body is ignored and credentials are never read.
       responses:
         '200': *soundCloudSettings
-        '400': { description: The request is invalid or SoundCloud rejected the credentials. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '429': { description: The credential verification rate limit was reached. }
-        '500': { description: The credentials could not be saved. }
         '501': { description: The server has no SoundCloud settings service. }
-        '502': { description: The SoundCloud API request failed. }
   /gifs/trending:
     get:
       summary: List trending GIFs

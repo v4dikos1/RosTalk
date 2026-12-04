@@ -109,6 +109,29 @@ export function MessageList({
     () => buildFeedRows(messages, lastReadMessageId, locale),
     [messages, lastReadMessageId, locale],
   );
+  // An author may have gone offline since writing: `users` holds presence only,
+  // the directory `members` keeps the picture and the role colour of everyone
+  // known to the server (P45). A live user wins when both know the id; a sender
+  // missing from both keeps the neutral name and the initials.
+  const authors = useMemo(() => {
+    const directory = new Map<
+      number,
+      { color: string | null; avatarHash: string }
+    >();
+    for (const member of state?.members ?? []) {
+      directory.set(member.id, {
+        color: member.color,
+        avatarHash: member.avatarHash,
+      });
+    }
+    for (const user of state?.users ?? []) {
+      directory.set(user.id, {
+        color: user.color,
+        avatarHash: user.avatarHash,
+      });
+    }
+    return directory;
+  }, [state?.members, state?.users]);
   const oldestMessageId = messages[0]?.id ?? 0;
   rowsRef.current = rows;
 
@@ -592,6 +615,10 @@ export function MessageList({
             if (!row) {
               return null;
             }
+            const author =
+              row.kind === "message"
+                ? authors.get(row.message.senderId)
+                : undefined;
             return (
               <div
                 key={item.key}
@@ -609,16 +636,8 @@ export function MessageList({
                     message={row.message}
                     continued={row.continued}
                     selfUserId={selfUserId}
-                    authorColor={
-                      state?.users.find(
-                        (user) => user.id === row.message.senderId,
-                      )?.color ?? null
-                    }
-                    authorAvatarHash={
-                      state?.users.find(
-                        (user) => user.id === row.message.senderId,
-                      )?.avatarHash ?? ""
-                    }
+                    authorColor={author?.color ?? null}
+                    authorAvatarHash={author?.avatarHash ?? ""}
                     serverId={serverId}
                     proxy={proxy}
                     canManage={canManage}

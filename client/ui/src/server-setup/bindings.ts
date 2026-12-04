@@ -323,6 +323,8 @@ export type HostingPreflightView_Deserialize = {
 	freeDiskMb: number,
 	ports: HostingPortView[],
 	existing?: HostingExistingView_Deserialize | null,
+	/**  Current server name of an existing install, when it could be read. */
+	serverName?: string | null,
 	/**  `none`, `ufw` or `firewalld`. */
 	firewall: string,
 	isRoot: boolean,
@@ -356,6 +358,8 @@ export type HostingPreflightView_Serialize = {
 	freeDiskMb: number,
 	ports: HostingPortView[],
 	existing: HostingExistingView_Serialize | null,
+	/**  Current server name of an existing install, when it could be read. */
+	serverName: string | null,
 	/**  `none`, `ufw` or `firewalld`. */
 	firewall: string,
 	isRoot: boolean,

@@ -526,31 +526,17 @@ describe("admin UI", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("verifies and saves SoundCloud credentials from the server settings tab", async () => {
+  it("reports the public web search catalogue from the server settings tab", async () => {
     setAdminState(["manageServer"]);
     const proxy = { baseUrl: "http://127.0.0.1:9", token: "proxy-token" };
     const chatProxy = vi.spyOn(coreApi, "chatProxy").mockResolvedValue(proxy);
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
-      Response.json({ source: init?.method === "PUT" ? "saved" : "none" }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ source: "web" })));
     try {
       renderWithProviders(<ServerAdmin />);
       fireEvent.click(screen.getByTestId("admin-tab-soundCloud"));
-      await screen.findByText("Поиск ещё не настроен");
-      const id = screen.getByLabelText("Client ID");
-      const secret = screen.getByLabelText("Client Secret");
-      expect(secret).toHaveAttribute("type", "password");
-      fireEvent.change(id, { target: { value: "test-id" } });
-      fireEvent.change(secret, { target: { value: "test-secret" } });
-      fireEvent.click(screen.getByRole("button", { name: "Проверить и сохранить" }));
-      await screen.findByText("Поиск настроен · ключи сохранены");
-      expect(secret).toHaveValue("");
-      expect(fetchMock).toHaveBeenLastCalledWith(`${proxy.baseUrl}/music/settings`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "X-RosTalk-Proxy-Token": proxy.token },
-        body: JSON.stringify({ clientId: "test-id", clientSecret: "test-secret" }),
-      });
+      await screen.findByText("Поиск работает · ключи не нужны");
+      expect(screen.queryByLabelText("Client ID")).toBeNull();
+      expect(screen.queryByLabelText("Client Secret")).toBeNull();
     } finally {
       chatProxy.mockRestore();
     }

@@ -296,8 +296,16 @@ describe("MembersPane", () => {
     expect(self).toHaveTextContent("Alex");
     expect(self).not.toHaveTextContent("Вы");
 
-    // The secondary online groups and the offline directory share one size.
-    for (const testId of ["member-pane-5", "member-pane-offline-11"]) {
+    // P45: the open channel, the secondary online groups and the offline
+    // directory all draw the same 20 px avatar. The channel group stays the
+    // most prominent one through its taller row, its heading and its role
+    // line, not through a bigger picture.
+    for (const testId of [
+      "member-pane-1",
+      "member-pane-2",
+      "member-pane-5",
+      "member-pane-offline-11",
+    ]) {
       const avatar = screen.getByTestId(testId).querySelector(".rounded-full");
       expect(avatar).toHaveClass("size-5");
       expect(avatar).not.toHaveClass("size-7");

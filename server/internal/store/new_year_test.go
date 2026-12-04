@@ -76,7 +76,9 @@ func TestNewYearConstraintsAndRollback(t *testing.T) {
 	run("INSERT INTO ny_seasons VALUES ('2026-12', 'UTC')", false)
 	run("INSERT INTO ny_players (season,user_id,enrolled_ms) VALUES ('2026-12',7,0)", false)
 	run("UPDATE ny_players SET flakes = -1", true)
-	run("INSERT INTO ny_days (season,user_id,day,voice_flakes) VALUES ('2026-12',7,'2026-12-01',25)", true)
+	run("INSERT INTO ny_days (season,user_id,day,voice_flakes,chat_flakes) VALUES ('2026-12',7,'2026-12-01',40,10)", false)
+	run("INSERT INTO ny_days (season,user_id,day,voice_flakes) VALUES ('2026-12',7,'2026-12-02',41)", true)
+	run("INSERT INTO ny_days (season,user_id,day,chat_flakes) VALUES ('2026-12',7,'2026-12-03',11)", true)
 	run("INSERT INTO ny_days (season,user_id,day) VALUES ('2026-12',7,'2026-12-1x')", true)
 	run("INSERT INTO ny_inventory VALUES ('2026-12',7,'ball-red',0)", true)
 	run("INSERT INTO ny_layout VALUES ('2026-12',7,0,'ball-red',500,500,100,0)", true)
@@ -171,5 +173,82 @@ func TestNewYearDuplicateMigrationKeepsHistoricalRefunds(t *testing.T) {
 	}
 	if _, err := q.AddNYSpin(ctx, db.AddNYSpinParams{Season: season, UserID: 7, RequestID: "new", Item: "ball-red", Duplicate: 1}); err != nil {
 		t.Fatalf("new receipt without refund: %v", err)
+	}
+}
+
+func TestNewYearActivityCapMigrationKeepsDays(t *testing.T) {
+	const season = "2026-12"
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "rostalk.db")
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)")
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "migrations/0016_new_year_activity_caps.sql" {
+			break
+		}
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body))
+		run("INSERT INTO schema_migrations VALUES (?, 0)", name)
+	}
+	run("INSERT INTO users (id, public_key, nickname, created_at, last_seen_at) VALUES (7, zeroblob(32), 'fixture', 1, 1)")
+	run("INSERT INTO ny_seasons VALUES (?, 'UTC')", season)
+	run("INSERT INTO ny_players (season, user_id, enrolled_ms) VALUES (?, 7, 0)", season)
+	run(`INSERT INTO ny_days (season, user_id, day, claimed_item, watered, voice_flakes, chat_flakes)
+		VALUES (?, 7, '2026-12-01', 'ball-red', 1, 24, 6)`, season)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	day, err := st.Queries().GetNYDay(ctx, db.GetNYDayParams{Season: season, UserID: 7, Day: "2026-12-01"})
+	if err != nil || !day.ClaimedItem.Valid || day.ClaimedItem.String != "ball-red" ||
+		day.Watered != 1 || day.VoiceFlakes != 24 || day.ChatFlakes != 6 {
+		t.Fatalf("migrated day = %+v, error = %v", day, err)
+	}
+
+	chat := db.CreditNYChatDayParams{Season: season, UserID: 7, Day: "2026-12-01"}
+	for range 4 {
+		rows, err := st.Queries().CreditNYChatDay(ctx, chat)
+		if err != nil || rows != 1 {
+			t.Fatalf("chat credit below the raised cap: rows %d, error %v", rows, err)
+		}
+	}
+	if rows, err := st.Queries().CreditNYChatDay(ctx, chat); err != nil || rows != 0 {
+		t.Fatalf("chat credit past 10 flakes: rows %d, error %v", rows, err)
+	}
+	voice := db.CreditNYVoiceDayParams{Season: season, UserID: 7, Day: "2026-12-01"}
+	for range 8 {
+		rows, err := st.Queries().CreditNYVoiceDay(ctx, voice)
+		if err != nil || rows != 1 {
+			t.Fatalf("voice credit below the raised cap: rows %d, error %v", rows, err)
+		}
+	}
+	if rows, err := st.Queries().CreditNYVoiceDay(ctx, voice); err != nil || rows != 0 {
+		t.Fatalf("voice credit past 40 flakes: rows %d, error %v", rows, err)
+	}
+	day, err = st.Queries().GetNYDay(ctx, db.GetNYDayParams{Season: season, UserID: 7, Day: "2026-12-01"})
+	if err != nil || day.VoiceFlakes != 40 || day.ChatFlakes != 10 {
+		t.Fatalf("day after the raised cap = %+v, error = %v", day, err)
 	}
 }

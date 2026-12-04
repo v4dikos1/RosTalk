@@ -16,7 +16,7 @@ export const gameEn: Shape<typeof gameRu> = {
   rarity: { common: "Common", rare: "Rare", epic: "Epic", legendary: "Legendary" },
   collection: { title: "Collection", views: "Event views", count: "{{owned}} of {{total}}", filter: "Filter by rarity", all: "All", locked: "Not collected", owned: "In collection: {{count}}", hang: "Hang on tree" },
   decor: { title: "Scene decorations", lights: "Tree lights", ...artLabels.en.decor, place: "Place on scene", remove: "Remove from scene", fromReel: "Available from the reel" },
-  reel: { title: "Snowflakes", source: "Up to 30 snowflakes a day for messages and time in voice channels", open: "Open for 6 snowflakes", retry: "Retry opening", duplicate: "Another for your collection", skip: "Skip" },
+  reel: { title: "Snowflakes", source: "Up to 50 snowflakes a day for messages and time in voice channels", open: "Open for 6 snowflakes", retry: "Retry opening", duplicate: "Another for your collection", skip: "Skip" },
   flakes: { label: "Snowflakes: {{count}}" },
   camera: { zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Whole tree" },
   slot: { item: "{{item}} · {{rarity}}", itemDated: "{{date}} · {{item}} · {{rarity}}" },

@@ -101,6 +101,11 @@ export interface HostingPreflightView {
   freeDiskMb: number;
   ports: HostingPortView[];
   existing: HostingExistingView | null;
+  /**
+   * Current server name of an existing install, when the preflight could read
+   * it. The wizard shows it and keeps it unless the owner edits the field.
+   */
+  serverName: string | null;
   /** `none`, `ufw` or `firewalld`. */
   firewall: "none" | "ufw" | "firewalld";
   isRoot: boolean;

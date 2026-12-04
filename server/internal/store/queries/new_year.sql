@@ -40,11 +40,11 @@ WHERE season = sqlc.arg(season) AND user_id = sqlc.arg(user_id) AND flakes >= sq
 
 -- name: CreditNYChatDay :execrows
 UPDATE ny_days SET chat_flakes = chat_flakes + 1
-WHERE season = ? AND user_id = ? AND day = ? AND chat_flakes < 6;
+WHERE season = ? AND user_id = ? AND day = ? AND chat_flakes < 10;
 
 -- name: CreditNYVoiceDay :execrows
 UPDATE ny_days SET voice_flakes = voice_flakes + 2
-WHERE season = ? AND user_id = ? AND day = ? AND voice_flakes <= 22;
+WHERE season = ? AND user_id = ? AND day = ? AND voice_flakes < 40;
 
 -- name: MarkNYChatReward :execrows
 UPDATE ny_players SET last_chat_ms = sqlc.arg(utc_ms)

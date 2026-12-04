@@ -54,6 +54,24 @@ state and a position.
   requests get `RATE_LIMITED`. State lives in server memory only: it ends when
   the starter leaves the channel, when the channel is deleted and on restart.
 
+## SoundCloud track search
+
+Search uses the public SoundCloud web catalogue (ADR 0064). No application keys
+or administrator setup are involved.
+
+- `GET /music/search?q=<text>` requires a connected user session (an API token
+  acting as a role is rejected). The query is 2–100 characters. A successful
+  response is a JSON array of `{url, title, author}` with canonical public
+  track links; private links, other services and duplicates are dropped.
+- The limits are five searches per minute per user and 30 per minute for the
+  whole server, with `429 rate_limited` beyond that. If the SoundCloud site
+  changes and search cannot recover, the answer is `502
+  music_search_unavailable`; it does not ask the administrator for keys.
+- `GET /music/settings` requires `manage_server` and returns
+  `{"source":"web"}`. `PUT /music/settings` is kept for older clients but no
+  longer changes anything and does not read credentials.
+- Queries, the public client id, cookies and track URLs are never logged.
+
 ## Smoke test
 
 ```sh

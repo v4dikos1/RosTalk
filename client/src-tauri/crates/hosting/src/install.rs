@@ -620,16 +620,8 @@ impl Installer {
         request: &InstallRequest,
         redactor: &Redactor,
     ) -> Result<()> {
-        if let Some(name) = request
-            .server_name
-            .as_deref()
-            .filter(|value| !value.is_empty())
-        {
-            self.admin_set(session, "server_name", name, request, redactor)
-                .await?;
-        }
-        if let Some(limit) = request.max_users {
-            self.admin_set(session, "max_users", &limit.to_string(), request, redactor)
+        for (key, value) in text_settings(request) {
+            self.admin_set(session, key, &value, request, redactor)
                 .await?;
         }
         // The server refuses to switch to password login without a hash, so
@@ -976,6 +968,26 @@ fn effective_public_host(request: &InstallRequest) -> String {
     request.public_host.trim().to_owned()
 }
 
+/// Text settings `configure()` applies, in order.
+///
+/// `server_name` is present only when the request carries one. An untouched
+/// update sends no name, so the name the owner set in the server settings is
+/// never overwritten with the wizard default.
+fn text_settings(request: &InstallRequest) -> Vec<(&'static str, String)> {
+    let mut settings = Vec::new();
+    if let Some(name) = request
+        .server_name
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        settings.push(("server_name", name.to_owned()));
+    }
+    if let Some(limit) = request.max_users {
+        settings.push(("max_users", limit.to_string()));
+    }
+    settings
+}
+
 fn append_link_arguments(argv: &mut Vec<String>, request: &InstallRequest) {
     let host = request.public_host.trim();
     if !host.is_empty() {
@@ -1130,6 +1142,7 @@ fn short_fingerprint(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn request() -> InstallRequest {
         InstallRequest {
@@ -1156,6 +1169,49 @@ mod tests {
             install_packages: true,
             existing_action: ExistingAction::Fresh,
         }
+    }
+
+    #[test]
+    fn configure_does_not_write_server_name_when_the_field_is_absent() {
+        let mut value = request();
+        value.existing_action = ExistingAction::Update;
+        value.server_name = None;
+
+        let settings = text_settings(&value);
+
+        assert!(
+            !settings.iter().any(|(key, _)| *key == "server_name"),
+            "an update without a name must leave server_name alone: {settings:?}"
+        );
+        // The other settings of the same request are still applied.
+        assert!(settings.iter().any(|(key, _)| *key == "max_users"));
+    }
+
+    #[test]
+    fn an_existing_name_survives_a_full_update_request() {
+        let mut value = request();
+        value.existing_action = ExistingAction::Update;
+        value.server_name = None;
+
+        // Settings as the running server has them before the update.
+        let mut stored = HashMap::from([("server_name", "Очаг".to_owned())]);
+        for (key, new_value) in text_settings(&value) {
+            stored.insert(key, new_value);
+        }
+
+        assert_eq!(stored.get("server_name").map(String::as_str), Some("Очаг"));
+    }
+
+    #[test]
+    fn a_fresh_install_writes_the_typed_name() {
+        let settings = text_settings(&request());
+        assert_eq!(
+            settings
+                .iter()
+                .find(|(key, _)| *key == "server_name")
+                .map(|(_, value)| value.as_str()),
+            Some("Очаг")
+        );
     }
 
     #[test]

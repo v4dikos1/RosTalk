@@ -86,6 +86,7 @@ function report(overrides: Partial<HostingPreflightView> = {}): HostingPreflight
     freeDiskMb: 10_000,
     ports: [],
     existing: null,
+    serverName: null,
     firewall: "ufw",
     isRoot: false,
     domain: null,
@@ -197,6 +198,75 @@ describe("HostingWizard", () => {
       await screen.findByTestId("hosting-openssl-warning"),
     ).toBeInTheDocument();
     expect(screen.getByText(/already verified/i)).toBeInTheDocument();
+  });
+
+  it("keeps the stored name when an update leaves the field untouched", async () => {
+    const user = userEvent.setup();
+    preflightMock.mockResolvedValue(
+      report({
+        existing: {
+          version: "0.8.8",
+          dataDirExists: true,
+          databaseExists: true,
+          adminInvitePending: false,
+        },
+        serverName: "Очаг",
+      }),
+    );
+    render(<HostingWizard api={api} />);
+    await reachCheckStep(user);
+
+    // The owner sees the name the server already uses.
+    expect(screen.getByTestId("hosting-server-name")).toHaveValue("Очаг");
+    expect(screen.getByTestId("hosting-server-name-kept")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("hosting-install"));
+    await waitFor(() => expect(installMock).toHaveBeenCalled());
+    const request = installMock.mock.calls.at(-1)?.[0];
+    expect(request?.existingAction).toBe("update");
+    expect(request?.serverName).toBeNull();
+  });
+
+  it("sends a server name typed on an update", async () => {
+    const user = userEvent.setup();
+    preflightMock.mockResolvedValue(
+      report({
+        existing: {
+          version: "0.8.8",
+          dataDirExists: true,
+          databaseExists: true,
+          adminInvitePending: false,
+        },
+        serverName: "Очаг",
+      }),
+    );
+    render(<HostingWizard api={api} />);
+    await reachCheckStep(user);
+
+    const name = screen.getByTestId("hosting-server-name");
+    await user.clear(name);
+    await user.type(name, "Мой сервер");
+    await user.click(screen.getByTestId("hosting-install"));
+
+    await waitFor(() => expect(installMock).toHaveBeenCalled());
+    expect(installMock.mock.calls.at(-1)?.[0]?.serverName).toBe("Мой сервер");
+  });
+
+  it("sends the default name on a fresh install", async () => {
+    const user = userEvent.setup();
+    render(<HostingWizard api={api} />);
+    await reachCheckStep(user);
+
+    expect(screen.getByTestId("hosting-server-name")).toHaveValue("RosTalk");
+    expect(
+      screen.queryByTestId("hosting-server-name-kept"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("hosting-install"));
+    await waitFor(() => expect(installMock).toHaveBeenCalled());
+    const request = installMock.mock.calls.at(-1)?.[0];
+    expect(request?.existingAction).toBe("fresh");
+    expect(request?.serverName).toBe("RosTalk");
   });
 
   it("shows the preflight summary and finishes with links", async () => {

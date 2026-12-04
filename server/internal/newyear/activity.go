@@ -14,6 +14,14 @@ import (
 
 const voiceInterval = 5 * time.Minute
 
+// Daily activity caps in snowflakes. A chat message credits one flake and a
+// five-minute voice bucket credits two, so the day stops at 10 chat and 20
+// voice rewards: 10 + 40 = 50 flakes in total.
+const (
+	chatDailyCap  int64 = 10
+	voiceDailyCap int64 = 40
+)
+
 // RewardChat runs inside the transaction of an accepted channel text message.
 func (s *Service) RewardChat(ctx context.Context, q *db.Queries, user, message int64) error {
 	return eventError("credit chat", s.rewardChat(ctx, q, user, message))
@@ -56,7 +64,7 @@ func addActivityEntry(ctx context.Context, q *db.Queries, user int64, day, kind,
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	if (kind == "chat" && row.ChatFlakes >= 6) || (kind == "voice" && row.VoiceFlakes > 22) {
+	if (kind == "chat" && row.ChatFlakes >= chatDailyCap) || (kind == "voice" && row.VoiceFlakes >= voiceDailyCap) {
 		return false, nil
 	}
 	added, err := q.AddNYLedger(ctx, db.AddNYLedgerParams{

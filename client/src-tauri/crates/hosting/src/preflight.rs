@@ -90,6 +90,11 @@ pub struct PreflightReport {
     pub free_disk_mb: u64,
     pub ports: Vec<PortCheck>,
     pub existing: Option<ExistingInstall>,
+    /// Current `server_name` of an existing install, when it can be read.
+    ///
+    /// The wizard shows it so an update keeps the stored name unless the owner
+    /// edits the field.
+    pub server_name: Option<String>,
     pub firewall: FirewallKind,
     pub is_root: bool,
     pub domain: Option<DomainCheck>,
@@ -221,6 +226,12 @@ pub async fn run(
     }
 
     let existing = detect_existing(session, sudo).await?;
+    // Read the name only for an existing install: a fresh machine has none and
+    // the wizard must keep using the typed name or the default.
+    let server_name = match &existing {
+        Some(_) => read_server_name(session, sudo).await,
+        None => None,
+    };
     // A server installed under the old name keeps its data in /var/lib/hearth.
     // The wizard's backup and update steps work on the new paths only, so the
     // operator moves it once with install.sh, which migrates in place (ADR 0033).
@@ -347,6 +358,7 @@ pub async fn run(
         free_disk_mb,
         ports,
         existing,
+        server_name,
         firewall,
         is_root: session.is_root(),
         domain: domain_check,
@@ -454,13 +466,15 @@ fn port_listed(text: &str, port: u16) -> bool {
 /// Paths of a server installed before the RosTalk rename (ADR 0033).
 const LEGACY_BINARY: &str = "/usr/local/bin/hearth-server";
 const LEGACY_DATA_DIR: &str = "/var/lib/hearth";
+const BINARY: &str = "/usr/local/bin/rostalk-server";
+const DATA_DIR: &str = "/var/lib/rostalk";
 
 async fn detect_existing(
     session: &SshSession,
     sudo: Option<&crate::secret::Secret>,
 ) -> Result<Option<ExistingInstall>> {
-    let binary = path_exists(session, "/usr/local/bin/rostalk-server").await;
-    let data_dir_exists = path_exists(session, "/var/lib/rostalk").await;
+    let binary = path_exists(session, BINARY).await;
+    let data_dir_exists = path_exists(session, DATA_DIR).await;
     let database_exists = root_path_exists(session, "/var/lib/rostalk/rostalk.db", sudo).await?;
     let admin_invite_pending =
         root_path_exists(session, "/var/lib/rostalk/admin-invite", sudo).await?;
@@ -469,7 +483,7 @@ async fn detect_existing(
         return Ok(None);
     }
     let version = if binary {
-        optional_text(session, &["/usr/local/bin/rostalk-server", "version"])
+        optional_text(session, &[BINARY, "version"])
             .await
             .and_then(|text| text.lines().next().map(str::trim).map(str::to_owned))
     } else {
@@ -481,6 +495,50 @@ async fn detect_existing(
         database_exists,
         admin_invite_pending,
     }))
+}
+
+/// `server_name` of a running installation, read through its admin socket.
+///
+/// This is best effort: the service may be stopped or the account may lack
+/// sudo, and an update must still be possible. The wizard then simply shows no
+/// current name and keeps the stored one because it sends no `serverName`.
+async fn read_server_name(
+    session: &SshSession,
+    sudo: Option<&crate::secret::Secret>,
+) -> Option<String> {
+    if !path_exists(session, BINARY).await {
+        return None;
+    }
+    let command = RemoteCommand::root(
+        [
+            BINARY,
+            "admin",
+            "settings",
+            "get",
+            "--data",
+            DATA_DIR,
+            "--key",
+            "server_name",
+        ],
+        sudo,
+    );
+    let output = session
+        .run_with_timeout(&command, PREFLIGHT_TIMEOUT)
+        .await
+        .ok()?;
+    if !output.success() {
+        return None;
+    }
+    parse_server_name(&output.stdout)
+}
+
+/// Parses the `key=value` line printed by `admin settings get --key server_name`.
+fn parse_server_name(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("server_name="))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// True when OpenSSL can verify an Ed25519 signature over the raw checksum
@@ -640,6 +698,21 @@ mod tests {
     fn df_output_is_parsed() {
         let text = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 41152736 1 40000000 1% /\n";
         assert_eq!(parse_df(text), Some(39_062));
+    }
+
+    #[test]
+    fn server_name_is_read_from_the_admin_settings_line() {
+        assert_eq!(
+            parse_server_name("server_name=Очаг\n").as_deref(),
+            Some("Очаг")
+        );
+        assert_eq!(
+            parse_server_name("server_name=  My Server  \n").as_deref(),
+            Some("My Server")
+        );
+        assert_eq!(parse_server_name("server_name=\n"), None);
+        assert_eq!(parse_server_name("login_mode=invite\n"), None);
+        assert_eq!(parse_server_name(""), None);
     }
 
     #[test]

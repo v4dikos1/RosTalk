@@ -21,7 +21,7 @@ func (s *Server) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
 		searcher, _ = s.musicSearch.Current()
 	}
 	if searcher == nil {
-		writeError(w, http.StatusNotImplemented, "music_search_unconfigured", "SoundCloud search is not configured")
+		writeError(w, http.StatusNotImplemented, "music_search_unconfigured", "SoundCloud search is unavailable on this server")
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -49,47 +49,21 @@ func (s *Server) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleMusicSettings reports how search is configured. Search now always uses
+// the public SoundCloud web catalogue, so PUT is accepted for older clients but
+// changes nothing and never reads credentials.
 func (s *Server) handleMusicSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	p, ok := s.requireServerManager(w, r, "changing SoundCloud settings requires manage_server")
-	if !ok {
+	if _, ok := s.requireServerManager(w, r, "reading SoundCloud settings requires manage_server"); !ok {
 		return
 	}
 	if s.musicSearch == nil {
 		writeError(w, http.StatusNotImplemented, "music_settings_unavailable", "SoundCloud settings are unavailable")
 		return
 	}
-	if r.Method == http.MethodPut {
-		var body struct {
-			ClientID     string `json:"clientId"`
-			ClientSecret string `json:"clientSecret"`
-		}
-		if !decodeSettingsBody(w, r, 2048, &body) {
-			return
-		}
-		if allowed, _ := s.musicSettingsLimit.allow("server"); !allowed {
-			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many SoundCloud settings requests")
-			return
-		}
-		err := s.musicSearch.Set(r.Context(), body.ClientID, body.ClientSecret)
-		switch {
-		case errors.Is(err, music.ErrInvalidCredentials):
-			writeError(w, http.StatusBadRequest, "invalid_credentials", "a valid Client ID and Client Secret are required")
-		case errors.Is(err, music.ErrCredentialsRejected):
-			writeError(w, http.StatusBadRequest, "credentials_rejected", "SoundCloud rejected these credentials")
-		case errors.Is(err, music.ErrSearchLimited):
-			writeError(w, http.StatusTooManyRequests, "rate_limited", "SoundCloud rate limited credential checks")
-		case errors.Is(err, music.ErrSearchUnavailable):
-			writeError(w, http.StatusBadGateway, "music_search_unavailable", "SoundCloud could not be reached")
-		case err != nil:
-			writeError(w, http.StatusInternalServerError, "internal", "SoundCloud settings could not be saved")
-		default:
-			s.auditAvatar(r.Context(), p, "music.credentials_set", 0, "")
-		}
-		if err != nil {
-			return
-		}
-	}
 	_, source := s.musicSearch.Current()
+	if source == "" {
+		source = music.SearchSourceWeb
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"source": source})
 }

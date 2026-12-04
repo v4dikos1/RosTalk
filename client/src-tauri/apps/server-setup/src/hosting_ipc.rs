@@ -201,6 +201,8 @@ pub struct HostingPreflightView {
     pub free_disk_mb: u32,
     pub ports: Vec<HostingPortView>,
     pub existing: Option<HostingExistingView>,
+    /// Current server name of an existing install, when it could be read.
+    pub server_name: Option<String>,
     /// `none`, `ufw` or `firewalld`.
     pub firewall: String,
     pub is_root: bool,
@@ -265,6 +267,7 @@ impl From<PreflightReport> for HostingPreflightView {
                 database_exists: existing.database_exists,
                 admin_invite_pending: existing.admin_invite_pending,
             }),
+            server_name: report.server_name,
             firewall: firewall.to_owned(),
             is_root: report.is_root,
             domain: report.domain.map(|domain| HostingDomainView {

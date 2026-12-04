@@ -43,15 +43,25 @@ func TestChatActivityCooldownCapDedupeAndRollback(t *testing.T) {
 		reward(message)
 		now = now.Add(time.Minute)
 	}
+	// The tenth reward is credited exactly at the cap.
+	reward(11)
+	if got := mustMe(t, ctx, s, user).Flakes; got != chatDailyCap {
+		t.Fatalf("wallet after the tenth chat reward = %d, want %d", got, chatDailyCap)
+	}
+	now = now.Add(time.Minute)
+	reward(12)
+	now = now.Add(time.Minute)
+	reward(13)
 	result, err := s.Me(ctx, user)
 	check(t, err)
-	if result.Flakes != 6 || len(result.History) != 6 {
-		t.Fatalf("actor %d: wallet %d, ledger %d, want 6 and 6", user, result.Flakes, len(result.History))
+	if result.Flakes != chatDailyCap || len(result.History) != int(chatDailyCap) {
+		t.Fatalf("actor %d: wallet %d, ledger %d, want %d and %d",
+			user, result.Flakes, len(result.History), chatDailyCap, chatDailyCap)
 	}
 	rows, err := st.Queries().GetNYDay(ctx, db.GetNYDayParams{Season: Season, UserID: user, Day: "2026-12-01"})
 	check(t, err)
-	if rows.ChatFlakes != 6 {
-		t.Fatalf("daily chat = %d, want 6", rows.ChatFlakes)
+	if rows.ChatFlakes != chatDailyCap {
+		t.Fatalf("daily chat = %d, want %d", rows.ChatFlakes, chatDailyCap)
 	}
 }
 
@@ -85,6 +95,9 @@ func TestVoiceActivityBucketAndCap(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	s, st, user := fixture(t, Config{Now: func() time.Time { return now }})
+	if chatDailyCap+voiceDailyCap != 50 {
+		t.Fatalf("activity caps add up to %d, want 50", chatDailyCap+voiceDailyCap)
+	}
 	check(t, s.creditVoice(ctx, user, now))
 	_, err := s.Enroll(ctx, user)
 	check(t, err)
@@ -92,33 +105,65 @@ func TestVoiceActivityBucketAndCap(t *testing.T) {
 	check(t, s.creditVoice(ctx, user, now))
 	now = now.Add(voiceInterval)
 	raceTwo(t, func(int) error { return s.creditVoice(ctx, user, now) }, nil)
-	for range 13 {
+	for range 18 {
 		now = now.Add(voiceInterval)
 		check(t, s.creditVoice(ctx, user, now))
 	}
+	// The twentieth reward is credited exactly at the cap.
+	now = now.Add(voiceInterval)
+	check(t, s.creditVoice(ctx, user, now))
 	result, err := s.Me(ctx, user)
 	check(t, err)
-	if result.Flakes != 24 || len(result.History) != 12 {
-		t.Fatalf("actor %d: wallet %d, ledger %d, want 24 and 12", user, result.Flakes, len(result.History))
+	if result.Flakes != voiceDailyCap || len(result.History) != 20 {
+		t.Fatalf("actor %d: wallet %d, ledger %d, want %d and 20",
+			user, result.Flakes, len(result.History), voiceDailyCap)
 	}
-	for i := 1; i <= 6; i++ {
+	rows, err := st.Queries().GetNYDay(ctx, db.GetNYDayParams{Season: Season, UserID: user, Day: "2026-12-01"})
+	check(t, err)
+	if rows.VoiceFlakes != voiceDailyCap {
+		t.Fatalf("daily voice = %d, want %d", rows.VoiceFlakes, voiceDailyCap)
+	}
+	// The twenty-first voice reward is rejected.
+	now = now.Add(voiceInterval)
+	check(t, s.creditVoice(ctx, user, now))
+	if got := len(mustMe(t, ctx, s, user).History); got != 20 {
+		t.Fatalf("ledger after the rejected voice reward = %d, want 20", got)
+	}
+	for i := 1; i <= int(chatDailyCap); i++ {
 		now = now.Add(time.Minute)
 		check(t, st.InTx(ctx, func(q *db.Queries) error { return s.RewardChat(ctx, q, user, int64(i)) }))
 	}
 	result, err = s.Me(ctx, user)
 	check(t, err)
-	if result.Flakes != 30 || len(result.History) != 18 {
-		t.Fatalf("actor %d: wallet %d, ledger %d, want 30 and 18", user, result.Flakes, len(result.History))
+	if result.Flakes != chatDailyCap+voiceDailyCap {
+		t.Fatalf("actor %d: mixed day wallet %d, want %d", user, result.Flakes, chatDailyCap+voiceDailyCap)
+	}
+	rows, err = st.Queries().GetNYDay(ctx, db.GetNYDayParams{Season: Season, UserID: user, Day: "2026-12-01"})
+	check(t, err)
+	if rows.ChatFlakes != chatDailyCap || rows.VoiceFlakes+rows.ChatFlakes != 50 {
+		t.Fatalf("mixed day counters = %d chat and %d voice, want %d and %d",
+			rows.ChatFlakes, rows.VoiceFlakes, chatDailyCap, voiceDailyCap)
+	}
+	// The eleventh chat reward cannot push the mixed day past 50.
+	now = now.Add(time.Minute)
+	check(t, st.InTx(ctx, func(q *db.Queries) error { return s.RewardChat(ctx, q, user, 11) }))
+	if got := mustMe(t, ctx, s, user).Flakes; got != 50 {
+		t.Fatalf("wallet after the rejected chat reward = %d, want 50", got)
 	}
 	now = time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	check(t, s.creditVoice(ctx, user, now))
 	now = now.Add(voiceInterval)
 	check(t, s.creditVoice(ctx, user, now))
-	result, err = s.Me(ctx, user)
-	check(t, err)
-	if result.Flakes != 32 || len(result.History) != 19 {
-		t.Fatalf("actor %d: wallet %d, ledger %d, want 32 and 19", user, result.Flakes, len(result.History))
+	if got := mustMe(t, ctx, s, user).Flakes; got != 52 {
+		t.Fatalf("actor %d: next day wallet %d, want 52", user, got)
 	}
+}
+
+func mustMe(t *testing.T, ctx context.Context, s *Service, user int64) State {
+	t.Helper()
+	result, err := s.Me(ctx, user)
+	check(t, err)
+	return result
 }
 
 func TestActivityLoopCancelsWhileWaiting(t *testing.T) {

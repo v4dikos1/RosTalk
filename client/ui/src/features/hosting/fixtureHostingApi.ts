@@ -77,6 +77,7 @@ export const fixtureHostingApi: HostingApi = {
             adminInvitePending: false,
           }
         : null,
+      serverName: existing ? "RosTalk Home" : null,
       firewall: "ufw",
       isRoot: false,
       domain: null,

@@ -101,6 +101,9 @@ export function HostingWizard({ api }: { api: HostingApi }) {
   const [preflight, setPreflight] = useState<HostingPreflightView | null>(null);
   const [preflighting, setPreflighting] = useState(false);
   const [serverName, setServerName] = useState("RosTalk");
+  // On an existing server the name is only sent after the owner touches the
+  // field; otherwise the update would overwrite the stored name (P45).
+  const [serverNameEdited, setServerNameEdited] = useState(false);
   const [domain, setDomain] = useState("");
   const [publicHost, setPublicHost] = useState("");
   const [advertiseIp, setAdvertiseIp] = useState("");
@@ -282,7 +285,10 @@ export function HostingWizard({ api }: { api: HostingApi }) {
         setExistingAction(
           report.existing.adminInvitePending ? "reinstall" : "update",
         );
+        // Show the stored name so the owner sees what the update keeps.
+        setServerName(report.serverName ?? "");
       }
+      setServerNameEdited(false);
     } catch (reason) {
       setError(reason as typeof error);
       setStep(1);
@@ -316,7 +322,10 @@ export function HostingWizard({ api }: { api: HostingApi }) {
         credentials,
         expectedHostKey: hostKey?.fingerprint ?? null,
         trustHostKey: true,
-        serverName: serverName.trim() || null,
+        serverName:
+          existingAction === "fresh" || serverNameEdited
+            ? serverName.trim() || null
+            : null,
         domain: domain.trim() || null,
         publicHost: publicHost.trim(),
         advertiseIp: advertiseIp.trim() || null,
@@ -725,10 +734,21 @@ export function HostingWizard({ api }: { api: HostingApi }) {
                       </span>
                       <Input
                         value={serverName}
-                        onChange={(event) => setServerName(event.target.value)}
+                        onChange={(event) => {
+                          setServerName(event.target.value);
+                          setServerNameEdited(true);
+                        }}
                         maxLength={64}
                         data-testid="hosting-server-name"
                       />
+                      {preflight.existing ? (
+                        <span
+                          className="block text-[10px] text-faint"
+                          data-testid="hosting-server-name-kept"
+                        >
+                          {t("hosting.check.serverNameKept")}
+                        </span>
+                      ) : null}
                     </label>
                     <label className="block space-y-1">
                       <span className="text-[12px] font-medium text-muted">

@@ -13,7 +13,7 @@ export const gameRu = {
   rarity: { common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная" },
   collection: { title: "Коллекция", views: "Разделы события", count: "{{owned}} из {{total}}", filter: "Фильтр по редкости", all: "Все", locked: "Ещё не получена", owned: "В коллекции: {{count}}", hang: "Повесить на ёлку" },
   decor: { title: "Оформление сцены", lights: "Гирлянда", ...artLabels.ru.decor, place: "Поставить на сцену", remove: "Убрать со сцены", fromReel: "Выпадает в рулетке" },
-  reel: { title: "Снежинки", source: "До 30 снежинок в день за сообщения и время в голосовых каналах", open: "Открыть за 6 снежинок", retry: "Повторить открытие", duplicate: "Ещё одна в коллекции", skip: "Пропустить" },
+  reel: { title: "Снежинки", source: "До 50 снежинок в день за сообщения и время в голосовых каналах", open: "Открыть за 6 снежинок", retry: "Повторить открытие", duplicate: "Ещё одна в коллекции", skip: "Пропустить" },
   flakes: { label: "Снежинки: {{count}}" },
   camera: { zoomIn: "Приблизить", zoomOut: "Отдалить", fit: "Вся ёлка" },
   slot: { item: "{{item}} · {{rarity}}", itemDated: "{{date}} · {{item}} · {{rarity}}" },

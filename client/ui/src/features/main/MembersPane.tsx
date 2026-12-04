@@ -560,7 +560,11 @@ function MemberRow({
           userId={user.id}
           avatarHash={user.avatarHash}
           speaking={speaking}
-          size={compact ? "sm" : "md"}
+          // One avatar size for every row of the pane (P45): the open channel,
+          // the other online groups and the offline directory all read as the
+          // same list. The channel group keeps its weight from the taller row,
+          // the heading and the role line, not from a bigger picture.
+          size="sm"
         />
         <PresenceDot online={online && !user.voice.away} />
       </span>

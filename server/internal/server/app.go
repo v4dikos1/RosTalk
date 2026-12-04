@@ -136,9 +136,7 @@ type Config struct {
 	NewYearDraw func(bound int) (int, error)
 	// GIFAPIKey is ROSTALK_GIF_API_KEY: the KLIPY key read once at startup. It
 	// wins over <data>/gif-api-key and is never logged or stored in settings.
-	GIFAPIKey              string
-	SoundCloudClientID     string
-	SoundCloudClientSecret string
+	GIFAPIKey string
 	// MusicGatewayAddress is ROSTALK_MUSIC_GATEWAY_ADDR: the loopback TCP
 	// address an external music gateway connects to. Empty disables the
 	// MUSIC_PROVIDER_EXTERNAL source.
@@ -558,10 +556,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 
-	musicSearch, searchErr := music.OpenSearchSettings(a.cfg.DataDir, a.cfg.SoundCloudClientID, a.cfg.SoundCloudClientSecret)
-	if searchErr != nil {
-		a.logger.Warn("saved SoundCloud credentials could not be loaded")
-	}
+	musicSearch := music.OpenSearchSettings()
 	a.HTTPAPI, err = httpapi.New(httpapi.Config{
 		Plane:        a.Control,
 		Store:        a.Store,

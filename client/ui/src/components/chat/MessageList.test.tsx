@@ -207,6 +207,59 @@ describe("MessageList", () => {
     expect(within(rows[1] as HTMLElement).queryByTestId("avatar-image")).toBeNull();
   });
 
+  it("draws the directory picture of an offline author and initials for an unknown sender", () => {
+    const HASH = "d".repeat(64);
+    // Марина (id 11) is offline in the fixture directory: she is absent from
+    // `users`, so only `members` carries her picture (P45).
+    const state = structuredClone(fixtureState);
+    state.selfUserId = 1;
+    const marina = state.members.find((member) => member.id === 11);
+    if (!marina) {
+      throw new Error("fixture member is missing");
+    }
+    marina.avatarHash = HASH;
+    marina.color = "#8ab4f8";
+    useCoreStore.setState({ state });
+
+    const unknown = {
+      ...message(2, "from nobody"),
+      senderId: 99,
+      senderNickname: "Ghost",
+    };
+    const offline = {
+      ...message(1, "while offline"),
+      senderId: 11,
+      senderNickname: "Марина",
+    };
+    loadMessages([offline, unknown]);
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
+    });
+
+    render(
+      <MessageList
+        target={{ kind: "channel", channelId: 1 }}
+        canManage={false}
+      />,
+    );
+
+    const [offlineRow, unknownRow] = screen.getAllByTestId("message");
+
+    // The offline author keeps the picture and the role colour of the
+    // directory row, resolved from `members` after `users` has no match.
+    // Radix only mounts the `<img>` once the picture loads, which jsdom never
+    // does, so the hash that builds its URL is the observable evidence.
+    const offlineAvatar = offlineRow!.querySelector("[data-avatar-hash]");
+    expect(offlineAvatar).toHaveAttribute("data-avatar-hash", HASH);
+    expect(
+      within(offlineRow!).getByTestId("message-author-offline"),
+    ).toHaveAttribute("style", expect.stringContaining("#8ab4f8"));
+
+    // An id in neither list keeps the existing initials fallback.
+    expect(unknownRow!.querySelector("[data-avatar-hash]")).toBeNull();
+    expect(within(unknownRow!).getByText("GH")).toBeInTheDocument();
+  });
+
   it("does not mark a new message read while the reader is scrolled up", async () => {
     const markRead = vi.fn().mockResolvedValue(undefined);
     const messages = [message(1, "one"), message(2, "two")];

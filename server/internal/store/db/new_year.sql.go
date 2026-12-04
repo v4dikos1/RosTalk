@@ -140,7 +140,7 @@ func (q *Queries) ClearNYLayout(ctx context.Context, arg ClearNYLayoutParams) er
 
 const creditNYChatDay = `-- name: CreditNYChatDay :execrows
 UPDATE ny_days SET chat_flakes = chat_flakes + 1
-WHERE season = ? AND user_id = ? AND day = ? AND chat_flakes < 6
+WHERE season = ? AND user_id = ? AND day = ? AND chat_flakes < 10
 `
 
 type CreditNYChatDayParams struct {
@@ -177,7 +177,7 @@ func (q *Queries) CreditNYFlakes(ctx context.Context, arg CreditNYFlakesParams) 
 
 const creditNYVoiceDay = `-- name: CreditNYVoiceDay :execrows
 UPDATE ny_days SET voice_flakes = voice_flakes + 2
-WHERE season = ? AND user_id = ? AND day = ? AND voice_flakes <= 22
+WHERE season = ? AND user_id = ? AND day = ? AND voice_flakes < 40
 `
 
 type CreditNYVoiceDayParams struct {
