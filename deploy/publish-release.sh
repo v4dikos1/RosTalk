@@ -44,6 +44,13 @@ TAG="v$VERSION"
 FILES="RosTalk-Setup-$VERSION.exe RosTalk-$VERSION-portable.zip RosTalk-Server-Setup-$VERSION.zip
 rostalk-server_${VERSION}_linux_amd64 rostalk-server_${VERSION}_linux_arm64 install.sh latest.json
 SHA256SUMS SHA256SUMS.sig"
+# Optional P46 music gateway tarballs travel with the same release.
+for arch in amd64 arm64; do
+	gateway="rostalk-music-gateway_${VERSION}_linux_${arch}.tar.gz"
+	if [ -f "$DIR/$gateway" ]; then
+		FILES="$FILES $gateway"
+	fi
+done
 for name in $FILES; do
 	[ -f "$DIR/$name" ] || die "$DIR/$name is missing"
 done
