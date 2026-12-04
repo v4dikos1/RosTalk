@@ -420,7 +420,7 @@ EOF
 if [ -n "$GATEWAY_ASSETS" ]; then
 	cat >>"$OUT.notes.md" <<EOF
 
-**Музыкальный шлюз (по желанию):** \`rostalk-music-gateway_$VERSION_linux_amd64.tar.gz\` и \`…_arm64.tar.gz\`; установка — \`install.sh --gateway-tar <архив>\`. Архив уже лежит в \`RosTalk-Server-Setup-$VERSION.zip\` рядом с сервером.
+**Музыкальный шлюз (по желанию):** \`rostalk-music-gateway_${VERSION}_linux_amd64.tar.gz\` и \`…_arm64.tar.gz\`; установка — \`install.sh --gateway-tar <архив>\`. Архив уже лежит в \`RosTalk-Server-Setup-$VERSION.zip\` рядом с сервером.
 EOF
 fi
 
