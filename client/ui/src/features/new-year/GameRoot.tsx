@@ -93,7 +93,8 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
     : t("descriptionPeer");
   const toggleCard = () => setCard((current) => current === "reel" ? "calendar" : "reel");
   const currentLayout = s.state ? s.draft ?? { ...s.state.layout, baseVersion: s.state.layout.version } : null;
-  const available = (id: string) => currentLayout !== null && currentLayout.placements.length < MAX_PLACEMENTS &&
+  const maxPlacements = s.state?.maxPlacements ?? MAX_PLACEMENTS;
+  const available = (id: string) => currentLayout !== null && (maxPlacements <= 0 || currentLayout.placements.length < maxPlacements) &&
     (s.state?.inventory.find(({ itemId }) => itemId === id)?.qty ?? 0) > currentLayout.placements.filter(({ itemId }) => itemId === id).length;
   const hang = (id: string) => {
     if (!currentLayout || s.busy || s.state?.phase !== "active" || !available(id)) return;

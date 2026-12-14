@@ -252,3 +252,72 @@ func TestNewYearActivityCapMigrationKeepsDays(t *testing.T) {
 		t.Fatalf("day after the raised cap = %+v, error = %v", day, err)
 	}
 }
+
+func TestNewYearSlotCapMigrationKeepsPlacements(t *testing.T) {
+	const season = "2026-12"
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "rostalk.db")
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := raw.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)")
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "migrations/0017_new_year_unlimited_slots.sql" {
+			break
+		}
+		body, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body))
+		run("INSERT INTO schema_migrations VALUES (?, 0)", name)
+	}
+	run("INSERT INTO users (id, public_key, nickname, created_at, last_seen_at) VALUES (7, zeroblob(32), 'fixture', 1, 1)")
+	run("INSERT INTO ny_seasons VALUES (?, 'UTC')", season)
+	run("INSERT INTO ny_players (season, user_id, enrolled_ms) VALUES (?, 7, 0)", season)
+	run("INSERT INTO ny_inventory VALUES (?, 7, 'ball-red', 30)", season)
+	run(`INSERT INTO ny_layout (season, user_id, slot, item, x, y, scale, rotation)
+		VALUES (?, 7, 0, 'ball-red', 500, 100, 100, 0), (?, 7, 19, 'ball-red', 500, 900, 90, 10)`,
+		season, season)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	placements, err := st.Queries().ListNYLayout(ctx, db.ListNYLayoutParams{Season: season, UserID: 7})
+	if err != nil || len(placements) != 2 {
+		t.Fatalf("placements after the migration = %+v, error = %v", placements, err)
+	}
+	if placements[1].Item != "ball-red" || placements[1].Y != 900 ||
+		placements[1].Scale != 90 || placements[1].Rotation != 10 {
+		t.Fatalf("slot 19 after the migration = %+v", placements[1])
+	}
+
+	// The lifted cap accepts the 21st placement and still rejects negative slots.
+	if _, err := st.Queries().AddNYPlacement(ctx, db.AddNYPlacementParams{
+		Season: season, UserID: 7, Slot: 20, Item: "ball-red",
+		X: 500, Y: 950, Scale: 100, Rotation: 0,
+	}); err != nil {
+		t.Fatalf("slot 20 after the migration: %v", err)
+	}
+	if _, err := st.sqlDB.Exec(`INSERT INTO ny_layout (season, user_id, slot, item, x, y, scale, rotation)
+		VALUES (?, 7, -1, 'ball-red', 500, 950, 100, 0)`, season); err == nil {
+		t.Fatal("the migrated table accepted a negative slot")
+	}
+}

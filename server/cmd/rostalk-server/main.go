@@ -87,6 +87,7 @@ Every flag has an environment variable equivalent:
   --log-keep             ROSTALK_LOG_KEEP
   --new-year-disabled    ROSTALK_NEW_YEAR_DISABLED
   --new-year-tz          ROSTALK_NEW_YEAR_TZ
+  --new-year-unlimited-placements  ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS
   --music-gateway-addr   ROSTALK_MUSIC_GATEWAY_ADDR
   --music-gateway-media-url  ROSTALK_MUSIC_GATEWAY_MEDIA_URL
 
@@ -202,6 +203,8 @@ type runConfig struct {
 	newYearDisabled bool
 	// newYearTZ is the IANA timezone of the event calendar.
 	newYearTZ string
+	// newYearUnlimitedPlacements lifts the tree layout cap.
+	newYearUnlimitedPlacements bool
 	// gifAPIKey is ROSTALK_GIF_API_KEY, the server KLIPY key. It has no flag
 	// on purpose: command-line arguments are visible in ps. It is never
 	// logged.
@@ -230,34 +233,39 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 	if err != nil {
 		return runConfig{}, err
 	}
+	envNewYearFree, err := envBool("ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS", false)
+	if err != nil {
+		return runConfig{}, err
+	}
 	cfg := runConfig{
-		newYearDisabled:         envNewYearOff,
-		newYearTZ:               envString("ROSTALK_NEW_YEAR_TZ", ""),
-		dataDir:                 envString("ROSTALK_DATA", "./data"),
-		adminSocket:             envString("ROSTALK_ADMIN_SOCKET", ""),
-		listen:                  envString("ROSTALK_LISTEN", ":7443"),
-		publicHost:              envString("ROSTALK_PUBLIC_HOST", ""),
-		domain:                  envString("ROSTALK_DOMAIN", ""),
-		acmeEmail:               envString("ROSTALK_ACME_EMAIL", ""),
-		acmeHTTPAddr:            envString("ROSTALK_ACME_HTTP_ADDR", ""),
-		acmeTLSAddr:             envString("ROSTALK_ACME_TLS_ADDR", ""),
-		advertiseIP:             envString("ROSTALK_ADVERTISE_IP", ""),
-		enableLoopbackCandidate: envLoop,
-		loginMode:               envString("ROSTALK_LOGIN_MODE", ""),
-		serverPassword:          envString("ROSTALK_SERVER_PASSWORD", ""),
-		mediaSignalPort:         envInt("ROSTALK_MEDIA_SIGNAL_PORT", media.DefaultSignalPort),
-		mediaUDPPort:            envInt("ROSTALK_MEDIA_UDP_PORT", media.DefaultUDPPort),
-		mediaTCPPort:            envInt("ROSTALK_MEDIA_TCP_PORT", media.DefaultTCPPort),
-		mediaBatchIO:            envBatchIO,
-		natMode:                 envString("ROSTALK_NAT", "off"),
-		metricsAddr:             envString("ROSTALK_METRICS_ADDR", metrics.DefaultAddr),
-		logFile:                 envString("ROSTALK_LOG_FILE", ""),
-		logMaxSize:              int64(envInt("ROSTALK_LOG_MAX_SIZE", int(logging.DefaultMaxSize))),
-		logKeep:                 envInt("ROSTALK_LOG_KEEP", logging.DefaultKeep),
-		gifAPIKey:               envString("ROSTALK_GIF_API_KEY", ""),
-		musicGatewayAddr:        envString("ROSTALK_MUSIC_GATEWAY_ADDR", ""),
-		musicGatewayToken:       envString("ROSTALK_MUSIC_GATEWAY_TOKEN", ""),
-		musicGatewayMediaURL:    envString("ROSTALK_MUSIC_GATEWAY_MEDIA_URL", ""),
+		newYearDisabled:            envNewYearOff,
+		newYearUnlimitedPlacements: envNewYearFree,
+		newYearTZ:                  envString("ROSTALK_NEW_YEAR_TZ", ""),
+		dataDir:                    envString("ROSTALK_DATA", "./data"),
+		adminSocket:                envString("ROSTALK_ADMIN_SOCKET", ""),
+		listen:                     envString("ROSTALK_LISTEN", ":7443"),
+		publicHost:                 envString("ROSTALK_PUBLIC_HOST", ""),
+		domain:                     envString("ROSTALK_DOMAIN", ""),
+		acmeEmail:                  envString("ROSTALK_ACME_EMAIL", ""),
+		acmeHTTPAddr:               envString("ROSTALK_ACME_HTTP_ADDR", ""),
+		acmeTLSAddr:                envString("ROSTALK_ACME_TLS_ADDR", ""),
+		advertiseIP:                envString("ROSTALK_ADVERTISE_IP", ""),
+		enableLoopbackCandidate:    envLoop,
+		loginMode:                  envString("ROSTALK_LOGIN_MODE", ""),
+		serverPassword:             envString("ROSTALK_SERVER_PASSWORD", ""),
+		mediaSignalPort:            envInt("ROSTALK_MEDIA_SIGNAL_PORT", media.DefaultSignalPort),
+		mediaUDPPort:               envInt("ROSTALK_MEDIA_UDP_PORT", media.DefaultUDPPort),
+		mediaTCPPort:               envInt("ROSTALK_MEDIA_TCP_PORT", media.DefaultTCPPort),
+		mediaBatchIO:               envBatchIO,
+		natMode:                    envString("ROSTALK_NAT", "off"),
+		metricsAddr:                envString("ROSTALK_METRICS_ADDR", metrics.DefaultAddr),
+		logFile:                    envString("ROSTALK_LOG_FILE", ""),
+		logMaxSize:                 int64(envInt("ROSTALK_LOG_MAX_SIZE", int(logging.DefaultMaxSize))),
+		logKeep:                    envInt("ROSTALK_LOG_KEEP", logging.DefaultKeep),
+		gifAPIKey:                  envString("ROSTALK_GIF_API_KEY", ""),
+		musicGatewayAddr:           envString("ROSTALK_MUSIC_GATEWAY_ADDR", ""),
+		musicGatewayToken:          envString("ROSTALK_MUSIC_GATEWAY_TOKEN", ""),
+		musicGatewayMediaURL:       envString("ROSTALK_MUSIC_GATEWAY_MEDIA_URL", ""),
 	}
 
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
@@ -308,6 +316,8 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 		"leave the New Year event out: no routes, hooks or loop (ROSTALK_NEW_YEAR_DISABLED)")
 	fs.StringVar(&cfg.newYearTZ, "new-year-tz", cfg.newYearTZ,
 		"IANA timezone of the New Year calendar; empty uses TZ, then UTC; fixed per season on first start (ROSTALK_NEW_YEAR_TZ)")
+	fs.BoolVar(&cfg.newYearUnlimitedPlacements, "new-year-unlimited-placements", cfg.newYearUnlimitedPlacements,
+		"lift the tree layout cap: layouts of any size are accepted and state reports maxPlacements 0 (ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS)")
 	fs.StringVar(&cfg.musicGatewayAddr, "music-gateway-addr", cfg.musicGatewayAddr,
 		"loopback address an external music gateway connects to; empty disables the external source (ROSTALK_MUSIC_GATEWAY_ADDR)")
 	fs.StringVar(&cfg.musicGatewayMediaURL, "music-gateway-media-url", cfg.musicGatewayMediaURL,
@@ -755,33 +765,34 @@ func runServer(cfg runConfig, stdout, stderr io.Writer) error {
 	}
 
 	app, err := server.New(server.Config{
-		DataDir:                 cfg.dataDir,
-		Listen:                  cfg.listen,
-		AdminSocket:             cfg.adminSocket,
-		Domain:                  cfg.domain,
-		ACMEEmail:               cfg.acmeEmail,
-		ACMEHTTPAddr:            cfg.acmeHTTPAddr,
-		ACMETLSAddr:             cfg.acmeTLSAddr,
-		ACMEDirectoryURL:        envString("ROSTALK_ACME_DIRECTORY", ""),
-		PublicHost:              cfg.publicHost,
-		AdvertiseIP:             cfg.advertiseIP,
-		EnableLoopbackCandidate: cfg.enableLoopbackCandidate,
-		LoginMode:               cfg.loginMode,
-		ServerPassword:          cfg.serverPassword,
-		MediaSignalPort:         cfg.mediaSignalPort,
-		MediaUDPPort:            cfg.mediaUDPPort,
-		MediaTCPPort:            cfg.mediaTCPPort,
-		DisableMediaBatchIO:     !cfg.mediaBatchIO,
-		NATMode:                 cfg.natMode,
-		MetricsAddr:             cfg.metricsAddr,
-		Version:                 version.String(),
-		Logger:                  logger,
-		NewYearDisabled:         cfg.newYearDisabled,
-		NewYearTZ:               cfg.newYearTZ,
-		GIFAPIKey:               cfg.gifAPIKey,
-		MusicGatewayAddress:     cfg.musicGatewayAddr,
-		MusicGatewayToken:       cfg.musicGatewayToken,
-		MusicGatewayMediaURL:    cfg.musicGatewayMediaURL,
+		DataDir:                    cfg.dataDir,
+		Listen:                     cfg.listen,
+		AdminSocket:                cfg.adminSocket,
+		Domain:                     cfg.domain,
+		ACMEEmail:                  cfg.acmeEmail,
+		ACMEHTTPAddr:               cfg.acmeHTTPAddr,
+		ACMETLSAddr:                cfg.acmeTLSAddr,
+		ACMEDirectoryURL:           envString("ROSTALK_ACME_DIRECTORY", ""),
+		PublicHost:                 cfg.publicHost,
+		AdvertiseIP:                cfg.advertiseIP,
+		EnableLoopbackCandidate:    cfg.enableLoopbackCandidate,
+		LoginMode:                  cfg.loginMode,
+		ServerPassword:             cfg.serverPassword,
+		MediaSignalPort:            cfg.mediaSignalPort,
+		MediaUDPPort:               cfg.mediaUDPPort,
+		MediaTCPPort:               cfg.mediaTCPPort,
+		DisableMediaBatchIO:        !cfg.mediaBatchIO,
+		NATMode:                    cfg.natMode,
+		MetricsAddr:                cfg.metricsAddr,
+		Version:                    version.String(),
+		Logger:                     logger,
+		NewYearDisabled:            cfg.newYearDisabled,
+		NewYearTZ:                  cfg.newYearTZ,
+		NewYearUnlimitedPlacements: cfg.newYearUnlimitedPlacements,
+		GIFAPIKey:                  cfg.gifAPIKey,
+		MusicGatewayAddress:        cfg.musicGatewayAddr,
+		MusicGatewayToken:          cfg.musicGatewayToken,
+		MusicGatewayMediaURL:       cfg.musicGatewayMediaURL,
 	})
 	if err != nil {
 		return err

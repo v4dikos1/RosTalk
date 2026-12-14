@@ -15,7 +15,7 @@ func (s *Service) SaveLayout(ctx context.Context, user int64, layout Layout) (St
 	if layout.Decor != nil && (*layout.Decor < 0 || *layout.Decor > allDecor) {
 		return State{}, ErrInvalidLayout
 	}
-	if len(layout.Placements) > 20 {
+	if s.maxPlacements > 0 && int64(len(layout.Placements)) > s.maxPlacements {
 		return State{}, ErrInvalidLayout
 	}
 	top := false

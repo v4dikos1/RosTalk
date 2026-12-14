@@ -354,3 +354,34 @@ func TestCatalogWeightBoundaries(t *testing.T) {
 		t.Fatalf("invalid zone diagnostic = %v", err)
 	}
 }
+
+func TestPlacementsCap(t *testing.T) {
+	ctx := context.Background()
+	now := func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+	placements := make([]Placement, 0, defaultMaxPlacements+1)
+	for i := range defaultMaxPlacements + 1 {
+		placements = append(placements, Placement{ItemID: "ball-red", X: 500, Y: int64(100 + 40*i), Scale: 100})
+	}
+
+	limited, _, user := fixture(t, Config{Now: now})
+	if state, err := limited.Me(ctx, user); err != nil || state.MaxPlacements != defaultMaxPlacements {
+		t.Fatalf("default cap = %+v, %v", state, err)
+	}
+	_, err := limited.SaveLayout(ctx, user, Layout{Background: "dusk", Placements: placements})
+	wantError(t, err, ErrInvalidLayout)
+
+	unlimited, st, peer := fixture(t, Config{Now: now, UnlimitedPlacements: true})
+	state, err := unlimited.Enroll(ctx, peer)
+	check(t, err)
+	if state.MaxPlacements != 0 {
+		t.Fatalf("lifted cap = %d", state.MaxPlacements)
+	}
+	for range defaultMaxPlacements + 1 {
+		check(t, expectOne(st.Queries().IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: peer, Item: "ball-red"})))
+	}
+	saved, err := unlimited.SaveLayout(ctx, peer, Layout{Background: "dusk", Placements: placements})
+	check(t, err)
+	if len(saved.Layout.Placements) != len(placements) {
+		t.Fatalf("lifted cap kept %d of %d placements", len(saved.Layout.Placements), len(placements))
+	}
+}

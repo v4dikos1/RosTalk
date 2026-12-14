@@ -68,9 +68,10 @@ export function TreeEditor({ state, draft, busy, conflict, error, locale, onDraf
       y: Math.round((event.clientY - box.top) / box.height * 1000),
     } : null;
   };
+  const maxPlacements = state.maxPlacements ?? MAX_PLACEMENTS;
   /** A press places an ornament only when it lands on the crown itself. */
   const add = (position?: { x: number; y: number }) => {
-    if (!item || !editable || current.placements.length >= MAX_PLACEMENTS) return;
+    if (!item || !editable || (maxPlacements > 0 && current.placements.length >= maxPlacements)) return;
     const owned = state.inventory.find((entry) => entry.itemId === item)?.qty ?? 0;
     if (current.placements.filter((p) => p.itemId === item).length >= owned) return;
     const next = canAttachTopper(item) && (!position || nearTip(position.x, position.y))

@@ -19,17 +19,21 @@ type Config struct {
 	ServerTZ string
 	Now      func() time.Time
 	Draw     func(bound int) (int, error)
+	// UnlimitedPlacements lifts the layout cap: state reports maxPlacements 0
+	// and SaveLayout accepts any count within owned quantities.
+	UnlimitedPlacements bool
 }
 
 type Service struct {
-	store      *store.Store
-	zone       *time.Location
-	now        func() time.Time
-	draw       func(int) (int, error)
-	start      time.Time
-	end        time.Time
-	galleryEnd time.Time
-	expiry     time.Time
+	store         *store.Store
+	zone          *time.Location
+	now           func() time.Time
+	draw          func(int) (int, error)
+	maxPlacements int64
+	start         time.Time
+	end           time.Time
+	galleryEnd    time.Time
+	expiry        time.Time
 }
 
 func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
@@ -39,7 +43,10 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Service, error) {
 	if cfg.Draw == nil {
 		cfg.Draw = secureDraw
 	}
-	s := &Service{store: st, now: cfg.Now, draw: cfg.Draw}
+	s := &Service{store: st, now: cfg.Now, draw: cfg.Draw, maxPlacements: defaultMaxPlacements}
+	if cfg.UnlimitedPlacements {
+		s.maxPlacements = 0
+	}
 	err := st.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockNYSeason(ctx, Season); err != nil {
 			return err
@@ -163,6 +170,7 @@ func (s *Service) snapshot(ctx context.Context, q *db.Queries, user int64, now t
 		UnlockedBackgrounds: []string{"dusk", "aurora"},
 		UnlockedDecor:       defaultDecor,
 		WideCrown:           true,
+		MaxPlacements:       s.maxPlacements,
 	}
 	player, err := q.GetNYPlayer(ctx, db.GetNYPlayerParams{Season: Season, UserID: user})
 	if errors.Is(err, sql.ErrNoRows) {

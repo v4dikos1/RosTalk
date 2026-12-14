@@ -131,3 +131,26 @@ it("closes the ornament controls on Escape before the game window", async () => 
   await userEvent.click(view.container.querySelector<HTMLButtonElement>("button.ny-placement")!);
   expect(screen.getByRole("spinbutton", { name: "Scale" })).toBeInTheDocument();
 });
+
+const full = Array.from({ length: 20 }, (_, i) => ({ itemId: "ball-red", x: 500, y: 100 + i, scale: 100, rotation: 0 }));
+
+async function hangFromShelf() {
+  const slot = screen.getByRole("button", { name: /Red bauble: \d+ of 21 free/ });
+  await userEvent.click(slot);
+  slot.focus();
+  await userEvent.keyboard("{Enter}");
+}
+
+it("rejects the twenty-first ornament while the cap is on", async () => {
+  const onDraft = vi.fn();
+  renderEditor({ state: makeState({ inventory: [{ itemId: "ball-red", qty: 21 }], layout: { version: 2, background: "dusk", placements: full } }), onDraft });
+  await hangFromShelf();
+  expect(onDraft).not.toHaveBeenCalled();
+});
+
+it("accepts ornaments past twenty when the server lifted the cap", async () => {
+  const onDraft = vi.fn();
+  renderEditor({ state: makeState({ maxPlacements: 0, inventory: [{ itemId: "ball-red", qty: 21 }], layout: { version: 2, background: "dusk", placements: full } }), onDraft });
+  await hangFromShelf();
+  expect(onDraft.mock.lastCall?.[0].placements).toHaveLength(21);
+});

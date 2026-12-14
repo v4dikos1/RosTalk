@@ -44,6 +44,8 @@ export interface GameState {
   unlockedBackgrounds: Background[];
   unlockedDecor?: number | undefined;
   wideCrown?: boolean | undefined;
+  /** Placement cap reported by the server; 0 means unlimited, absent means {@link MAX_PLACEMENTS}. */
+  maxPlacements?: number | undefined;
   history: HistoryEntry[];
 }
 
@@ -193,6 +195,7 @@ export function parseState(value: unknown): GameState {
     unlockedBackgrounds: arr(o.unlockedBackgrounds).map((b) => oneOf(b, BACKGROUNDS)),
     unlockedDecor: parseDecor(o.unlockedDecor),
     wideCrown: o.wideCrown === true,
+    maxPlacements: o.maxPlacements === undefined ? undefined : int(o.maxPlacements),
     history: arr(o.history).map((entry) => ({ kind: str(obj(entry).kind), delta: int(obj(entry).delta), at: str(obj(entry).at) })),
   };
 }

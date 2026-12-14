@@ -6,6 +6,8 @@ const (
 	SpinCost     = 6
 	defaultDecor = 1
 	allDecor     = 15
+	// defaultMaxPlacements caps saved layouts unless the server lifts it.
+	defaultMaxPlacements = 20
 )
 
 type Phase string
@@ -59,6 +61,8 @@ type State struct {
 	UnlockedDecor       int64    `json:"unlockedDecor"`
 	WideCrown           bool     `json:"wideCrown"`
 	History             []Change `json:"history"`
+	// MaxPlacements is the layout cap the server enforces; 0 means unlimited.
+	MaxPlacements int64 `json:"maxPlacements"`
 }
 
 type Claim struct {

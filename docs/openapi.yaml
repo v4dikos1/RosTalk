@@ -192,12 +192,11 @@ components:
         decor: { type: integer, minimum: 0, maximum: 15, description: "Lights 1, presents 2, snowman 4, reindeer 8. Omit to keep the current selection." }
         placements:
           type: array
-          maxItems: 20
-          description: Back to front.
+          description: "Back to front. At most maxPlacements entries, unless the server lifted the cap."
           items: { $ref: '#/components/schemas/NewYearPlacement' }
     NewYearState:
       type: object
-      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, wideCrown, history]
+      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, wideCrown, maxPlacements, history]
       example:
         season: '2026-12'
         phase: active
@@ -215,6 +214,7 @@ components:
         layout: { version: 0, background: dusk, placements: [], decor: 1 }
         unlockedDecor: 1
         unlockedBackgrounds: [dusk, aurora]
+        maxPlacements: 20
         history: [{ kind: voice, delta: 2, at: '2026-12-01T12:05:00Z' }]
       properties:
         season: { type: string }
@@ -254,6 +254,7 @@ components:
           type: array
           items: { type: string, enum: [dusk, aurora] }
         unlockedDecor: { type: integer, minimum: 0, maximum: 15, description: Available scene decoration bits. Availability of this field enables decor case draws. }
+        maxPlacements: { type: integer, minimum: 0, description: "Placement cap enforced on layout writes; 0 means the server lifted it (ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS)." }
         history:
           type: array
           maxItems: 20
@@ -300,7 +301,6 @@ components:
             decor: { type: integer, minimum: 0, maximum: 15, description: Visible scene decorations. }
             placements:
               type: array
-              maxItems: 20
               items: { $ref: '#/components/schemas/NewYearPlacement' }
       example: { tree: { growthDays: 31, background: dusk, placements: [], decor: 1 } }
     NewYearCatalog:

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { Placement } from "./api";
 import { clampCrown, isWithinCrown, openPlacement, validRotation } from "./placement";
 
 it("clamps to the server crown boundary", () => {
@@ -17,6 +18,16 @@ it("offers the top to only the first star", () => {
   expect(first).toEqual({ x: 500, y: 0 });
   const copy = openPlacement([{ ...first, itemId: "star-topper", scale: 100, rotation: 0 }], "star-topper");
   expect(isWithinCrown(copy.x, copy.y)).toBe(true);
+});
+
+it("keeps offering a spot after the fixed seats run out", () => {
+  const placements: Placement[] = [];
+  for (let i = 0; i < 42; i++) {
+    placements.push({ itemId: "ball-red", ...openPlacement(placements), scale: 100, rotation: 0 });
+  }
+  const extra = openPlacement(placements, "ball-red");
+  expect(extra).toBeDefined();
+  expect(isWithinCrown(extra.x, extra.y)).toBe(true);
 });
 it("accepts only integer server rotation bounds", () => {
   expect([-46, 46, 0.5, NaN].map(validRotation)).toEqual([false, false, false, false]);

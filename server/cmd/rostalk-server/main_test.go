@@ -254,23 +254,30 @@ func TestDoctorSummaryUsesPluralForms(t *testing.T) {
 func TestParseRunConfigNewYear(t *testing.T) {
 	t.Setenv("ROSTALK_NEW_YEAR_DISABLED", "")
 	t.Setenv("ROSTALK_NEW_YEAR_TZ", "")
+	t.Setenv("ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS", "")
 	var stderr bytes.Buffer
 	cfg, err := parseRunConfig(nil, &stderr)
-	if err != nil || cfg.newYearDisabled || cfg.newYearTZ != "" {
+	if err != nil || cfg.newYearDisabled || cfg.newYearTZ != "" || cfg.newYearUnlimitedPlacements {
 		t.Fatalf("defaults: %+v, %v", cfg, err)
 	}
 	t.Setenv("ROSTALK_NEW_YEAR_DISABLED", "true")
 	t.Setenv("ROSTALK_NEW_YEAR_TZ", "Europe/Moscow")
+	t.Setenv("ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS", "true")
 	cfg, err = parseRunConfig(nil, &stderr)
-	if err != nil || !cfg.newYearDisabled || cfg.newYearTZ != "Europe/Moscow" {
+	if err != nil || !cfg.newYearDisabled || cfg.newYearTZ != "Europe/Moscow" || !cfg.newYearUnlimitedPlacements {
 		t.Fatalf("environment: %+v, %v", cfg, err)
 	}
-	cfg, err = parseRunConfig([]string{"--new-year-disabled=false", "--new-year-tz=UTC"}, &stderr)
-	if err != nil || cfg.newYearDisabled || cfg.newYearTZ != "UTC" {
+	cfg, err = parseRunConfig([]string{"--new-year-disabled=false", "--new-year-tz=UTC", "--new-year-unlimited-placements=false"}, &stderr)
+	if err != nil || cfg.newYearDisabled || cfg.newYearTZ != "UTC" || cfg.newYearUnlimitedPlacements {
 		t.Fatalf("flags: %+v, %v", cfg, err)
 	}
 	t.Setenv("ROSTALK_NEW_YEAR_DISABLED", "maybe")
 	if _, err := parseRunConfig(nil, &stderr); err == nil {
 		t.Fatal("a non-boolean ROSTALK_NEW_YEAR_DISABLED was accepted")
+	}
+	t.Setenv("ROSTALK_NEW_YEAR_DISABLED", "false")
+	t.Setenv("ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS", "maybe")
+	if _, err := parseRunConfig(nil, &stderr); err == nil {
+		t.Fatal("a non-boolean ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS was accepted")
 	}
 }

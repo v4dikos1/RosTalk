@@ -510,7 +510,9 @@ is already owned. Use a lowercase canonical UUID v4 for each deliberate spin.
 A committed ID returns its original receipt and fresh state on replay,
 including in the gallery. Support and tree reads leave participation unchanged.
 
-Send at most 20 placements in back-to-front order, within owned quantities.
+Send at most `maxPlacements` placements in back-to-front order, within owned
+quantities. It is 20 by default and reported as 0 when the server lifts the
+cap with `ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS`.
 Both `dusk` and `aurora` are available from the start. Reset with an empty
 placements array and `dusk`. Submit the current layout version.
 An identical replay returns the current state. Each placement uses integer
@@ -550,5 +552,7 @@ the database preserves it for the season across restarts. If the server needs
 to initialize a season and the explicit event zone is invalid, chat continues
 with the event unavailable. Set
 `ROSTALK_NEW_YEAR_DISABLED=true` to leave the event routes and activity hooks
-out. Season records expire at local midnight February 1. An enabled server
+out. Set `ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS=true` to accept layouts of any
+size; state then reports `maxPlacements` 0. Season records expire at local
+midnight February 1. An enabled server
 purges them at startup or at the expiry boundary.

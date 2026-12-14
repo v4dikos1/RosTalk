@@ -130,6 +130,10 @@ type Config struct {
 	// Empty uses the TZ environment variable when it names an IANA zone, then
 	// UTC. The first resolved zone is persisted for the season.
 	NewYearTZ string
+	// NewYearUnlimitedPlacements lifts the layout cap: state reports
+	// maxPlacements 0 and layouts of any size are accepted
+	// (ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS).
+	NewYearUnlimitedPlacements bool
 	// NewYearNow and NewYearDraw replace the event clock and random draw in
 	// Go tests. There is no runtime setting or endpoint for either.
 	NewYearNow  func() time.Time
@@ -639,10 +643,11 @@ func (a *App) openNewYear(ctx context.Context) *newyear.Service {
 		return nil
 	}
 	service, err := newyear.New(ctx, a.Store, newyear.Config{
-		Zone:     a.cfg.NewYearTZ,
-		ServerTZ: os.Getenv("TZ"),
-		Now:      a.cfg.NewYearNow,
-		Draw:     a.cfg.NewYearDraw,
+		Zone:                a.cfg.NewYearTZ,
+		ServerTZ:            os.Getenv("TZ"),
+		Now:                 a.cfg.NewYearNow,
+		Draw:                a.cfg.NewYearDraw,
+		UnlimitedPlacements: a.cfg.NewYearUnlimitedPlacements,
 	})
 	if err != nil {
 		a.logger.Error("New Year event unavailable, chat keeps running; fix ROSTALK_NEW_YEAR_TZ or set ROSTALK_NEW_YEAR_DISABLED=true", "error", err)

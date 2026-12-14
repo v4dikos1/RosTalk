@@ -120,7 +120,8 @@ export class FakeServer {
     if (method === "PUT" && path === "/me/layout") {
       const layout = input as { version: number; background: "dusk" | "aurora"; placements: Placement[]; decor?: number };
       if (layout.version !== s.layout.version) return this.error(409, "layout_conflict");
-      if (layout.placements.length > 20) return this.error(400, "invalid_layout");
+      const cap = s.maxPlacements ?? 20;
+      if (cap > 0 && layout.placements.length > cap) return this.error(400, "invalid_layout");
       if (layout.background === "aurora" && !s.unlockedBackgrounds.includes("aurora")) return this.error(409, "background_locked");
       for (const entry of s.inventory) {
         if (layout.placements.filter((p) => p.itemId === entry.itemId).length > entry.qty) return this.error(409, "not_owned");

@@ -63,7 +63,9 @@ export function openPlacement(placements: Placement[], itemId?: string) {
   if (itemId === TOPPER.itemId && !placements.some(isTopper)) {
     return { x: TOPPER.x, y: TOPPER.y };
   }
-  // Keep the first placement near eye level and spread later pieces across the branches.
+  // Keep the first placement near eye level and spread later pieces across
+  // the branches; with no cap the fixed set can run out, so reuse a seat.
   return seats.find(({ x, y }) => placements.every((p) => Math.hypot(p.x - x, p.y - y) >= 92))
-    ?? seats.find(({ x, y }) => placements.every((p) => p.x !== x || p.y !== y))!;
+    ?? seats.find(({ x, y }) => placements.every((p) => p.x !== x || p.y !== y))
+    ?? seats[placements.length % seats.length]!;
 }
