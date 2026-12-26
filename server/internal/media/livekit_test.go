@@ -273,7 +273,7 @@ func TestPermissionWithSourcePreservesOtherGrants(t *testing.T) {
 	// "Publish anything" (no list) narrows to everything but the removed source.
 	anything := &livekit.ParticipantPermission{CanPublish: true}
 	narrowed := permissionWithSource(anything, SourceScreenShareAudio, false)
-	if got := narrowed.GetCanPublishSources(); len(got) != 2 ||
+	if got := narrowed.GetCanPublishSources(); len(got) != 3 || got[2] != livekit.TrackSource_CAMERA ||
 		got[0] != livekit.TrackSource_MICROPHONE || got[1] != livekit.TrackSource_SCREEN_SHARE {
 		t.Fatalf("narrowed sources = %v", got)
 	}
@@ -301,6 +301,7 @@ func TestLoopbackDetection(t *testing.T) {
 func TestTrackSourceNames(t *testing.T) {
 	cases := map[Source]livekit.TrackSource{
 		SourceMicrophone:       livekit.TrackSource_MICROPHONE,
+		SourceCamera:           livekit.TrackSource_CAMERA,
 		SourceScreenShare:      livekit.TrackSource_SCREEN_SHARE,
 		SourceScreenShareAudio: livekit.TrackSource_SCREEN_SHARE_AUDIO,
 	}

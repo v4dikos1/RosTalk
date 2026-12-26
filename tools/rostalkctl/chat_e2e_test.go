@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -11,13 +10,9 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,23 +32,11 @@ func TestChatSurvivesServerRestart(t *testing.T) {
 		t.Skip("skipping the end-to-end server build in -short mode")
 	}
 
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("repo root: %v", err)
-	}
-	serverDir := filepath.Join(repoRoot, "server")
-	binary := filepath.Join(t.TempDir(), "rostalk-server")
-	build := exec.Command("go", "build", "-trimpath", "-o", binary, "./cmd/rostalk-server")
-	build.Dir = serverDir
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build rostalk-server: %v\n%s", err, output)
-	}
-
-	port := freePort(t)
+	binary := buildServer(t)
+	ports := freePorts(t)
+	port := ports.listen
 	dataDir := t.TempDir()
-	server := startChatServer(t, binary, dataDir, port)
-	defer server.stop()
+	server := startServer(t, binary, dataDir, ports)
 
 	link, err := client.ParseLink(server.link)
 	if err != nil {
@@ -109,9 +92,9 @@ func TestChatSurvivesServerRestart(t *testing.T) {
 
 	_ = admin.Close()
 	_ = member.Close()
-	server.stop()
+	server.waitStopped(t)
 
-	restarted := startChatServer(t, binary, dataDir, port)
+	restarted := restartServer(t, binary, dataDir, ports, server.link)
 	defer restarted.stop()
 	adminAgain := chatConnect(t, link, adminIdentity, "")
 	page := chatRequest(t, adminAgain, 100, &rostalkv1.ClientFrame_ChatHistory{
@@ -130,90 +113,6 @@ func TestChatSurvivesServerRestart(t *testing.T) {
 		t.Fatalf("attachment did not survive: %+v", page.GetMessages()[3])
 	}
 	assertChatFile(t, port, adminAgain.Welcome.GetHttpToken(), attachmentID)
-}
-
-type chatServer struct {
-	cmd  *exec.Cmd
-	link string
-}
-
-func startChatServer(t *testing.T, binary, dataDir string, port int) *chatServer {
-	t.Helper()
-	cmd := exec.Command(binary,
-		"run",
-		"--data="+dataDir,
-		"--listen="+fmt.Sprintf("127.0.0.1:%d", port),
-		"--public-host=127.0.0.1",
-	)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	linkCh := make(chan string, 1)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "rostalk://join?") {
-				select {
-				case linkCh <- line:
-				default:
-				}
-			}
-		}
-	}()
-
-	client := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}}
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		response, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/healthz", port))
-		if err == nil {
-			_ = response.Body.Close()
-			if response.StatusCode == http.StatusOK {
-				break
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	server := &chatServer{cmd: cmd}
-	// The first start prints the administrator link; a restart with an existing
-	// administrator does not, which is why the port is fixed by the caller.
-	select {
-	case server.link = <-linkCh:
-	case <-time.After(2 * time.Second):
-		if _, err := os.Stat(filepath.Join(dataDir, "admin-invite")); err == nil {
-			t.Fatalf("server printed no admin link; stderr:\n%s", stderr.String())
-		}
-	}
-	return server
-}
-
-func (s *chatServer) stop() {
-	if s == nil || s.cmd == nil || s.cmd.Process == nil {
-		return
-	}
-	_ = s.cmd.Process.Kill()
-	_ = s.cmd.Wait()
-	s.cmd = nil
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("free port: %v", err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	return port
 }
 
 func chatConnect(t *testing.T, link client.Link, identity *client.Identity, nickname string) *client.Session {

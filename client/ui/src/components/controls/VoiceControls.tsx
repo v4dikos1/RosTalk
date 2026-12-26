@@ -6,6 +6,7 @@ import {
   LogOut,
   Mic,
   MicOff,
+  VideoOff,
   MonitorOff,
   MonitorUp,
   Radio,
@@ -122,6 +123,7 @@ export function VoiceControls({ className }: { className?: string }) {
   );
   const openStreamDialog = useAppStore((app) => app.openStreamDialog);
   const openSettings = useAppStore((app) => app.openSettings);
+  const camera = useStreamStore((stream) => stream.local.camera);
   const streaming = useStreamStore((stream) => stream.local.streaming);
   const [gateOpen, setGateOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -319,9 +321,9 @@ export function VoiceControls({ className }: { className?: string }) {
           testId="control-sound"
         />
         <ControlButton
-          icon={streaming ? MonitorOff : MonitorUp}
+          icon={camera ? VideoOff : streaming ? MonitorOff : MonitorUp}
           label={
-            streaming ? t("controls.screenOn") : t("controls.screenOff")
+            camera ? t("streams.stopCamera") : streaming ? t("controls.screenOn") : t("controls.screenOff")
           }
           active={streaming}
           disabled={!connected || !inVoice}

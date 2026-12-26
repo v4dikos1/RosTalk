@@ -1392,13 +1392,13 @@ async fn wav_bot_is_heard_with_lan_quality() {
     }
     let output_bytes = bot.wait_with_output().expect("bot output");
     let stdout = String::from_utf8_lossy(&output_bytes.stdout);
-    if !output_bytes.status.success() {
-        eprintln!(
-            "bot exited with {}: {}",
-            output_bytes.status,
-            String::from_utf8_lossy(&output_bytes.stderr)
-        );
-    }
+    // Without a connected sender the loss and jitter counters are both zero.
+    // Do not count a failed bot connection as a clean minute of audio.
+    assert!(
+        output_bytes.status.success(),
+        "WAV bot failed with {}",
+        output_bytes.status
+    );
     eprintln!(
         "wav bot: {snapshots} stats snapshots, worst loss {worst_loss:.3} %, worst jitter {worst_jitter:.1} ms, pipeline {pipeline:?}"
     );

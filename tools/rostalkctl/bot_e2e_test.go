@@ -121,6 +121,7 @@ func startServer(t *testing.T, binary, dataDir string, ports mediaPorts) *testSe
 	t.Helper()
 	server := launch(t, binary, dataDir, ports, "")
 	if server.link == "" {
+		server.stop()
 		t.Fatalf("server printed no invite link; stderr:\n%s", server.stderr.String())
 	}
 	return server
@@ -156,6 +157,7 @@ func launch(t *testing.T, binary, dataDir string, ports mediaPorts, link string)
 		"--data="+dataDir,
 		"--listen="+fmt.Sprintf("127.0.0.1:%d", ports.listen),
 		"--public-host=127.0.0.1",
+		"--metrics-addr=127.0.0.1:0",
 		// A client in the same container reaches the SFU over loopback, so the
 		// loopback candidate is required here. On a Windows dev host the
 		// advertised address is the LAN IP instead (ADR 0001).
@@ -194,6 +196,7 @@ func launch(t *testing.T, binary, dataDir string, ports mediaPorts, link string)
 		case printed := <-links:
 			server.link = printed
 		case <-time.After(60 * time.Second):
+			server.stop()
 			t.Fatalf("server printed no invite link; stderr:\n%s", server.stderr.String())
 		}
 	}
@@ -439,10 +442,10 @@ func waitForAudio(t *testing.T, bots []*testBot, timeout time.Duration) map[stri
 
 func TestBotsHearEachOther(t *testing.T) {
 	requireRealServer(t)
+	binary := buildServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	binary := buildServer(t)
 	aliceKey, bobKey := botKeys(t)
 	server := startServer(t, binary, t.TempDir(), freePorts(t))
 	adminLink, err := client.ParseLink(server.link)
@@ -520,10 +523,10 @@ func TestBotsHearEachOther(t *testing.T) {
 
 func TestBotLeavesMediaWhenControlConnectionDrops(t *testing.T) {
 	requireRealServer(t)
+	binary := buildServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	binary := buildServer(t)
 	aliceKey, bobKey := botKeys(t)
 	server := startServer(t, binary, t.TempDir(), freePorts(t))
 	adminLink, err := client.ParseLink(server.link)
@@ -546,10 +549,10 @@ func TestBotLeavesMediaWhenControlConnectionDrops(t *testing.T) {
 
 func TestMediaRoomsAreRecreatedAfterRestart(t *testing.T) {
 	requireRealServer(t)
+	binary := buildServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	binary := buildServer(t)
 	aliceKey, bobKey := botKeys(t)
 	dataDir := t.TempDir()
 	ports := freePorts(t)

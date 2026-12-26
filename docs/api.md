@@ -379,33 +379,6 @@ address, the query and a stable pseudonymous per-user `customer_id`; it does not
 see the client's address, nickname or identity key. The page cache is shared, so
 the pseudonym is sent only when the server actually fetches a page.
 
-## Music source cookies
-
-Some external music sources refuse anonymous extraction and answer a bot check.
-The administrator can store one Netscape cookie file for the whole server. The
-gateway that plays the track receives it; participants do not need an account.
-
-| Method and path | Credential and right | Purpose |
-|---|---|---|
-| `GET /music-cookies` | session or token + `manage_server` | whether a file is stored |
-| `PUT /music-cookies` | session or token + `manage_server` | store or replace the file |
-| `DELETE /music-cookies` | session or token + `manage_server` | remove the file |
-
-`PUT` takes `{"cookies":"..."}` with the text of a Netscape `cookies.txt`, at
-most 512 KiB, and answers `{"configured":bool,"source":"none|file"}`; the
-contents are never returned by any route. `DELETE` answers `204` and is
-idempotent. The file lives in `<data>/music-cookies.txt` with mode 0600, is
-written atomically, and is sent only over the loopback link to the trusted music
-gateway when a track starts. It never reaches a log.
-
-| Status | `code` | When |
-|---|---|---|
-| 400 | `invalid_request` | wrong content type, bad JSON or trailing data |
-| 400 | `invalid_cookies` | the text is empty or not a Netscape cookie file |
-| 403 | `permission_denied` | no `manage_server` |
-| 409 | `music_cookies_unavailable` | the server has no music gateway configured |
-| 413 | `cookies_too_large` | the file exceeds 512 KiB |
-
 ## Avatars
 
 Every user carries an `avatarHash` (see `User` in the snapshot and
@@ -510,9 +483,17 @@ is already owned. Use a lowercase canonical UUID v4 for each deliberate spin.
 A committed ID returns its original receipt and fresh state on replay,
 including in the gallery. Support and tree reads leave participation unchanged.
 
-Send at most `maxPlacements` placements in back-to-front order, within owned
-quantities. It is 20 by default and reported as 0 when the server lifts the
-cap with `ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS`.
+Send placements back-to-front, within owned quantities. `maxPlacements` is 0
+(no count limit). Older servers may advertise a positive limit.
+
+`POST /events/new-year/me/trades` accepts `action`, a fresh UUID v4 `id` and
+a visible `peer` user ID. With `offer` include two different ornament IDs,
+`offered` and `wanted`. One pending offer per recipient, up to 12 per sender.
+Only the recipient can `accept`, either player can `close`. Use the original
+ID and the other player's ID. Settlement checks both free copies atomically.
+The response is the private state with pending `trades`. Replays never
+transfer a second copy.
+
 Both `dusk` and `aurora` are available from the start. Reset with an empty
 placements array and `dusk`. Submit the current layout version.
 An identical replay returns the current state. Each placement uses integer
@@ -539,7 +520,7 @@ by their bits in state.
 | 403 | `permission_denied` for a role-only token |
 | 404 | `not_found` for an unavailable route or an unknown, offline or hidden peer |
 | 409 | `event_closed`, `not_enrolled`, `day_changed`, `already_claimed`, `insufficient_flakes`, `layout_conflict`, `not_owned` |
-| 413 | `file_too_large` above 256 bytes, or 4096 for layout |
+| 413 | `file_too_large` above 256 bytes, 512 for trades or 524288 for layout |
 | 415 | `unsupported_media_type` for a mutation with a different media type |
 | 429 | `rate_limited` after a burst of 8 mutations per user, refilling one per second. `Retry-After: 1`. |
 | 500 | `internal` |
@@ -552,7 +533,6 @@ the database preserves it for the season across restarts. If the server needs
 to initialize a season and the explicit event zone is invalid, chat continues
 with the event unavailable. Set
 `ROSTALK_NEW_YEAR_DISABLED=true` to leave the event routes and activity hooks
-out. Set `ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS=true` to accept layouts of any
-size; state then reports `maxPlacements` 0. Season records expire at local
+out. The legacy unlimited placements flag is accepted but has no effect. Season records expire at local
 midnight February 1. An enabled server
 purges them at startup or at the expiry boundary.

@@ -31,10 +31,10 @@ const TRACK_PRIME: usize = 3 * FRAME_SAMPLES;
 /// is audible as a click and the ring still has plenty of room.
 const TRACK_HIGH: usize = 8 * FRAME_SAMPLES;
 
-/// Above 200 ms the backlog is no longer jitter: frames are dropped down to
+/// Above 120 ms the backlog is no longer jitter: frames are dropped down to
 /// [`TRACK_PRIME`] without looking at their level, because latency matters more
 /// than a click at the boundary. This is the last resort, not the normal trim.
-const TRACK_MAX: usize = 20 * FRAME_SAMPLES;
+const TRACK_MAX: usize = 12 * FRAME_SAMPLES;
 
 /// Peak amplitude of a "quiet" frame: −50 dBFS in 16-bit units
 /// (`32_768 × 10^(−50/20) ≈ 104`). Lazily-dropped drift frames must stay below
@@ -234,7 +234,7 @@ impl FrameReader {
     fn shed_drift(&mut self) {
         let occupied = self.consumer.occupied_len();
         if occupied > TRACK_MAX {
-            // Unconditional: a backlog past 200 ms is latency, not jitter.
+            // Unconditional: a backlog past 120 ms is latency, not jitter.
             while self.consumer.occupied_len() > TRACK_PRIME {
                 if self.consumer.skip(FRAME_SAMPLES) < FRAME_SAMPLES {
                     break;
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(mixer.take_track_trims(), 0);
     }
 
-    /// Past 200 ms the backlog is trimmed to the reserve without conditions,
+    /// Past 120 ms the backlog is trimmed to the reserve without conditions,
     /// and the event is counted (stage 2.3.2c).
     #[test]
     fn a_backlog_past_the_limit_is_trimmed_to_the_reserve() {

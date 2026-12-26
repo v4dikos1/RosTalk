@@ -2,6 +2,7 @@ import { AlertTriangle, LogIn, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { VoiceControls } from "./VoiceControls";
 import { QualityIndicator } from "@/components/common/QualityIndicator";
 import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,7 @@ function VoiceIssue({
  * A failed, opening or reconnecting room names the phase instead, and a media
  * issue adds its cause and countdown in the middle of the bar (P40 A5).
  */
-export function ControlBar() {
+export function ControlBar({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const state = useCoreStore((core) => core.state);
   const openConnect = useAppStore((app) => app.openConnect);
@@ -169,6 +170,7 @@ export function ControlBar() {
       </div>
 
       <div className="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1">
+        {docked && <VoiceControls />}
         {!connected ? (
           <Button
             variant="secondary"

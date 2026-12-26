@@ -15,10 +15,6 @@ const track: ChannelMusicView = {
   paused: false,
   positionMs: 1_000,
   revision: 3,
-  provider: "soundcloud",
-  title: "",
-  author: "",
-  durationMs: 0,
 };
 
 function withRoom(music: ChannelMusicView | null): MusicState {

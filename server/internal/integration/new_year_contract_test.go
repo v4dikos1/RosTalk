@@ -93,7 +93,7 @@ func TestNewYearOpenAPIContract(t *testing.T) {
 	for _, route := range []struct{ path, method, statuses string }{
 		{"/support", "get", read}, {"/me", "get", state},
 		{"/me/enrollment", "put", mutation}, {"/me/claim", "post", mutation}, {"/me/water", "post", mutation},
-		{"/me/spins", "post", mutation}, {"/me/layout", "put", mutation}, {"/trees/{id}", "get", state},
+		{"/me/trades", "post", mutation}, {"/me/spins", "post", mutation}, {"/me/layout", "put", mutation}, {"/trees/{id}", "get", state},
 	} {
 		methods := spec.Paths["/events/new-year"+route.path]
 		got := slices.Sorted(maps.Keys(methods[route.method].Responses))

@@ -339,7 +339,7 @@ func TestNewYearHTTPSRequestLimits(t *testing.T) {
 	}{
 		{"PUT", "/me/enrollment", "text/plain", "{}", "unsupported_media_type", 415, false},
 		{"PUT", "/me/enrollment", "application/json", strings.Repeat(" ", 257), "file_too_large", 413, false},
-		{"PUT", "/me/layout", "application/json", "{}" + strings.Repeat(" ", 4095), "file_too_large", 413, true},
+		{"PUT", "/me/layout", "application/json", "{}" + strings.Repeat(" ", (512<<10)-1), "file_too_large", 413, true},
 		{"PUT", "/me/enrollment", "application/json", "null", "invalid_request", 400, false},
 		{"PUT", "/me/enrollment", "application/json", "{} {}", "invalid_request", 400, false},
 		{"POST", "/me/claim", "application/json", "{}", "invalid_request", 400, false},
@@ -417,5 +417,46 @@ func TestNewYearDisabledOrInvalidZoneKeepsChatWorking(t *testing.T) {
 				t.Fatal("chat did not accept a channel send")
 			}
 		})
+	}
+}
+
+func TestNewYearHTTPSTradeRoundTrip(t *testing.T) {
+	app, _ := eventApp(t, eventTime(time.December, 1))
+	admin := connectAdmin(t, app)
+	member := connectAs(t, app, roles.MemberName, "new-year-member")
+	client := apiClient(t)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	adminToken, memberToken := admin.welcome.GetHttpToken(), member.welcome.GetHttpToken()
+	call := func(method, path, token, body string) apiReply {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		reply, headers := eventRequest(t, app, client, method, path, token, "application/json", reader)
+		if reply.status == http.StatusOK && (headers.Get("Cache-Control") != "no-store" ||
+			!strings.HasPrefix(headers.Get("Content-Type"), "application/json")) {
+			t.Fatalf("%s %s success headers = %v", method, path, headers)
+		}
+		return reply
+	}
+
+	expectEvent(t, call("PUT", "/me/enrollment", memberToken, "{}"), 200, "")
+	expectEvent(t, call("PUT", "/me/enrollment", adminToken, "{}"), 200, "")
+	expectEvent(t, call("POST", "/me/claim", memberToken, `{"day":"2026-12-01"}`), 200, "")
+	const tradeID = "f2d19398-48d3-4c89-a3a6-eb60eda2eeaa"
+	offer := fmt.Sprintf(`{"action":"offer","id":"%s","peer":%d,"offered":"ball-red","wanted":"ball-blue"}`, tradeID, admin.welcome.GetSelfUserId())
+	outgoing := eventDecode[newyear.State](t, call("POST", "/me/trades", memberToken, offer))
+	if len(outgoing.Trades) != 1 || outgoing.Trades[0].Incoming {
+		t.Fatalf("outgoing trades = %+v", outgoing.Trades)
+	}
+	incoming := eventDecode[newyear.State](t, call("GET", "/me", adminToken, ""))
+	if len(incoming.Trades) != 1 || !incoming.Trades[0].Incoming || incoming.Trades[0].ID != tradeID {
+		t.Fatalf("incoming trades = %+v", incoming.Trades)
+	}
+	decline := fmt.Sprintf(`{"action":"close","id":"%s","peer":%d}`, tradeID, member.welcome.GetSelfUserId())
+	expectEvent(t, call("POST", "/me/trades", adminToken, decline), 200, "")
+	if state := eventDecode[newyear.State](t, call("GET", "/me", memberToken, "")); len(state.Trades) != 0 {
+		t.Fatal("declined trade remained open")
 	}
 }

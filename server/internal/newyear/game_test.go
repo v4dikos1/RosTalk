@@ -358,30 +358,80 @@ func TestCatalogWeightBoundaries(t *testing.T) {
 func TestPlacementsCap(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
-	placements := make([]Placement, 0, defaultMaxPlacements+1)
-	for i := range defaultMaxPlacements + 1 {
-		placements = append(placements, Placement{ItemID: "ball-red", X: 500, Y: int64(100 + 40*i), Scale: 100})
+	placements := make([]Placement, 0, 99+1)
+	for i := range 99 + 1 {
+		placements = append(placements, Placement{ItemID: "ball-red", X: 500, Y: int64(100 + 5*i), Scale: 100})
 	}
 
-	limited, _, user := fixture(t, Config{Now: now})
-	if state, err := limited.Me(ctx, user); err != nil || state.MaxPlacements != defaultMaxPlacements {
-		t.Fatalf("default cap = %+v, %v", state, err)
-	}
-	_, err := limited.SaveLayout(ctx, user, Layout{Background: "dusk", Placements: placements})
-	wantError(t, err, ErrInvalidLayout)
-
-	unlimited, st, peer := fixture(t, Config{Now: now, UnlimitedPlacements: true})
+	unlimited, st, peer := fixture(t, Config{Now: now})
 	state, err := unlimited.Enroll(ctx, peer)
 	check(t, err)
 	if state.MaxPlacements != 0 {
 		t.Fatalf("lifted cap = %d", state.MaxPlacements)
 	}
-	for range defaultMaxPlacements + 1 {
+	for range 99 + 1 {
 		check(t, expectOne(st.Queries().IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: peer, Item: "ball-red"})))
 	}
 	saved, err := unlimited.SaveLayout(ctx, peer, Layout{Background: "dusk", Placements: placements})
 	check(t, err)
 	if len(saved.Layout.Placements) != len(placements) {
 		t.Fatalf("lifted cap kept %d of %d placements", len(saved.Layout.Placements), len(placements))
+	}
+}
+
+func TestTradeAtomicConsentAndRetry(t *testing.T) {
+	ctx := context.Background()
+	s, st, a := fixture(t, Config{Now: func() time.Time { return time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC) }})
+	key := make([]byte, 32)
+	key[0] = 1
+	peer, err := st.UpsertUser(ctx, key, "peer", time.Time{})
+	check(t, err)
+	b := peer.ID
+	for _, user := range []int64{a, b} {
+		_, err = s.Enroll(ctx, user)
+		check(t, err)
+	}
+	add := func(id int64, item string) {
+		check(t, expectOne(st.Queries().IncrementNYInventory(ctx, db.IncrementNYInventoryParams{Season: Season, UserID: id, Item: item})))
+	}
+	add(a, "ball-red")
+	add(b, "ball-blue")
+	req := TradeRequest{ID: "3695295e-cd40-4bab-a541-a40462451100", Action: "offer", Peer: b, Offered: "ball-red", Wanted: "ball-blue"}
+	_, err = s.Trade(ctx, a, req)
+	check(t, err)
+	_, err = s.Trade(ctx, a, req)
+	check(t, err)
+	state, err := s.Me(ctx, b)
+	check(t, err)
+	if len(state.Trades) != 1 || !state.Trades[0].Incoming {
+		t.Fatal(state.Trades)
+	}
+	req.Action = "accept"
+	_, err = s.Trade(ctx, a, req)
+	wantError(t, err, ErrInvalidRequest)
+	req.Peer = a
+	_, err = s.SaveLayout(ctx, b, Layout{Background: "dusk", Placements: []Placement{{ItemID: "ball-blue", X: 500, Y: 500, Scale: 100}}})
+	check(t, err)
+	_, err = s.Trade(ctx, b, req)
+	wantError(t, err, ErrNotOwned)
+	state, err = s.Me(ctx, a)
+	check(t, err)
+	if !slices.Equal(state.Inventory, []Item{{ItemID: "ball-red", Qty: 1}}) {
+		t.Fatal("partial exchange", state.Inventory)
+	}
+	add(b, "ball-blue")
+	for range 2 {
+		_, err = s.Trade(ctx, b, req)
+		check(t, err)
+	}
+	state, err = s.Me(ctx, a)
+	check(t, err)
+	if len(state.Trades) != 0 || !slices.Equal(state.Inventory, []Item{{ItemID: "ball-blue", Qty: 1}}) {
+		t.Fatal(state)
+	}
+	state, err = s.Me(ctx, b)
+	check(t, err)
+	if len(state.Layout.Placements) != 1 || len(state.Inventory) != 2 {
+		t.Fatal(state)
 	}
 }

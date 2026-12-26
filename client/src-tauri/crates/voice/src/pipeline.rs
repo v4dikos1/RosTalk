@@ -44,11 +44,11 @@ const REFERENCE_RING: usize = 12_000;
 const LOCAL_RING: usize = 12_000;
 /// One second of playback at the highest common device rate.
 const OUTPUT_RING: usize = 96_000;
-/// Three frames primed into the output ring: 30 ms in device samples
+/// Two frames primed into the output ring: 20 ms in device samples
 /// (stage 2.3.2c). The speakers clock the receive path, so the loop mixes a
 /// frame only after the device has taken one; this reserve covers the device
 /// callback that arrives between two polls.
-const OUTPUT_TARGET_FRAMES: usize = 3;
+const OUTPUT_TARGET_FRAMES: usize = 2;
 /// How often the playback thread checks the output ring when the speakers
 /// drive the receive path (stage 2.3.2c). The device consumes one 10 ms frame
 /// per 10 ms, so a 2 ms poll keeps the ring at its target without a timer of
@@ -622,7 +622,7 @@ impl AudioRuntime {
         let (mut output_producer, output_consumer) = output_ring.split();
         // The device starts consuming as soon as the stream is open, which is
         // before the playback thread has run once. Prime the ring with the
-        // same 30 ms of silence the thread keeps there (stage 2.3.2c): without
+        // same 20 ms of silence the thread keeps there (stage 2.3.2c): without
         // it the first callbacks are counted as output underruns.
         let silence = [0.0f32; OUTPUT_TARGET_FRAMES * FRAME_SAMPLES];
         let _ = output_producer.push_slice(&silence);
@@ -1628,7 +1628,7 @@ struct PlaybackFrame {
     scratch: Vec<f32>,
 }
 
-/// 30 ms of output in the rate of the device (stage 2.3.2c).
+/// 20 ms of output in the rate of the device (stage 2.3.2c).
 ///
 /// Sinks without a clock (`Test`, `Null`) keep the old 10 ms tempo; for them
 /// the target is zero and the loop never looks at the ring.

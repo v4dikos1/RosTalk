@@ -6,6 +6,7 @@ import {
   SectionTitle,
   SettingsGroups,
 } from "@/components/settings/SettingsPrimitives";
+import { Switch } from "@/components/ui/switch";
 import { Segmented } from "@/components/ui/segmented";
 import type {
   AppearanceAccent,
@@ -45,6 +46,10 @@ export function AppearanceSection() {
 
   return (
     <SettingsGroups>
+      <SettingRow label={t("settings.appearance.experimental")} hint={t("settings.appearance.experimentalHint")}>
+        <Switch checked={appearance.experimental === true} onCheckedChange={(experimental) => patch({ experimental })}
+          aria-label={t("settings.appearance.experimental")} data-testid="experimental-design" />
+      </SettingRow>
       <section>
         <SectionTitle>{t("settings.appearance.preset")}</SectionTitle>
         <div

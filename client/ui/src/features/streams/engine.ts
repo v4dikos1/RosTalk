@@ -73,7 +73,7 @@ export interface StreamPreset {
 /**
  * Bitrates and resolutions of a screen share (stage P14).
  *
- * 1080p moved from 4/7 to 6/9 Mbit/s: the old numbers were the reason a
+ * Use a higher bitrate ceiling for 60 fps motion. At a low ceiling, a
  * detailed desktop turned into mush as soon as anything moved. "source" keeps
  * the native resolution of the display (up to 1440p) and is offered only to
  * holders of the stream_hq permission, like 1080p60.
@@ -84,7 +84,7 @@ export const STREAM_PRESETS: Record<StreamPresetName, StreamPreset> = {
     width: 1280,
     height: 720,
     fps: 30,
-    bitrate: 2_500_000,
+    bitrate: 3_500_000,
     label: "720p · 30",
   },
   "1080p30": {
@@ -100,7 +100,7 @@ export const STREAM_PRESETS: Record<StreamPresetName, StreamPreset> = {
     width: 1920,
     height: 1080,
     fps: 60,
-    bitrate: 9_000_000,
+    bitrate: 12_000_000,
     label: "1080p · 60",
   },
   source: {
@@ -108,7 +108,7 @@ export const STREAM_PRESETS: Record<StreamPresetName, StreamPreset> = {
     width: 2560,
     height: 1440,
     fps: 60,
-    bitrate: 12_000_000,
+    bitrate: 18_000_000,
     label: "1440p · 60",
   },
 };
@@ -118,14 +118,17 @@ export const STREAM_PRESETS: Record<StreamPresetName, StreamPreset> = {
  *
  * The previous code passed `videoSimulcastLayers` for a screen-share track,
  * which the SDK ignores for that source: the real layers were the defaults
- * (half resolution + full), and the viewer's tile requested 540p. 1080p now
+ * (half resolution + full), and the viewer's tile requested 540p. 1080p30
  * publishes 360p + 720p + 1080p, so a viewer can pick a middle layer without
  * jumping straight from 1080 to 540.
  */
 function screenShareLayers(preset: StreamPresetName): VideoPreset[] {
   if (preset === "720p30") {
-    return [VideoPresets.h180];
+    return [VideoPresets.h360];
   }
+  // Two encoders instead of three for high-motion shares. A 720p
+  // fallback keeps names and captions legible when the top layer drops.
+  if (STREAM_PRESETS[preset].fps >= 60) return [VideoPresets.h720];
   return [VideoPresets.h360, VideoPresets.h720];
 }
 
@@ -167,6 +170,7 @@ export interface StreamStats {
 export type StreamAudioPath = "core" | "webview";
 
 export interface LocalStreamState {
+  camera?: boolean;
   streaming: boolean;
   preset: StreamPresetName;
   hasAudio: boolean;
@@ -394,6 +398,8 @@ export class StreamEngine {
   private statsTimer: number | null = null;
   private tokenTimer: number | null = null;
   private generation = 0;
+  private captureEpoch = 0;
+  private starting = false;
   /** Users whose stream audio the core was told to play. */
   private readonly coreWatched = new Set<number>();
   private coreAudio: CoreStreamAudio = { available: [], playing: [] };
@@ -427,6 +433,7 @@ export class StreamEngine {
     if (this.channelId === channelId) {
       return;
     }
+    ++this.generation;
     this.channelId = channelId;
     // A stream belongs to the channel it was started in.
     void this.stopLocal();
@@ -458,6 +465,54 @@ export class StreamEngine {
     }
   }
 
+  /** The two video sources share a single publication slot and stream grant. */
+  async startCamera(): Promise<void> {
+    if (this.starting || this.snapshot.local.streaming || this.nativeActive || !this.channelId) return;
+    this.starting = true;
+    const epoch = ++this.captureEpoch;
+    const current = () => epoch === this.captureEpoch;
+    this.setError(null);
+    try {
+      // No microphone or desktop audio. Never fall back to screen capture.
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } },
+      });
+      if (!current()) {
+        media.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      this.localStream = media;
+      const video = media.getVideoTracks()[0];
+      if (!video || video.readyState === "ended") throw new Error("camera unavailable");
+      video.addEventListener("ended", () => { if (current()) void this.stopLocal(); }, { once: true });
+      const room = await this.ensureRoom();
+      if (!current() || this.room !== room) { await this.disconnectIfIdle(); return; }
+      const track = new LocalVideoTrack(video, undefined, true);
+      this.localVideo = track;
+      await room.localParticipant.publishTrack(track, {
+        source: Track.Source.Camera, name: "camera", videoCodec: "h264",
+        simulcast: true, videoSimulcastLayers: [VideoPresets.h360],
+        videoEncoding: { maxBitrate: 1_800_000, maxFramerate: 30 },
+      });
+      if (!current() || this.room !== room) {
+        track.stop();
+        await room.localParticipant.unpublishTrack(track, true).catch(() => {});
+        return;
+      }
+      this.setLocal({ streaming: true, camera: true, preset: "720p30", hasAudio: false, audioPath: null, stats: null });
+      this.attachLocal(this.localVideoElement);
+      this.emit();
+    } catch {
+      if (current()) {
+        await this.stopLocal();
+        this.fail("noSource", "camera unavailable");
+      }
+    } finally {
+      this.starting = false;
+    }
+  }
+
   /** Starts capturing the screen and publishes it. */
   async startLocal(options: {
     preset: StreamPresetName;
@@ -476,7 +531,7 @@ export class StreamEngine {
      */
     sharedMusicActive?: boolean;
   }): Promise<void> {
-    if (this.snapshot.local.streaming || this.nativeActive) {
+    if (this.starting || this.snapshot.local.streaming || this.nativeActive) {
       return;
     }
     if (this.channelId === 0) {
@@ -487,6 +542,15 @@ export class StreamEngine {
       await this.startNative(options.preset, options.includeAudio);
       return;
     }
+    this.starting = true;
+    try {
+      await this.publishScreen(options, ++this.captureEpoch);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async publishScreen(options: Parameters<StreamEngine["startLocal"]>[0], epoch: number) {
     const preset = STREAM_PRESETS[options.preset];
     this.setError(null);
     this.setLocal({
@@ -524,6 +588,11 @@ export class StreamEngine {
         await this.provider.audio?.stop().catch(() => {});
       }
       this.fail("noSource", messageOf(error));
+      return;
+    }
+    if (epoch !== this.captureEpoch) {
+      media.getTracks().forEach((track) => track.stop());
+      if (coreAudio) await this.provider.audio?.stop().catch(() => {});
       return;
     }
     this.localStream = media;
@@ -572,6 +641,7 @@ export class StreamEngine {
       const choice = options.codec
         ? { codec: options.codec, svc: options.codec !== "h264" }
         : await chooseStreamCodec(profile);
+      if (epoch !== this.captureEpoch || room !== this.room) throw new Error("capture cancelled");
       const localVideo = new LocalVideoTrack(video, undefined, false);
       this.localVideo = localVideo;
       await room.localParticipant.publishTrack(localVideo, {
@@ -583,7 +653,7 @@ export class StreamEngine {
           maxBitrate: preset.bitrate,
           maxFramerate: preset.fps,
         },
-        degradationPreference: "balanced",
+        degradationPreference: preset.fps >= 60 ? "maintain-framerate" : "balanced",
         ...(choice.svc
           ? {
               scalabilityMode: SVC_SCALABILITY_MODE,
@@ -593,6 +663,7 @@ export class StreamEngine {
             }
           : { screenShareSimulcastLayers: screenShareLayers(options.preset) }),
       });
+      if (epoch !== this.captureEpoch) throw new Error("capture cancelled");
       let hasAudio = false;
       if (audio) {
         const localAudio = new LocalAudioTrack(audio, undefined, false);
@@ -605,8 +676,9 @@ export class StreamEngine {
         });
         hasAudio = true;
       }
+      if (epoch !== this.captureEpoch) throw new Error("capture cancelled");
       video.addEventListener("ended", () => {
-        void this.stopLocal();
+        if (epoch === this.captureEpoch) void this.stopLocal();
       });
       const audioPath: StreamAudioPath | null = coreAudio
         ? "core"
@@ -639,6 +711,7 @@ export class StreamEngine {
       this.startStats();
       this.emit();
     } catch (error) {
+      if (coreAudio) await this.provider.audio?.stop().catch(() => {});
       // Publishing failed: do not leave a dangling capture or half-open room.
       await this.stopLocal();
       this.fail(errorCode(error) ?? "publishFailed", messageOf(error));
@@ -882,6 +955,10 @@ export class StreamEngine {
 
   /** Stops own screen share, keeping the room if a player is still watched. */
   async stopLocal(): Promise<void> {
+    ++this.captureEpoch;
+    this.localStream?.getTracks().forEach((track) => track.stop());
+    this.localStream = null;
+    this.setLocal({ camera: false });
     if (this.nativeActive) {
       const runId = this.nativeRunId;
       const epoch = ++this.nativeEpoch;
@@ -932,8 +1009,6 @@ export class StreamEngine {
       }
       track.stop();
     }
-    this.localStream?.getTracks().forEach((track) => track.stop());
-    this.localStream = null;
     if (this.localVideoElement) {
       this.localVideoElement.srcObject = null;
     }
@@ -1074,6 +1149,10 @@ export class StreamEngine {
 
   /** Releases the room and all tracks; called on disconnect. */
   async shutdown(): Promise<void> {
+    ++this.captureEpoch;
+    this.localStream?.getTracks().forEach((track) => track.stop());
+    this.localStream = null;
+    this.setLocal({ camera: false });
     this.generation += 1;
     const nativeWasActive = this.nativeActive;
     if (this.nativeActive) {
@@ -1102,8 +1181,6 @@ export class StreamEngine {
     if (room) {
       await room.disconnect().catch(() => {});
     }
-    this.localStream?.getTracks().forEach((track) => track.stop());
-    this.localStream = null;
     this.localVideo = null;
     this.localAudio = null;
     this.setSnapshot({
@@ -1125,7 +1202,7 @@ export class StreamEngine {
 
   private active(): boolean {
     return (
-      this.snapshot.local.streaming ||
+      this.snapshot.local.streaming || this.localStream !== null ||
       (this.snapshot.visible && this.watching.size > 0)
     );
   }
@@ -1135,8 +1212,8 @@ export class StreamEngine {
     preset: StreamPreset,
   ): Promise<MediaStream> {
     const video: MediaTrackConstraints = {
-      width: { ideal: preset.width },
-      height: { ideal: preset.height },
+      width: { ideal: preset.width, max: preset.width },
+      height: { ideal: preset.height, max: preset.height },
       frameRate: { ideal: preset.fps, max: preset.fps },
     };
     if (!includeAudio) {
@@ -1225,10 +1302,10 @@ export class StreamEngine {
       if (this.channelId === 0) {
         throw new Error("no channel");
       }
-      const credentials = await this.provider.requestStreamCredentials(
-        this.channelId,
-      );
+      const requested = this.channelId;
       const generation = ++this.generation;
+      const credentials = await this.provider.requestStreamCredentials(requested);
+      if (requested !== this.channelId || generation !== this.generation) throw new Error("stream connection superseded");
       const room = new Room({
         // The room exists only for screen shares and every watched tile states
         // the layer it wants. Adaptive stream sized the request from the tile
@@ -1396,6 +1473,7 @@ export class StreamEngine {
         this.stopStats();
         this.stopTokenRefresh();
         const failed = this.active();
+        if (this.localStream) void this.stopLocal();
         this.setSnapshot({
           room: failed ? "failed" : "idle",
           streams: [],
@@ -1454,11 +1532,11 @@ export class StreamEngine {
       return;
     }
     const source = publication.source;
-    if (source !== Track.Source.ScreenShare &&
+    if (source !== Track.Source.Camera && source !== Track.Source.ScreenShare &&
         source !== Track.Source.ScreenShareAudio) {
       return;
     }
-    if (source === Track.Source.ScreenShare) {
+    if (source === Track.Source.ScreenShare || source === Track.Source.Camera) {
       entry.videoPublication = removed ? undefined : publication;
     } else {
       entry.audioPublication = removed ? undefined : publication;
@@ -1480,7 +1558,7 @@ export class StreamEngine {
     if (!entry) {
       return;
     }
-    if (publication.source === Track.Source.ScreenShare && track.kind === Track.Kind.Video) {
+    if ((publication.source === Track.Source.ScreenShare || publication.source === Track.Source.Camera) && track.kind === Track.Kind.Video) {
       entry.videoTrack = track as RemoteVideoTrack;
       this.applyTracks(userId);
     } else if (
@@ -1506,7 +1584,7 @@ export class StreamEngine {
     if (!entry) {
       return;
     }
-    if (publication.source === Track.Source.ScreenShare) {
+    if (publication.source === Track.Source.ScreenShare || publication.source === Track.Source.Camera) {
       this.detachVideo(userId);
       entry.videoTrack = undefined;
     } else if (publication.source === Track.Source.ScreenShareAudio) {

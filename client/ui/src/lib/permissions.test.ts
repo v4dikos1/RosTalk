@@ -86,7 +86,6 @@ describe("adminTabIds", () => {
       "gif",
       "soundCloud",
       "newYear",
-      "musicCookies",
     ]);
   });
 

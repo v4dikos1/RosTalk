@@ -145,7 +145,7 @@ describe("VoiceControls", () => {
       "Выключить звук",
     );
     expect(screen.getByTestId("control-share")).toHaveAccessibleName(
-      "Показать экран",
+      "Показать экран или включить камеру",
     );
     expect(screen.getByTestId("control-sound-settings")).toHaveAccessibleName(
       "Настройки звука",

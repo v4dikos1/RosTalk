@@ -3,19 +3,25 @@ import reindeerImage from "@/assets/newyear/decor/reindeer.webp";
 import snowmanImage from "@/assets/newyear/decor/snowman.webp";
 import { SCENE_DECOR } from "../api";
 
-const bulbs = [
+const rows = [
+  { y: 15, half: 8, count: 6 },
   { y: 25, half: 13, count: 8 },
   { y: 36, half: 21, count: 11 },
   { y: 49, half: 29, count: 13 },
   { y: 63, half: 36, count: 15 },
   { y: 76, half: 42, count: 17 },
-].flatMap(({ y, half, count }, row) => Array.from({ length: count }, (_, index) => {
+];
+const bulbs = rows.flatMap(({ y, half, count }, row) => Array.from({ length: count }, (_, index) => {
   const across = (2 * index) / (count - 1) - 1;
   return { left: `${50 + across * half}%`, top: `${y + (1 - across ** 2) * (2 + row) + across * 2}%` };
 }));
 
 export function TreeLights() {
   return <div className="ny-tree-lights" aria-hidden="true">
+    <svg className="ny-light-cord" viewBox="0 0 100 100" preserveAspectRatio="none">
+      {rows.map(({ y, half }, row) =>
+        <path key={y} d={`M${50 - half} ${y - 2} Q50 ${y + 2 * (2 + row)} ${50 + half} ${y + 2}`} />)}
+    </svg>
     <div className="ny-garland">
       {bulbs.map((position, index) => <span className="ny-bulb" style={position} key={index} />)}
     </div>

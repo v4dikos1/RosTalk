@@ -194,6 +194,42 @@ func (q *Queries) CreditNYVoiceDay(ctx context.Context, arg CreditNYVoiceDayPara
 	return result.RowsAffected()
 }
 
+const decrementNYCopies = `-- name: DecrementNYCopies :execrows
+UPDATE ny_inventory SET qty=qty-1 WHERE season=? AND user_id=? AND item=? AND qty>1
+`
+
+type DecrementNYCopiesParams struct {
+	Season string
+	UserID int64
+	Item   string
+}
+
+func (q *Queries) DecrementNYCopies(ctx context.Context, arg DecrementNYCopiesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, decrementNYCopies, arg.Season, arg.UserID, arg.Item)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteNYLastCopy = `-- name: DeleteNYLastCopy :execrows
+DELETE FROM ny_inventory WHERE season=? AND user_id=? AND item=? AND qty=1
+`
+
+type DeleteNYLastCopyParams struct {
+	Season string
+	UserID int64
+	Item   string
+}
+
+func (q *Queries) DeleteNYLastCopy(ctx context.Context, arg DeleteNYLastCopyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteNYLastCopy, arg.Season, arg.UserID, arg.Item)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteNYSeason = `-- name: DeleteNYSeason :execrows
 DELETE FROM ny_seasons WHERE season = ?
 `
@@ -337,6 +373,31 @@ func (q *Queries) GetNYSpin(ctx context.Context, arg GetNYSpinParams) (NySpin, e
 		&i.Item,
 		&i.Duplicate,
 		&i.Refund,
+	)
+	return i, err
+}
+
+const getNYTrade = `-- name: GetNYTrade :one
+SELECT id, season, sender, recipient, offered, wanted, status, created_ms FROM ny_trades WHERE season = ? AND id = ?
+`
+
+type GetNYTradeParams struct {
+	Season string
+	ID     string
+}
+
+func (q *Queries) GetNYTrade(ctx context.Context, arg GetNYTradeParams) (NyTrade, error) {
+	row := q.db.QueryRowContext(ctx, getNYTrade, arg.Season, arg.ID)
+	var i NyTrade
+	err := row.Scan(
+		&i.ID,
+		&i.Season,
+		&i.Sender,
+		&i.Recipient,
+		&i.Offered,
+		&i.Wanted,
+		&i.Status,
+		&i.CreatedMs,
 	)
 	return i, err
 }
@@ -596,6 +657,48 @@ func (q *Queries) ListNYLedger(ctx context.Context, arg ListNYLedgerParams) ([]L
 	return items, nil
 }
 
+const listNYTrades = `-- name: ListNYTrades :many
+SELECT id, season, sender, recipient, offered, wanted, status, created_ms FROM ny_trades WHERE season = ? AND (sender = ?2 OR recipient = ?2)
+AND status = 'pending' ORDER BY created_ms DESC
+`
+
+type ListNYTradesParams struct {
+	Season string
+	Actor  int64
+}
+
+func (q *Queries) ListNYTrades(ctx context.Context, arg ListNYTradesParams) ([]NyTrade, error) {
+	rows, err := q.db.QueryContext(ctx, listNYTrades, arg.Season, arg.Actor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NyTrade{}
+	for rows.Next() {
+		var i NyTrade
+		if err := rows.Scan(
+			&i.ID,
+			&i.Season,
+			&i.Sender,
+			&i.Recipient,
+			&i.Offered,
+			&i.Wanted,
+			&i.Status,
+			&i.CreatedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockNYPlayer = `-- name: LockNYPlayer :execrows
 UPDATE ny_players SET enrolled_ms = enrolled_ms WHERE season = ? AND user_id = ?
 `
@@ -650,6 +753,55 @@ func (q *Queries) MarkNYChatReward(ctx context.Context, arg MarkNYChatRewardPara
 	return result.RowsAffected()
 }
 
+const nYFreeCopies = `-- name: NYFreeCopies :one
+SELECT i.qty - (SELECT count(*) FROM ny_layout l WHERE l.season=i.season AND l.user_id=i.user_id AND l.item=i.item) AS free
+FROM ny_inventory i WHERE i.season=? AND i.user_id=? AND i.item=?
+`
+
+type NYFreeCopiesParams struct {
+	Season string
+	UserID int64
+	Item   string
+}
+
+func (q *Queries) NYFreeCopies(ctx context.Context, arg NYFreeCopiesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nYFreeCopies, arg.Season, arg.UserID, arg.Item)
+	var free int64
+	err := row.Scan(&free)
+	return free, err
+}
+
+const offerNYTrade = `-- name: OfferNYTrade :execrows
+INSERT INTO ny_trades (id,season,sender,recipient,offered,wanted,created_ms)
+VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+`
+
+type OfferNYTradeParams struct {
+	ID        string
+	Season    string
+	Sender    int64
+	Recipient int64
+	Offered   string
+	Wanted    string
+	CreatedMs int64
+}
+
+func (q *Queries) OfferNYTrade(ctx context.Context, arg OfferNYTradeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, offerNYTrade,
+		arg.ID,
+		arg.Season,
+		arg.Sender,
+		arg.Recipient,
+		arg.Offered,
+		arg.Wanted,
+		arg.CreatedMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const putNYCatalogItem = `-- name: PutNYCatalogItem :exec
 INSERT INTO ny_catalog (item_id, title, rarity, weight, image, image_hash)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -680,6 +832,24 @@ func (q *Queries) PutNYCatalogItem(ctx context.Context, arg PutNYCatalogItemPara
 		arg.ImageHash,
 	)
 	return err
+}
+
+const resolveNYTrade = `-- name: ResolveNYTrade :execrows
+UPDATE ny_trades SET status = ? WHERE season = ? AND id = ? AND status = 'pending'
+`
+
+type ResolveNYTradeParams struct {
+	Status string
+	Season string
+	ID     string
+}
+
+func (q *Queries) ResolveNYTrade(ctx context.Context, arg ResolveNYTradeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resolveNYTrade, arg.Status, arg.Season, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const spendNYFlakes = `-- name: SpendNYFlakes :execrows

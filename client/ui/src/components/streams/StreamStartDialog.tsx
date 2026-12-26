@@ -1,4 +1,4 @@
-import { MonitorUp } from "lucide-react";
+import { MonitorUp, Video } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -58,6 +58,7 @@ export function StreamStartDialog({
   const start = useStreamStore((stream) => stream.start);
   const [preset, setPreset] = useState<StreamPresetName>("1080p30");
   const [audio, setAudio] = useState(true);
+  const [cameraAttempt, setCameraAttempt] = useState(false);
   const [busy, setBusy] = useState(false);
   // The native path is explicit and off by default until the G7 run and the
   // release decision. It is never chosen automatically.
@@ -80,6 +81,7 @@ export function StreamStartDialog({
     setWasOpen(open);
     if (open) {
       setNative(false);
+      setCameraAttempt(false);
     }
   }
   // Stage P15: can the core capture the computer audio without RosTalk? Until
@@ -181,6 +183,7 @@ export function StreamStartDialog({
   }, [streaming, onOpenChange]);
 
   const submit = async (useNative = native) => {
+    setCameraAttempt(false);
     setBusy(true);
     try {
       await start({
@@ -205,7 +208,10 @@ export function StreamStartDialog({
   const nativeProtected = nativeStatus !== null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!next && busy && cameraAttempt) void useStreamStore.getState().stop();
+      onOpenChange(next);
+    }}>
       <DialogContent className="w-[min(420px,92vw)] p-5" aria-describedby={undefined}>
         <div className="flex items-center gap-2">
           <span className="flex size-8 items-center justify-center rounded-md bg-accent/15 text-accent">
@@ -218,6 +224,17 @@ export function StreamStartDialog({
           </div>
         </div>
 
+        <div className="mt-4 flex items-center gap-3 border-y border-border py-3">
+          <Button size="sm" variant="secondary" disabled={busy || !canStream} data-testid="camera-start"
+            onClick={() => {
+              setBusy(true);
+              setCameraAttempt(true);
+              void useStreamStore.getState().camera().finally(() => setBusy(false));
+            }}>
+            <Video className="size-4" aria-hidden />{t("streams.camera")}
+          </Button>
+          <p className="text-[12px] text-muted">{t("streams.cameraHint")}</p>
+        </div>
         <div className="mt-4 space-y-3">
           <label className="grid grid-cols-[1fr_auto] items-center gap-3">
             <span className="text-[12px] text-muted">{t("streams.preset")}</span>
@@ -337,7 +354,7 @@ export function StreamStartDialog({
             )}
           >
             <p>
-              {error.code === "noSource"
+              {cameraAttempt ? t("streams.cameraError") : error.code === "noSource"
                 ? t("streams.noSource")
                 : error.code === "permissionDenied"
                   ? t("streams.noPermission")
@@ -391,7 +408,7 @@ export function StreamStartDialog({
             <MonitorUp className="size-3.5" aria-hidden />
             {nativeStatus === "picking"
               ? t("streams.nativePicking")
-              : t("streams.start")}
+              : t("streams.shareScreen")}
           </Button>
         </div>
       </DialogContent>

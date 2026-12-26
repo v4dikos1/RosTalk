@@ -199,3 +199,34 @@
 .new-year-game .ny-bg-sw svg { color: var(--muted-foreground); }
 .new-year-game .ny-bg-sw[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-active); }
 .new-year-game .ny-bg-sw[aria-pressed="true"] svg { color: var(--foreground); }
+
+.new-year-game .ny-light-cord {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  fill: none; stroke: #ffd889; stroke-width: .28; stroke-opacity: .52;
+  stroke-linecap: round; stroke-dasharray: .1 .64;
+}
+.new-year-game .ny-bulb {
+  width: clamp(3px, 1.25%, 7px); height: auto; aspect-ratio: 1;
+  box-shadow: 0 0 4px 1px #ffd574, 0 0 12px 3px #ffae42aa;
+}
+.new-year-game .ny-bulb:nth-child(3n) {
+  background: #cdfffa; box-shadow: 0 0 4px 1px #65ffe1, 0 0 15px 4px #14deb599;
+}
+.new-year-game .ny-bulb:nth-child(5n) {
+  background: #fff0db; box-shadow: 0 0 4px 1px #ff9481, 0 0 15px 4px #fc442699;
+}
+.new-year-game .ny-bulb:nth-child(7n)::before,
+.new-year-game .ny-placement[data-topper]::after {
+  content: ""; position: absolute; inset: -150%; pointer-events: none;
+  background: #fffbd5;
+  clip-path: polygon(50% 0, 55% 43%, 100% 50%, 55% 56%, 50% 100%, 45% 56%, 0 50%, 45% 43%);
+}
+.new-year-game .ny-placement[data-topper]::after {
+  inset: 8% 15% 24%; animation: ny-twinkle 4s ease-in-out infinite alternate;
+}
+.new-year-game .ny-placement[data-topper] > img { filter: drop-shadow(0 0 7px #ffc03b) drop-shadow(0 0 15px #ffa12299); }
+.new-year-game .ny-tree-box[data-dense] .ny-placement > img { animation: none; filter: none; }
+.new-year-game .ny-shell[data-hidden] .ny-placement[data-topper]::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .new-year-game .ny-placement[data-topper]::after { animation: none; }
+}

@@ -102,10 +102,10 @@ const STREAM_ERRORS_PER_TICK: usize = 8;
 /// (stage 2.3.2b). The capture thread forwards whole frames as the device
 /// delivers them; a 3 ms poll adds no audible latency.
 const PUBLISH_POLL: Duration = Duration::from_millis(3);
-/// The publish ring may lag the microphone by at most 200 ms. A longer backlog
+/// The publish ring may lag the microphone by at most 100 ms. A longer backlog
 /// means the task stalled; catching up would add permanent latency, so the ring
 /// is cut down to [`PUBLISH_KEEP_BACKLOG`] and the event is counted.
-const PUBLISH_MAX_BACKLOG: usize = FRAME_SAMPLES * 20;
+const PUBLISH_MAX_BACKLOG: usize = FRAME_SAMPLES * 10;
 /// Backlog kept after an emergency trim: two frames, enough for the next poll.
 const PUBLISH_KEEP_BACKLOG: usize = FRAME_SAMPLES * 2;
 
@@ -4158,7 +4158,7 @@ mod tests {
     }
 
     #[test]
-    fn a_publish_backlog_of_more_than_200_ms_is_cut_to_20_ms() {
+    fn a_publish_backlog_of_more_than_100_ms_is_cut_to_20_ms() {
         use ringbuf::traits::{Producer, Split};
 
         // Below the emergency bound nothing is touched.
@@ -4181,7 +4181,7 @@ mod tests {
         use ringbuf::traits::{Producer, Split};
 
         // The push-to-talk front sends two pre-roll frames and the fresh one
-        // (30 ms) into the ring at once. That is well below the 200 ms bound,
+        // (30 ms) into the ring at once. That is well below the 100 ms bound,
         // so no trim; the publisher's drain loop sends the whole burst in one
         // poll and the ring returns to empty. A one-off burst therefore does
         // not leave latency behind and cannot cause a publish underrun: the

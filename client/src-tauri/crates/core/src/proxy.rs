@@ -82,8 +82,8 @@ const AVATAR_CACHE_BYTES: usize = 32 << 20;
 const AVATAR_CACHE_TTL: Duration = Duration::from_secs(3600);
 const EVENT_PREFIX: &str = "/events/new-year";
 const EVENT_SMALL_BODY_LIMIT: usize = 256;
-const EVENT_LAYOUT_BODY_LIMIT: usize = 4096;
-const EVENT_RESPONSE_LIMIT: usize = 32 * 1024;
+const EVENT_LAYOUT_BODY_LIMIT: usize = 512 * 1024;
+const EVENT_RESPONSE_LIMIT: usize = 1024 * 1024;
 const EVENT_SUPPORT_LIMIT: usize = 256;
 /// Opaque GIF media route (P37). The page passes a server id, never a URL.
 const GIF_MEDIA_PREFIX: &str = "/gifs/media/";
@@ -93,8 +93,6 @@ const GIF_JSON_RESPONSE_LIMIT: usize = 64 * 1024;
 const GIF_MEDIA_RESPONSE_LIMIT: usize = 9 << 20;
 /// `PUT /gifs/settings` and `PUT /gifs/key` carry one small JSON object.
 const GIF_REQUEST_LIMIT: u64 = 1024;
-/// One uploaded Netscape cookie file; the server caps it at 512 KiB.
-const MUSIC_COOKIES_REQUEST_LIMIT: u64 = 600 * 1024;
 
 /// Token-free host page for the SoundCloud widget (stage P41). It has no IPC
 /// and no proxy token: the strict CSP below is what keeps the remote widget
@@ -341,13 +339,6 @@ async fn route(
         return bounded_json_request(request, &state, &target, body_limit, 4096).await;
     }
 
-    // The administrator's music cookie file (stage P45). The body is the
-    // secret itself, so it is streamed straight to the server and never
-    // collected here.
-    if path == "/music-cookies" {
-        return route_music_cookies(request, &state).await;
-    }
-
     let query = request.uri().query().unwrap_or("").to_owned();
     let content_type = request
         .headers()
@@ -541,22 +532,6 @@ async fn route_gifs(
             // A malformed id is a 404 before any network request.
             None => Ok(status_response(StatusCode::NOT_FOUND, "not_found")),
         },
-    }
-}
-
-/// Forwards the administrator's cookie file requests. The settings screen
-/// reads only the status, sends the file once and may remove it.
-async fn route_music_cookies(
-    request: Request<Incoming>,
-    state: &ProxyState,
-) -> Result<Response<ProxyBody>, ProxyError> {
-    let method = request.method().clone();
-    let target = format!("{API_PREFIX}/music-cookies");
-    match method.as_str() {
-        "GET" => proxy_json_request(request, state, &target, 0).await,
-        "PUT" => proxy_json_request(request, state, &target, MUSIC_COOKIES_REQUEST_LIMIT).await,
-        "DELETE" => proxy_json_request(request, state, &target, 0).await,
-        _ => Ok(method_not_allowed("GET, PUT, DELETE")),
     }
 }
 
@@ -766,6 +741,7 @@ fn event_route(method: &Method, suffix: &str) -> Option<EventRoute> {
         (&Method::PUT, "/me/enrollment") | (&Method::POST, "/me/claim" | "/me/spins") => {
             EVENT_SMALL_BODY_LIMIT
         }
+        (&Method::POST, "/me/trades") => 512,
         (&Method::PUT, "/me/layout") => EVENT_LAYOUT_BODY_LIMIT,
         _ => return None,
     };
@@ -2225,6 +2201,7 @@ mod tests {
             ("PUT", "/me/enrollment"),
             ("POST", "/me/claim"),
             ("POST", "/me/spins"),
+            ("POST", "/me/trades"),
             ("PUT", "/me/layout"),
         ];
         let passthrough_attempt = "Authorization: Bearer role-token\r\nRange: bytes=0-1\r\n";
@@ -2238,7 +2215,7 @@ mod tests {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         }
         let requests = captured.lock().expect("capture");
-        assert_eq!(requests.len(), 6);
+        assert_eq!(requests.len(), 7);
         for (request, (method, suffix)) in requests.iter().zip(reads.into_iter().chain(writes)) {
             assert!(
                 request.starts_with(&format!("{method} /api/v1{EVENT_PREFIX}{suffix} HTTP/1.1"))
@@ -2265,7 +2242,8 @@ mod tests {
             ("PUT", "/me/enrollment", 256),
             ("POST", "/me/claim", 256),
             ("POST", "/me/spins", 256),
-            ("PUT", "/me/layout", 4096),
+            ("POST", "/me/trades", 512),
+            ("PUT", "/me/layout", 524288),
         ] {
             let headers = format!(
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -2302,7 +2280,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 415"), "{response}");
         assert!(captured.lock().expect("capture").is_empty());
 
-        for (method, suffix, limit) in [("POST", "/me/spins", 256), ("PUT", "/me/layout", 4096)] {
+        for (method, suffix, limit) in [("POST", "/me/spins", 256), ("PUT", "/me/layout", 524288)] {
             let body = format!("{limit:x}\r\n{{}}{}\r\n0\r\n\r\n", " ".repeat(limit - 2));
             let response = ask_event(
                 &proxy,
@@ -2317,7 +2295,7 @@ mod tests {
         let requests = captured.lock().expect("capture");
         assert_eq!(requests.len(), 2);
         assert!(requests[0].contains("Content-Length: 256\r\n"));
-        assert!(requests[1].contains("Content-Length: 4096\r\n"));
+        assert!(requests[1].contains("Content-Length: 524288\r\n"));
     }
 
     #[tokio::test]
@@ -2422,7 +2400,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_year_game_reads_refuse_oversized_upstream_bodies() {
-        let body = "x".repeat(32 * 1024 + 1);
+        let body = "x".repeat(1024 * 1024 + 1);
         let size = body.len();
         let upstream = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{size:x}\r\n{body}\r\n0\r\n\r\n"
@@ -3154,7 +3132,32 @@ mod tests {
                         return;
                     };
                     let mut buffer = vec![0u8; 8192];
-                    let read = tls.read(&mut buffer).await.unwrap_or(0);
+                    let mut read = tls.read(&mut buffer).await.unwrap_or(0);
+                    // Drain the declared upload across TLS records before replying.
+                    // A large layout no longer fits in a single read.
+                    if let Some(end) = buffer[..read]
+                        .windows(4)
+                        .position(|part| part == b"\r\n\r\n")
+                    {
+                        let length = String::from_utf8_lossy(&buffer[..end])
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    value.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        if length <= EVENT_LAYOUT_BODY_LIMIT && read < end + 4 + length {
+                            buffer.resize(end + 4 + length, 0);
+                            if tls.read_exact(&mut buffer[read..]).await.is_err() {
+                                return;
+                            }
+                            read = buffer.len();
+                        }
+                    }
                     if let Some(capture) = capture {
                         let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
                         capture.lock().expect("capture").push(head);
@@ -3220,49 +3223,6 @@ mod tests {
             );
         }
         assert!(capture.lock().expect("capture").is_empty());
-    }
-
-    #[tokio::test]
-    async fn music_cookie_routes_forward_only_behind_the_proxy_token() {
-        let (proxy, capture) = gif_proxy(http_response(
-            "200 OK",
-            "application/json",
-            "",
-            "{\"configured\":true,\"source\":\"file\"}",
-        ))
-        .await;
-
-        for (method, body) in [("GET", ""), ("PUT", "{}"), ("DELETE", "")] {
-            let response = ask(
-                &proxy,
-                &format!(
-                    "{method} /music-cookies HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n{body}"
-                ),
-            )
-            .await;
-            assert!(
-                response.starts_with("HTTP/1.1 401"),
-                "{method} /music-cookies: {response}"
-            );
-        }
-        assert!(capture.lock().expect("capture").is_empty());
-
-        let response = ask(
-            &proxy,
-            &format!(
-                "PUT /music-cookies HTTP/1.1\r\nHost: x\r\nX-RosTalk-Proxy-Token: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
-                proxy.token()
-            ),
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        let requests = capture.lock().expect("capture").clone();
-        assert!(
-            requests
-                .iter()
-                .any(|line| line.contains("PUT /api/v1/music-cookies")),
-            "{requests:?}"
-        );
     }
 
     #[tokio::test]

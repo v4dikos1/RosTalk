@@ -272,3 +272,12 @@
   .new-year-game .ny-banner { margin: 8px 12px 0; }
   .new-year-game .ny-skeleton { flex: none; }
 }
+
+.new-year-game .ny-panel-nav[data-trades] { grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding-inline: 8px; }
+.new-year-game .ny-panel-nav[data-trades] button { padding-inline: 3px; font-size: 12px; }
+.new-year-game .ny-panel-nav[data-trades] svg { display: none; }
+.new-year-game .ny-exchange section { padding-block: 12px; border-top: 1px solid var(--border); }
+.new-year-game .ny-exchange label { display: grid; gap: 4px; margin-bottom: 12px; }
+.new-year-game .ny-exchange select { width: 100%; min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); background: var(--surface); }
+.new-year-game .ny-exchange-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; text-align: center; margin-block: 12px; }
+.new-year-game .ny-exchange-pair img { display: block; width: 46px; height: 46px; object-fit: contain; margin: 4px auto; }

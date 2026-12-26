@@ -27,7 +27,7 @@ const (
 
 	// Request bodies are single small JSON objects.
 	newYearSmallBody  = 256
-	newYearLayoutBody = 4096
+	newYearLayoutBody = 512 << 10
 
 	// A mutation burst of 8 refills one call per second, per user.
 	newYearBurst    = 8
@@ -43,6 +43,7 @@ const (
 	nyClaim
 	nyLegacyWater
 	nySpin
+	nyTrade
 	nyLayout
 	nyTree
 )
@@ -50,6 +51,7 @@ const (
 var newYearPeerID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
 var newYearMessages = map[string]string{
+	"trade_conflict":      "there is already an open offer or too many offers",
 	"event_closed":        "the New Year event is not running",
 	"not_enrolled":        "join the New Year event first",
 	"day_changed":         "the event day has changed",
@@ -169,6 +171,8 @@ func matchNewYear(r *http.Request) (newYearRoute, int64, bool) {
 		return nyLegacyWater, 0, true
 	case suffix == "/me/spins" && r.Method == http.MethodPost:
 		return nySpin, 0, true
+	case suffix == "/me/trades" && r.Method == http.MethodPost:
+		return nyTrade, 0, true
 	case suffix == "/me/layout" && r.Method == http.MethodPut:
 		return nyLayout, 0, true
 	case strings.HasPrefix(suffix, "/trees/") && r.Method == http.MethodGet:
@@ -268,6 +272,17 @@ func (s *Server) serveNewYearMutation(w http.ResponseWriter, r *http.Request, ro
 		}
 		spin, err := s.newYear.Spin(ctx, user, *body.RequestID, body.IncludeDecor)
 		s.writeNewYear(w, spin, err)
+	case nyTrade:
+		var body newyear.TradeRequest
+		if !decodeNewYear(w, r, 512, &body) {
+			return
+		}
+		if body.Action != "close" && !s.newYearCanSee(ctx, user, body.Peer) {
+			writeError(w, http.StatusNotFound, "not_found", "the object does not exist")
+			return
+		}
+		state, err := s.newYear.Trade(ctx, user, body)
+		s.writeNewYear(w, state, err)
 	case nyLayout:
 		layout, ok := decodeNewYearLayout(w, r)
 		if !ok {

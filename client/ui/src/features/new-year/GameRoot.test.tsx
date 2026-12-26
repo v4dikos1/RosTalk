@@ -26,6 +26,43 @@ afterEach(() => {
   onClose.mockClear();
 });
 
+describe("ornament trades", () => {
+  const offer = {
+    id: "d646ba43-1c23-40c2-ba4b-1bce271ad087", peer: 8, incoming: true,
+    offered: "ball-blue", wanted: "ball-red",
+  };
+
+  async function openTrade() {
+    server.state.trades = [offer];
+    server.state.inventory = [{ itemId: offer.wanted, qty: 1 }];
+    mount();
+    await screen.findByTestId("ny-today");
+    await userEvent.click(screen.getByRole("button", { name: `${game("trade.title")} · 1` }));
+    return screen.findByRole("button", { name: game("trade.accept") });
+  }
+
+  it("accepts by offer id and peer and uses the returned inventory", async () => {
+    const accept = await openTrade();
+    const post = vi.fn(async () => new Response(JSON.stringify(makeState({
+      trades: [], inventory: [{ itemId: offer.offered, qty: 1 }],
+    }))));
+    vi.stubGlobal("fetch", post);
+    await userEvent.click(accept);
+    expect(post).toHaveBeenCalledWith(`${PROXY.baseUrl}/events/new-year/me/trades`, expect.objectContaining({
+      method: "POST", body: JSON.stringify({ id: offer.id, peer: offer.peer, action: "accept" }),
+    }));
+    expect(await screen.findByText(game("trade.done"))).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: game("trade.accept") })).toBeNull();
+    expect(screen.getByLabelText(game("trade.give"))).toHaveValue(offer.offered);
+  });
+
+  it("keeps the option to decline when the only copy is on the tree", async () => {
+    server.state.layout.placements = [{ itemId: offer.wanted, x: 500, y: 500, scale: 100, rotation: 0 }];
+    expect(await openTrade()).toBeDisabled();
+    expect(screen.getByRole("button", { name: game("trade.decline") })).toBeEnabled();
+  });
+});
+
 describe("GameRoot calendar", () => {
   it("opens the window on the dark event preset whatever the app theme", async () => {
     mount();

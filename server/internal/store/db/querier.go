@@ -33,6 +33,7 @@ type Querier interface {
 	CreditNYChatDay(ctx context.Context, arg CreditNYChatDayParams) (int64, error)
 	CreditNYFlakes(ctx context.Context, arg CreditNYFlakesParams) (int64, error)
 	CreditNYVoiceDay(ctx context.Context, arg CreditNYVoiceDayParams) (int64, error)
+	DecrementNYCopies(ctx context.Context, arg DecrementNYCopiesParams) (int64, error)
 	DeleteAttachment(ctx context.Context, id int64) error
 	DeleteAttachmentRow(ctx context.Context, id int64) error
 	DeleteBanByIP(ctx context.Context, ip sql.NullString) error
@@ -44,6 +45,7 @@ type Querier interface {
 	DeleteInvite(ctx context.Context, tokenHash []byte) error
 	DeleteMentions(ctx context.Context, messageID int64) error
 	DeleteMessage(ctx context.Context, id int64) error
+	DeleteNYLastCopy(ctx context.Context, arg DeleteNYLastCopyParams) (int64, error)
 	DeleteNYSeason(ctx context.Context, season string) (int64, error)
 	DeleteReaction(ctx context.Context, arg DeleteReactionParams) (int64, error)
 	DeleteReadMarkersForChannel(ctx context.Context, channelID int64) error
@@ -67,6 +69,7 @@ type Querier interface {
 	GetNYPlayer(ctx context.Context, arg GetNYPlayerParams) (NyPlayer, error)
 	GetNYSeason(ctx context.Context, season string) (string, error)
 	GetNYSpin(ctx context.Context, arg GetNYSpinParams) (NySpin, error)
+	GetNYTrade(ctx context.Context, arg GetNYTradeParams) (NyTrade, error)
 	GetReadMarker(ctx context.Context, arg GetReadMarkerParams) (ReadMarker, error)
 	GetRole(ctx context.Context, id int64) (Role, error)
 	GetRoleByName(ctx context.Context, name string) (Role, error)
@@ -129,6 +132,7 @@ type Querier interface {
 	ListNYInventory(ctx context.Context, arg ListNYInventoryParams) ([]ListNYInventoryRow, error)
 	ListNYLayout(ctx context.Context, arg ListNYLayoutParams) ([]ListNYLayoutRow, error)
 	ListNYLedger(ctx context.Context, arg ListNYLedgerParams) ([]ListNYLedgerRow, error)
+	ListNYTrades(ctx context.Context, arg ListNYTradesParams) ([]NyTrade, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListSettings(ctx context.Context) ([]ListSettingsRow, error)
 	ListUserIDsByLastIP(ctx context.Context, lastIp string) ([]int64, error)
@@ -140,7 +144,14 @@ type Querier interface {
 	MarkNYChatReward(ctx context.Context, arg MarkNYChatRewardParams) (int64, error)
 	MaxChannelMessageID(ctx context.Context, channelID sql.NullInt64) (int64, error)
 	MaxDMMessageID(ctx context.Context, arg MaxDMMessageIDParams) (int64, error)
+	NYFreeCopies(ctx context.Context, arg NYFreeCopiesParams) (int64, error)
+	OfferNYTrade(ctx context.Context, arg OfferNYTradeParams) (int64, error)
+	PageAttachments(ctx context.Context, ids []sql.NullInt64) ([]Attachment, error)
+	PageMentions(ctx context.Context, ids []int64) ([]MessageMention, error)
+	PageReactions(ctx context.Context, ids []int64) ([]PageReactionsRow, error)
+	PageReplies(ctx context.Context, ids []int64) ([]PageRepliesRow, error)
 	PutNYCatalogItem(ctx context.Context, arg PutNYCatalogItemParams) error
+	ResolveNYTrade(ctx context.Context, arg ResolveNYTradeParams) (int64, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) error
 	RevokeBootstrapInvites(ctx context.Context, revokedAt sql.NullInt64) error
 	RevokeInvite(ctx context.Context, arg RevokeInviteParams) error

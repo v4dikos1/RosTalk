@@ -607,13 +607,9 @@ func (s *Service) History(ctx context.Context, userID int64, conv Conversation, 
 	if hasMore && len(rows) > 0 {
 		next = encodeCursor(conv, rows[len(rows)-1].ID)
 	}
-	page := make([]Message, 0, len(rows))
-	for index := len(rows) - 1; index >= 0; index-- {
-		message, loadErr := s.decorate(ctx, rows[index].ID)
-		if loadErr != nil {
-			return nil, "", false, loadErr
-		}
-		page = append(page, message)
+	page, err := s.historyPage(ctx, rows)
+	if err != nil {
+		return nil, "", false, err
 	}
 	return page, next, hasMore, nil
 }
@@ -952,10 +948,6 @@ func (s *Service) loadMessage(ctx context.Context, messageID int64) (Message, er
 	}
 	return s.decorateRow(ctx, row.ID, row.ChannelID, row.SenderID, row.RecipientID,
 		row.Body, row.CreatedAt, row.EditedAt, row.SenderNickname, row.ReplyToMessageID)
-}
-
-func (s *Service) decorate(ctx context.Context, messageID int64) (Message, error) {
-	return s.loadMessage(ctx, messageID)
 }
 
 func (s *Service) decorateRow(

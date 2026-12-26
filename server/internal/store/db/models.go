@@ -189,6 +189,17 @@ type NySpin struct {
 	Refund    int64
 }
 
+type NyTrade struct {
+	ID        string
+	Season    string
+	Sender    int64
+	Recipient int64
+	Offered   string
+	Wanted    string
+	Status    string
+	CreatedMs int64
+}
+
 type ReadMarker struct {
 	UserID            int64
 	ChannelID         int64

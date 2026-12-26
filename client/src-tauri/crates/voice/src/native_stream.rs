@@ -1518,6 +1518,12 @@ mod windows_impl {
                     }
                     return Ok(());
                 }
+                // The encoder consumes at most one frame per tick. Do not stall
+                // the GPU for readbacks the encoder cannot take on 120+ Hz displays.
+                if latest.lock().is_ok_and(|slot| slot.is_some()) {
+                    let _ = frame.Close();
+                    return Ok(());
+                }
                 let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
                 let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
                 let mut desc = D3D11_TEXTURE2D_DESC::default();

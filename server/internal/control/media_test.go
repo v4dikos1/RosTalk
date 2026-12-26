@@ -419,7 +419,7 @@ func TestRequestStreamCredentials(t *testing.T) {
 		t.Fatalf("IssueToken calls = %+v", tokens)
 	}
 	sources := tokens[0].Grants.PublishSources
-	if len(sources) != 2 || sources[0] != media.SourceScreenShare || sources[1] != media.SourceScreenShareAudio {
+	if len(sources) != 3 || sources[2] != media.SourceCamera || sources[0] != media.SourceScreenShare || sources[1] != media.SourceScreenShareAudio {
 		t.Fatalf("publish sources = %v", sources)
 	}
 }

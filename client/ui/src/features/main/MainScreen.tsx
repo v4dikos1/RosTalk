@@ -1,3 +1,4 @@
+import { AirBand } from "./AirBand";
 import {
   AlertTriangle,
   ArrowRight,
@@ -518,15 +519,19 @@ export function MainScreen() {
     compactLayout && overlayMembers.compact === true
       ? overlayMembers.open
       : false;
+  const onAir = settings?.appearance.experimental === true;
+  const docked = onAir && !compactLayout;
+  const [airMembers, setAirMembers] = useState(false);
   const membersOpen = compactLayout
     ? overlayMembersOpen
-    : (settings?.membersPaneOpen ?? true);
+    : onAir ? airMembers : (settings?.membersPaneOpen ?? true);
   const toggleMembers = () => {
     if (compactLayout) {
       setOverlayMembers({ compact: true, open: !overlayMembersOpen });
       return;
     }
-    void updateSettings({ membersPaneOpen: !membersOpen });
+    if (onAir) setAirMembers(!membersOpen);
+    else void updateSettings({ membersPaneOpen: !membersOpen });
   };
 
   // The stream engine belongs to the user's voice channel. Leaving the
@@ -580,7 +585,7 @@ export function MainScreen() {
 
       <div className="sheet-row relative flex min-h-0 flex-1">
         <SeasonFrame />
-        <Sidebar />
+        <Sidebar docked={docked} />
         <main className="sheet sheet-main flex min-w-0 flex-1 flex-col bg-background">
           {musicChannel?.music ? (
             <div className="shrink-0 border-b border-border px-4 py-2">
@@ -661,11 +666,14 @@ export function MainScreen() {
                 membersOpen={membersOpen}
                 onToggleMembers={toggleMembers}
               />
-              <MainTabs
+              {settings?.appearance.experimental && state && channel.kind === "voice" && view === "chat" && (
+                <AirBand channelId={channel.id} state={state} speaking={speaking} levels={levels} />
+              )}
+              {(!onAir || streamingUsers.length > 0 || view === "streams") && <MainTabs
                 view={view}
                 streamsCount={streamingUsers.length}
                 onChange={setView}
-              />
+              />}
               {view === "streams" && channel.kind === "voice" ? (
                 <ErrorBoundary name="streams" className="flex-1">
                   <StreamsPanel channel={channel} />
@@ -737,7 +745,7 @@ export function MainScreen() {
         ) : null}
       </div>
 
-      <ControlBar />
+      <ControlBar docked={docked} />
       <CoreErrorNotice />
       {presenceChannel && presenceChannel.kind === "voice" ? (
         <StreamStartDialog

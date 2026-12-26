@@ -112,6 +112,7 @@ export function normalizeAppearance(
 ): AppearanceSettings {
   const source = value ?? {};
   return {
+    ...(source.experimental === true ? { experimental: true } : {}),
     preset: isOneOf(source.preset, APPEARANCE_PRESETS)
       ? source.preset
       : presetForTheme(theme),

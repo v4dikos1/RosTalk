@@ -1,0 +1,92 @@
+/* On Air uses the current preset and accent. The default palette is dusk. */
+:root[data-experimental="true"] {
+  --air-base: #152435;
+  --air-edge: color-mix(in srgb, var(--accent) 22%, var(--surface));
+}
+:root[data-experimental="true"][data-preset="rostalk"] {
+  --chrome: #0b141d;
+  --surface: #111e2b;
+  --background: #142230;
+  --surface-raised: #1d3040;
+  --surface-active: #263d4b;
+  --surface-hover: #203442;
+  --foreground: #f2f3ed;
+  --muted-foreground: #bdcad2;
+  --faint-foreground: #95a9b9;
+  --border: #2a3e4e;
+  --border-strong: #667f92;
+}
+:root[data-experimental="true"][data-preset="rostalk"][data-accent="auto"] {
+  --accent: #83dfc5;
+  --accent-strong: #a7f6da;
+  --accent-foreground: #0d2427;
+}
+:root[data-experimental="true"] .sheet-row { gap: 0; padding: 0; border-block: 1px solid var(--border); }
+:root[data-experimental="true"] .sheet-row > .sheet { border: 0; border-radius: 0; box-shadow: none; }
+:root[data-experimental="true"] .sheet-row > .sheet-side { border-right: 1px solid var(--border); }
+:root[data-experimental="true"] [data-testid="members-pane"] { border-left: 1px solid var(--border); }
+:root[data-experimental="true"] .sheet-main > header { min-height: 68px; padding-inline: 22px; }
+:root[data-experimental="true"] .sheet-main > header h2 { font-size: 20px; font-weight: 600; letter-spacing: -.035em; }
+:root[data-experimental="true"] .sheet-side > header { height: 68px; padding-inline: 17px; }
+:root[data-experimental="true"] [data-channel-id][aria-selected="true"] {
+  border-radius: 3px 11px 11px 3px;
+  color: var(--accent);
+  background: var(--air-edge);
+  box-shadow: inset 3px 0 var(--accent);
+}
+:root[data-experimental="true"] [data-channel-id][data-kind="category"] {
+  text-transform: uppercase; font-size: 10px; letter-spacing: .12em; font-weight: 600;
+}
+:root[data-experimental="true"] [data-testid="message-composer"] > div:last-child {
+  border-radius: 18px;
+  border-color: var(--border);
+  padding: 9px;
+}
+:root[data-experimental="true"] [data-testid="message-composer"] > div:focus-within { border-color: var(--accent); }
+:root[data-experimental="true"] [data-testid="message-author"] { font-size: 14px; font-weight: 600; }
+:root[data-experimental="true"] [data-testid="message-body"] { line-height: 1.6; }
+:root[data-experimental="true"] [data-testid="control-bar"] { background: var(--chrome); }
+:root[data-experimental="true"] .sheet-side > footer { border: none; padding: 12px; }
+:root[data-experimental="true"] [data-testid="voice-controls"] { background: var(--surface-raised); border-radius: 15px; }
+.air-band {
+  isolation: isolate; position: relative; flex: none; overflow: hidden;
+  padding: 18px 22px 12px; background: var(--air-base); color: #fcf4e5;
+  border-bottom: 1px solid var(--border);
+}
+.air-ridge { position: absolute; z-index: -1; right: 0; top: 0; width: auto; height: 100%; pointer-events: none; }
+.air-scale {
+  display: flex; align-items: center; gap: 9px; width: min(62%, 490px);
+  font-size: 11px; font-weight: 600; letter-spacing: .16em; color: #ffdaa9; text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.air-scale span {
+  flex: 1; height: 10px;
+  background: repeating-linear-gradient(to right, #ecc99899 0 1px, transparent 1px 30px),
+              repeating-linear-gradient(to right, #ecc99877 0 1px, transparent 1px 6px) left center/100% 4px no-repeat;
+}
+.air-people { display: flex; gap: 7px; overflow-x: auto; padding: 15px 0 6px; scrollbar-width: thin; }
+.air-person {
+  flex: none; min-width: 94px; max-width: 170px; display: grid; grid-template-columns: auto 1fr auto;
+  grid-template-rows: 20px 8px; align-items: center; column-gap: 7px; padding: 10px;
+  background: #0d1c2ce0; border-radius: 10px; border: 1px solid #b0ced42b; font-size: 13px; text-align: left;
+  transition: transform 120ms ease-out;
+}
+.air-person > :first-child { grid-row: span 2; }
+.air-person > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+.air-person > svg { color: #ffb294; }
+.air-person[data-speaking="true"] { border-color: #83dfc579; color: #a4f2d6; }
+.air-person:hover { transform: translateY(-2px); background: #263e51; }
+.air-meter {
+  grid-column: 2 / 4; height: 4px; background: #7894ab50;
+  mask: repeating-linear-gradient(to right, black 0 3px, transparent 3px 5px);
+}
+.air-meter i { display: block; height: 100%; background: #8cf1cc; transform-origin: left; transition: transform 100ms linear; }
+@media (max-height: 660px) {
+  .air-band { padding-block: 5px; }
+  .air-scale { display: none; }
+  .air-people { padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .air-person, .air-meter i { transition: none; }
+  .air-person:hover { transform: none; }
+}

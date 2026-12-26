@@ -15,16 +15,18 @@ func (s *Service) SaveLayout(ctx context.Context, user int64, layout Layout) (St
 	if layout.Decor != nil && (*layout.Decor < 0 || *layout.Decor > allDecor) {
 		return State{}, ErrInvalidLayout
 	}
-	if s.maxPlacements > 0 && int64(len(layout.Placements)) > s.maxPlacements {
-		return State{}, ErrInvalidLayout
-	}
+
 	top := false
 	items, err := s.ListCatalog(ctx)
 	if err != nil {
 		return State{}, err
 	}
+	known := make(map[string]bool, len(items))
+	for _, item := range items {
+		known[item.ID] = true
+	}
 	for _, p := range layout.Placements {
-		if !slices.ContainsFunc(items, func(item CatalogItem) bool { return item.ID == p.ItemID }) {
+		if !known[p.ItemID] {
 			return State{}, ErrInvalidRequest
 		}
 		if !fitsCrown(p) {

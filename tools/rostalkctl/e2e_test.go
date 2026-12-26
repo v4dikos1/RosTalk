@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/pem"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,68 +27,15 @@ func TestEndToEndServerPrintsLinkAndAcceptsClient(t *testing.T) {
 		t.Skip("skipping the end-to-end server build in -short mode")
 	}
 
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("repo root: %v", err)
-	}
-	serverDir := filepath.Join(repoRoot, "server")
-	if _, err := os.Stat(filepath.Join(serverDir, "cmd", "rostalk-server")); err != nil {
-		t.Fatalf("server sources not found: %v", err)
-	}
-
-	binary := filepath.Join(t.TempDir(), "rostalk-server")
-	build := exec.Command("go", "build", "-trimpath", "-o", binary, "./cmd/rostalk-server")
-	build.Dir = serverDir
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build rostalk-server: %v\n%s", err, output)
-	}
-
+	binary := buildServer(t)
 	dataDir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, binary,
-		"run",
-		"--data="+dataDir,
-		"--listen=127.0.0.1:0",
-		"--public-host=127.0.0.1",
-	)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
-
-	linkCh := make(chan string, 1)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "rostalk://join?") {
-				select {
-				case linkCh <- line:
-				default:
-				}
-			}
-		}
-	}()
-
-	var linkLine string
-	select {
-	case linkLine = <-linkCh:
-	case <-time.After(30 * time.Second):
-		t.Fatalf("server printed no invite link; stderr:\n%s", stderr.String())
-	}
-
+	ports := freePorts(t)
+	ports.listen = 0
+	server := startServer(t, binary, dataDir, ports)
+	linkLine := server.link
 	link, err := client.ParseLink(linkLine)
 	if err != nil {
 		t.Fatalf("parse printed link %q: %v", linkLine, err)
@@ -125,7 +69,8 @@ func TestEndToEndServerPrintsLinkAndAcceptsClient(t *testing.T) {
 		Timeout:       20 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("connect: %v\nserver stderr:\n%s", err, stderr.String())
+		server.stop()
+		t.Fatalf("connect: %v\nserver stderr:\n%s", err, server.stderr.String())
 	}
 	defer func() { _ = session.Close() }()
 

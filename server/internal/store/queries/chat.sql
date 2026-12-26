@@ -251,3 +251,16 @@ DELETE FROM attachments WHERE id = ?;
 -- name: DeleteMentions :exec
 DELETE FROM message_mentions WHERE message_id = ?;
 
+
+-- name: PageMentions :many
+SELECT message_id, user_id FROM message_mentions WHERE message_id IN (sqlc.slice(ids)) ORDER BY message_id, user_id;
+
+-- name: PageAttachments :many
+SELECT * FROM attachments WHERE message_id IN (sqlc.slice(ids)) ORDER BY message_id, id;
+
+-- name: PageReactions :many
+SELECT message_id, emoji, user_id FROM message_reactions WHERE message_id IN (sqlc.slice(ids)) ORDER BY message_id, seq;
+
+-- name: PageReplies :many
+SELECT m.id, u.nickname, CAST(substr(m.body, 1, 160) AS TEXT) AS excerpt
+FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id IN (sqlc.slice(ids));

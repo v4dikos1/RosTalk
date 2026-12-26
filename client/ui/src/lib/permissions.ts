@@ -77,8 +77,7 @@ export type AdminTabId =
   | "tokens"
   | "gif"
   | "soundCloud"
-  | "newYear"
-  | "musicCookies";
+  | "newYear";
 
 /**
  * Which administration tabs a permission set may see. This is the same rule the
@@ -118,7 +117,6 @@ export function adminTabIds(permissions: readonly string[] | null | undefined): 
     out.push("gif");
     out.push("soundCloud");
     out.push("newYear");
-    out.push("musicCookies");
   }
   return out;
 }

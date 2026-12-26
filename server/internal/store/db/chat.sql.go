@@ -1136,6 +1136,179 @@ func (q *Queries) MaxDMMessageID(ctx context.Context, arg MaxDMMessageIDParams) 
 	return column_1, err
 }
 
+const pageAttachments = `-- name: PageAttachments :many
+SELECT id, message_id, uploader_id, file_name, stored_name, content_type, size_bytes, width, height, created_at, sha256 FROM attachments WHERE message_id IN (/*SLICE:ids*/?) ORDER BY message_id, id
+`
+
+func (q *Queries) PageAttachments(ctx context.Context, ids []sql.NullInt64) ([]Attachment, error) {
+	query := pageAttachments
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.UploaderID,
+			&i.FileName,
+			&i.StoredName,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.Width,
+			&i.Height,
+			&i.CreatedAt,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageMentions = `-- name: PageMentions :many
+SELECT message_id, user_id FROM message_mentions WHERE message_id IN (/*SLICE:ids*/?) ORDER BY message_id, user_id
+`
+
+func (q *Queries) PageMentions(ctx context.Context, ids []int64) ([]MessageMention, error) {
+	query := pageMentions
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MessageMention{}
+	for rows.Next() {
+		var i MessageMention
+		if err := rows.Scan(&i.MessageID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageReactions = `-- name: PageReactions :many
+SELECT message_id, emoji, user_id FROM message_reactions WHERE message_id IN (/*SLICE:ids*/?) ORDER BY message_id, seq
+`
+
+type PageReactionsRow struct {
+	MessageID int64
+	Emoji     string
+	UserID    int64
+}
+
+func (q *Queries) PageReactions(ctx context.Context, ids []int64) ([]PageReactionsRow, error) {
+	query := pageReactions
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PageReactionsRow{}
+	for rows.Next() {
+		var i PageReactionsRow
+		if err := rows.Scan(&i.MessageID, &i.Emoji, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageReplies = `-- name: PageReplies :many
+SELECT m.id, u.nickname, CAST(substr(m.body, 1, 160) AS TEXT) AS excerpt
+FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id IN (/*SLICE:ids*/?)
+`
+
+type PageRepliesRow struct {
+	ID       int64
+	Nickname string
+	Excerpt  string
+}
+
+func (q *Queries) PageReplies(ctx context.Context, ids []int64) ([]PageRepliesRow, error) {
+	query := pageReplies
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PageRepliesRow{}
+	for rows.Next() {
+		var i PageRepliesRow
+		if err := rows.Scan(&i.ID, &i.Nickname, &i.Excerpt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sumAttachmentBytes = `-- name: SumAttachmentBytes :one
 SELECT CAST(coalesce(sum(size_bytes), 0) AS INTEGER) FROM attachments
 `

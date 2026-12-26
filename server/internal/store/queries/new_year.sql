@@ -108,3 +108,27 @@ ON CONFLICT(item_id) DO UPDATE SET
     weight = excluded.weight,
     image = COALESCE(excluded.image, ny_catalog.image),
     image_hash = CASE WHEN excluded.image_hash = '' THEN ny_catalog.image_hash ELSE excluded.image_hash END;
+
+-- name: GetNYTrade :one
+SELECT * FROM ny_trades WHERE season = ? AND id = ?;
+
+-- name: ListNYTrades :many
+SELECT * FROM ny_trades WHERE season = ? AND (sender = sqlc.arg(actor) OR recipient = sqlc.arg(actor))
+AND status = 'pending' ORDER BY created_ms DESC;
+
+-- name: OfferNYTrade :execrows
+INSERT INTO ny_trades (id,season,sender,recipient,offered,wanted,created_ms)
+VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING;
+
+-- name: ResolveNYTrade :execrows
+UPDATE ny_trades SET status = ? WHERE season = ? AND id = ? AND status = 'pending';
+
+-- name: NYFreeCopies :one
+SELECT i.qty - (SELECT count(*) FROM ny_layout l WHERE l.season=i.season AND l.user_id=i.user_id AND l.item=i.item) AS free
+FROM ny_inventory i WHERE i.season=? AND i.user_id=? AND i.item=?;
+
+-- name: DeleteNYLastCopy :execrows
+DELETE FROM ny_inventory WHERE season=? AND user_id=? AND item=? AND qty=1;
+
+-- name: DecrementNYCopies :execrows
+UPDATE ny_inventory SET qty=qty-1 WHERE season=? AND user_id=? AND item=? AND qty>1;

@@ -173,6 +173,8 @@ pub const FONT_SCALES: [u16; 3] = [100, 112, 125];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
+    #[serde(default)]
+    pub experimental: bool,
     // `deserialize_with` keeps an unknown preset from resetting the file, and
     // specta still exports the plain enum it deserializes to.
     #[serde(default, deserialize_with = "deserialize_preset")]
@@ -198,6 +200,7 @@ const fn default_font_scale() -> u16 {
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
+            experimental: false,
             preset: AppearancePreset::RosTalk,
             accent: AppearanceAccent::Auto,
             density: AppearanceDensity::Comfortable,

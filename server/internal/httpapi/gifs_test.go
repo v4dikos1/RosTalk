@@ -28,7 +28,6 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/control"
 	"github.com/v4dikos1/RosTalk/server/internal/gifs"
 	"github.com/v4dikos1/RosTalk/server/internal/media/mediafake"
-	"github.com/v4dikos1/RosTalk/server/internal/musiccookies"
 	"github.com/v4dikos1/RosTalk/server/internal/roles"
 	"github.com/v4dikos1/RosTalk/server/internal/sessionauth"
 	"github.com/v4dikos1/RosTalk/server/internal/state"
@@ -217,7 +216,6 @@ type gifFixture struct {
 	sessions      *sessionauth.Registry
 	service       *gifs.Service
 	provider      *gifProvider
-	musicCookies  *musiccookies.Store
 	dataDir       string
 	logs          *syncBuffer
 	adminID       int64
@@ -326,20 +324,14 @@ func newGifFixtureWith(t *testing.T, opts gifFixtureOptions) *gifFixture {
 		t.Fatalf("new control plane: %v", err)
 	}
 	sessions := sessionauth.New(0)
-	musicCookies, err := musiccookies.Open(filepath.Join(dir, "music-cookies.txt"))
-	if err != nil {
-		t.Fatalf("open the music cookie store: %v", err)
-	}
-
 	server, err := New(Config{
-		Plane:        plane,
-		Store:        st,
-		Chat:         chatService,
-		Avatars:      avatarService,
-		Sessions:     sessions,
-		Logger:       logger,
-		GIFs:         service,
-		MusicCookies: musicCookies,
+		Plane:    plane,
+		Store:    st,
+		Chat:     chatService,
+		Avatars:  avatarService,
+		Sessions: sessions,
+		Logger:   logger,
+		GIFs:     service,
 	})
 	if err != nil {
 		t.Fatalf("new httpapi: %v", err)
@@ -386,7 +378,6 @@ func newGifFixtureWith(t *testing.T, opts gifFixtureOptions) *gifFixture {
 		sessions:      sessions,
 		service:       service,
 		provider:      provider,
-		musicCookies:  musicCookies,
 		dataDir:       dir,
 		logs:          logs,
 		adminID:       admin.ID,

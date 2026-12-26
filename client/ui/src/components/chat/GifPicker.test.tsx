@@ -59,10 +59,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function gifBlob(): Response {
   return new Response(
-    new Blob([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])], {
-      type: "image/gif",
-    }),
-    { status: 200 },
+    new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]),
+    { status: 200, headers: { "Content-Type": "image/gif" } },
   );
 }
 
@@ -363,7 +361,7 @@ describe("GifPicker", () => {
       ),
     );
     release(
-      new Response(new Blob([new Uint8Array([1])], { type: "image/gif" }), {
+      new Response(new Uint8Array([1]), {
         status: 404,
       }),
     );

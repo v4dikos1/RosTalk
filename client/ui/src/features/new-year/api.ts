@@ -30,7 +30,14 @@ export interface HistoryEntry {
   at: string;
 }
 
+export interface Trade { id: string; peer: number; offered: string; wanted: string; incoming: boolean }
+export type TradeRequest = { id: string; peer: number } & (
+  | { action: "offer"; offered: string; wanted: string }
+  | { action: "accept" | "close" }
+);
+
 export interface GameState {
+  trades?: Trade[] | undefined;
   season: string;
   phase: Phase;
   zone: string;
@@ -82,7 +89,7 @@ export const SPIN_COST = 6;
 export const MAX_PLACEMENTS = 20;
 export const SEASON_DAYS = 31;
 /** The client never reads more than this from a game route. */
-export const MAX_RESPONSE_BYTES = 32 * 1024;
+export const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 export function itemName(itemId: string, locale: ArtLocale): string {
   const scene = SCENE_REWARDS.find((entry) => entry.id === itemId);
@@ -110,7 +117,7 @@ export class GameApiError extends Error {
 const KNOWN_CODES = new Set([
   "unauthenticated", "permission_denied", "not_found", "event_closed", "not_enrolled",
   "already_claimed", "insufficient_flakes", "day_changed",
-  "invalid_request", "invalid_layout", "not_owned", "background_locked", "layout_conflict",
+  "trade_conflict", "invalid_request", "invalid_layout", "not_owned", "background_locked", "layout_conflict",
   "rate_limited", "file_too_large", "unsupported_media_type", "internal", "invalid_response",
 ]);
 
@@ -184,6 +191,10 @@ export function parseState(value: unknown): GameState {
     nextDayAt: str(o.nextDayAt),
     enrolled: bool(o.enrolled),
     flakes: int(o.flakes),
+    trades: o.trades === undefined ? undefined : arr(o.trades).map((value) => {
+      const trade = obj(value);
+      return { id: str(trade.id), peer: int(trade.peer), offered: str(trade.offered), wanted: str(trade.wanted), incoming: bool(trade.incoming) };
+    }),
     claims: arr(o.claims).map((claim) => ({ day: str(obj(claim).day), itemId: str(obj(claim).itemId) })),
     inventory: arr(o.inventory).map((entry) => ({ itemId: str(obj(entry).itemId), qty: int(obj(entry).qty) })),
     layout: {
@@ -255,6 +266,7 @@ function isAbort(error: unknown): boolean {
 }
 
 export interface GameApi {
+  trade?(request: TradeRequest, signal?: AbortSignal): Promise<GameState>;
   me(signal?: AbortSignal): Promise<GameState>;
   enroll(signal?: AbortSignal): Promise<GameState>;
   claim(day: string, signal?: AbortSignal): Promise<{ itemId: string; state: GameState }>;
@@ -307,6 +319,7 @@ export function createGameApi(proxy: ChatProxyView): GameApi {
   }
   const day = (value: string) => ({ day: value });
   return {
+    trade: (body, signal) => call("POST", "/me/trades", body, parseState, signal),
     me: (signal) => call("GET", "/me", undefined, parseState, signal),
     enroll: (signal) => call("PUT", "/me/enrollment", {}, parseState, signal),
     claim: (value, signal) => call("POST", "/me/claim", day(value), (json) => ({ itemId: str(obj(json).itemId), state: parseState(obj(json).state) }), signal),

@@ -328,6 +328,7 @@ var allTrackSources = []livekit.TrackSource{
 	livekit.TrackSource_MICROPHONE,
 	livekit.TrackSource_SCREEN_SHARE,
 	livekit.TrackSource_SCREEN_SHARE_AUDIO,
+	livekit.TrackSource_CAMERA,
 }
 
 // permissionWithSource returns a copy of the current permission with one
@@ -518,6 +519,8 @@ func trackSources(sources []Source) []livekit.TrackSource {
 		switch source {
 		case SourceMicrophone:
 			out = append(out, livekit.TrackSource_MICROPHONE)
+		case SourceCamera:
+			out = append(out, livekit.TrackSource_CAMERA)
 		case SourceScreenShare:
 			out = append(out, livekit.TrackSource_SCREEN_SHARE)
 		case SourceScreenShareAudio:
@@ -531,6 +534,8 @@ func trackSourceName(source livekit.TrackSource) string {
 	switch source {
 	case livekit.TrackSource_MICROPHONE:
 		return string(SourceMicrophone)
+	case livekit.TrackSource_CAMERA:
+		return string(SourceCamera)
 	case livekit.TrackSource_SCREEN_SHARE:
 		return string(SourceScreenShare)
 	case livekit.TrackSource_SCREEN_SHARE_AUDIO:

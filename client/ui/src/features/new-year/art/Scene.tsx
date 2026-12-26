@@ -156,7 +156,7 @@ export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = 
       <img className="ny-backdrop" src={backgroundImage} alt="" draggable={false} />
       <GroundDecor decor={decor} />
       <div className="ny-tree">
-        <div className="ny-tree-box">
+        <div className="ny-tree-box" data-dense={placements.length > 64 || undefined}>
           <div className="ny-tree-shadow" aria-hidden="true" />
           <img className="ny-tree-image" src={treeImage} alt="" draggable={false} />
           <div className="ny-tree-snowbank" aria-hidden="true" />
@@ -175,7 +175,7 @@ export function Scene({ background, placements, decor = DEFAULT_DECOR, locale = 
                 : <div key={index} className="ny-placement" data-topper={topper || undefined} data-rarity={rarity} style={style}>{ornament}</div>;
             })}
           </div>
-          {placements.length > 0 && <img
+          {placements.length > 0 && placements.length <= 64 && <img
             className="ny-foreground-needles"
             src={treeImage}
             style={{ maskImage: placements.map(foliageMask).join(", ") }}

@@ -96,7 +96,7 @@ function DirectMessageList({
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const state = useCoreStore((core) => core.state);
   const selectedChannelId = useAppStore((app) => app.selectedChannelId);
@@ -195,9 +195,9 @@ export function Sidebar() {
         </div>
       </ScrollArea>
 
-      <footer className="shrink-0 border-t border-border px-2 py-2">
+      {!docked && <footer className="shrink-0 border-t border-border px-2 py-2">
         <VoiceControls />
-      </footer>
+      </footer>}
 
       <UserContextMenu />
     </aside>

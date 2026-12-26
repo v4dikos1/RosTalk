@@ -10,6 +10,7 @@ import { createGameApi, errorKey, MAX_PLACEMENTS, type GameState, type GameTarge
 import { Calendar, formatDay, formatMoment, HISTORY_KINDS } from "./Calendar";
 import { Collection } from "./Collection";
 import { Roulette } from "./Roulette";
+import { Exchange } from "./Exchange";
 import { TreeEditor } from "./TreeEditor";
 import { TreeViewer } from "./TreeViewer";
 import { GAME_NS } from "./locales/game";
@@ -26,7 +27,7 @@ export interface GameRootProps {
   onClose: () => void;
 }
 
-type CardId = "calendar" | "collection" | "reel";
+type CardId = "trade" | "calendar" | "collection" | "reel";
 
 function Skeleton() {
   return <div className="ny-skeleton" aria-hidden="true"><span /><span /><span /></div>;
@@ -48,7 +49,7 @@ function FlakeJournal({ state, locale }: { state: GameState; locale: ArtLocale }
   </section>;
 }
 
-function Game({ store, target, locale }: { store: GameStore; target: GameTarget; locale: ArtLocale }) {
+function Game({ store, target, locale, selfId }: { selfId: number; store: GameStore; target: GameTarget; locale: ArtLocale }) {
   const { t } = useTranslation(GAME_NS);
   const s = useStore(store);
   const [card, setCard] = useState<CardId>("calendar");
@@ -142,11 +143,16 @@ function Game({ store, target, locale }: { store: GameStore; target: GameTarget;
                 error={s.error?.op === "layout" ? errorText : ""} locale={locale}
                 onDraft={s.setDraft} onSave={() => void s.saveLayout()} onReload={s.reloadLayout} onReapply={s.reapplyDraft} />
               <div className="ny-sidebar">
-                <nav className="ny-panel-nav" aria-label={t("collection.views")}>
+                <nav className="ny-panel-nav" data-trades={s.state.trades && s.state.phase === "active" || undefined} aria-label={t("collection.views")}>
                   <Button variant="secondary" size="sm" aria-pressed={card === "calendar"} onClick={() => setCard("calendar")}><CalendarDays size={16} aria-hidden="true" />{t("calendar.title")}</Button>
                   <Button variant="secondary" size="sm" aria-pressed={card === "collection"} onClick={() => setCard("collection")}><Layers size={16} aria-hidden="true" />{t("collection.title")}</Button>
+                  {s.state.trades && s.state.phase === "active" && <Button className="ny-exchange-tab" variant="secondary" size="sm" aria-pressed={card === "trade"} onClick={() => { setCard("trade"); reload(); }}>
+                    {t("trade.title")} · {s.state.trades.filter((offer) => offer.incoming).length}
+                  </Button>}
                 </nav>
-                {card === "reel"
+                {card === "trade" && s.state.trades && s.state.phase === "active"
+                  ? <Exchange selfId={selfId} state={s.state} locale={locale} store={s} />
+                  : card === "reel"
                   ? <aside className="ny-card ny-card-reel" aria-labelledby="ny-flakes-title">
                     <div className="ny-flakes-head">
                       <header className="ny-card-h">
@@ -210,7 +216,7 @@ export default function GameRoot({ proxy, serverId, selfId, target, onClose }: G
         }
       }}>
       <PlayerCatalog key={serverId} proxy={proxy} ready={catalogReady}>
-        <Game store={store} target={target} locale={locale} />
+        <Game selfId={selfId} store={store} target={target} locale={locale} />
       </PlayerCatalog>
     </DialogContent>
   </Dialog>;

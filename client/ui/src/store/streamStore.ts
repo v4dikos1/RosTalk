@@ -59,6 +59,7 @@ export const streamEngine = new StreamEngine({
 });
 
 interface StreamMirror extends StreamEngineSnapshot {
+  camera: () => Promise<void>;
   start: (options: {
     preset: StreamPresetName;
     includeAudio: boolean;
@@ -84,6 +85,7 @@ const initial = streamEngine.getSnapshot();
 
 export const useStreamStore = create<StreamMirror>()(() => ({
   ...initial,
+  camera: () => streamEngine.startCamera(),
   start: async (options) => {
     await streamEngine.startLocal(options);
   },

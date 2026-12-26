@@ -29,7 +29,6 @@ import (
 	"github.com/v4dikos1/RosTalk/server/internal/logging"
 	"github.com/v4dikos1/RosTalk/server/internal/media"
 	"github.com/v4dikos1/RosTalk/server/internal/metrics"
-	musicgateway "github.com/v4dikos1/RosTalk/server/internal/music/gateway"
 	"github.com/v4dikos1/RosTalk/server/internal/server"
 	"github.com/v4dikos1/RosTalk/server/internal/store"
 	"github.com/v4dikos1/RosTalk/server/internal/version"
@@ -88,13 +87,10 @@ Every flag has an environment variable equivalent:
   --new-year-disabled    ROSTALK_NEW_YEAR_DISABLED
   --new-year-tz          ROSTALK_NEW_YEAR_TZ
   --new-year-unlimited-placements  ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS
-  --music-gateway-addr   ROSTALK_MUSIC_GATEWAY_ADDR
-  --music-gateway-media-url  ROSTALK_MUSIC_GATEWAY_MEDIA_URL
 
 Secrets are read from the environment only, never from a flag (arguments are
 visible in ps and service managers):
   ROSTALK_GIF_API_KEY    KLIPY API key for the server GIF catalogue
-  ROSTALK_MUSIC_GATEWAY_TOKEN  shared secret of the external music gateway
 `
 
 func main() {
@@ -203,21 +199,12 @@ type runConfig struct {
 	newYearDisabled bool
 	// newYearTZ is the IANA timezone of the event calendar.
 	newYearTZ string
-	// newYearUnlimitedPlacements lifts the tree layout cap.
+	// newYearUnlimitedPlacements accepts the retired flag for upgrade compatibility.
 	newYearUnlimitedPlacements bool
 	// gifAPIKey is ROSTALK_GIF_API_KEY, the server KLIPY key. It has no flag
 	// on purpose: command-line arguments are visible in ps. It is never
 	// logged.
 	gifAPIKey string
-	// musicGatewayAddr is ROSTALK_MUSIC_GATEWAY_ADDR: the loopback address an
-	// external music gateway connects to. Empty disables the source.
-	musicGatewayAddr string
-	// musicGatewayToken is ROSTALK_MUSIC_GATEWAY_TOKEN. Like the GIF key it has
-	// no flag: command-line arguments are visible in ps. It is never logged.
-	musicGatewayToken string
-	// musicGatewayMediaURL is ROSTALK_MUSIC_GATEWAY_MEDIA_URL: the LiveKit URL
-	// the gateway joins; empty derives ws://127.0.0.1:<signal port>.
-	musicGatewayMediaURL string
 }
 
 func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
@@ -263,9 +250,6 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 		logMaxSize:                 int64(envInt("ROSTALK_LOG_MAX_SIZE", int(logging.DefaultMaxSize))),
 		logKeep:                    envInt("ROSTALK_LOG_KEEP", logging.DefaultKeep),
 		gifAPIKey:                  envString("ROSTALK_GIF_API_KEY", ""),
-		musicGatewayAddr:           envString("ROSTALK_MUSIC_GATEWAY_ADDR", ""),
-		musicGatewayToken:          envString("ROSTALK_MUSIC_GATEWAY_TOKEN", ""),
-		musicGatewayMediaURL:       envString("ROSTALK_MUSIC_GATEWAY_MEDIA_URL", ""),
 	}
 
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
@@ -317,11 +301,7 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 	fs.StringVar(&cfg.newYearTZ, "new-year-tz", cfg.newYearTZ,
 		"IANA timezone of the New Year calendar; empty uses TZ, then UTC; fixed per season on first start (ROSTALK_NEW_YEAR_TZ)")
 	fs.BoolVar(&cfg.newYearUnlimitedPlacements, "new-year-unlimited-placements", cfg.newYearUnlimitedPlacements,
-		"lift the tree layout cap: layouts of any size are accepted and state reports maxPlacements 0 (ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS)")
-	fs.StringVar(&cfg.musicGatewayAddr, "music-gateway-addr", cfg.musicGatewayAddr,
-		"loopback address an external music gateway connects to; empty disables the external source (ROSTALK_MUSIC_GATEWAY_ADDR)")
-	fs.StringVar(&cfg.musicGatewayMediaURL, "music-gateway-media-url", cfg.musicGatewayMediaURL,
-		"LiveKit signalling URL handed to the music gateway; empty derives ws://127.0.0.1:<media signal port> (ROSTALK_MUSIC_GATEWAY_MEDIA_URL)")
+		"obsolete, ignored (tree layouts always have unlimited placements)")
 
 	if err := fs.Parse(args); err != nil {
 		return runConfig{}, err
@@ -359,30 +339,6 @@ func parseRunConfig(args []string, stderr io.Writer) (runConfig, error) {
 	case "off", "auto", "upnp", "pmp":
 	default:
 		return runConfig{}, fmt.Errorf("--nat=%q must be off, auto, upnp or pmp", cfg.natMode)
-	}
-	if cfg.musicGatewayAddr == "" {
-		if cfg.musicGatewayToken != "" {
-			return runConfig{}, errors.New("--music-gateway-addr is required with ROSTALK_MUSIC_GATEWAY_TOKEN")
-		}
-	} else {
-		host, _, err := net.SplitHostPort(cfg.musicGatewayAddr)
-		if err != nil {
-			return runConfig{}, fmt.Errorf("invalid --music-gateway-addr %q: %w", cfg.musicGatewayAddr, err)
-		}
-		if host != "localhost" {
-			ip := net.ParseIP(host)
-			if ip == nil || !ip.IsLoopback() {
-				return runConfig{}, fmt.Errorf("--music-gateway-addr %q must be a loopback address", cfg.musicGatewayAddr)
-			}
-		}
-		if len(cfg.musicGatewayToken) < 16 {
-			return runConfig{}, errors.New("ROSTALK_MUSIC_GATEWAY_TOKEN must be at least 16 characters")
-		}
-		if cfg.musicGatewayMediaURL != "" {
-			if err := musicgateway.ValidateMediaURL(cfg.musicGatewayMediaURL); err != nil {
-				return runConfig{}, err
-			}
-		}
 	}
 	if cfg.metricsAddr != "" && cfg.metricsAddr != metrics.Off {
 		if _, _, err := net.SplitHostPort(cfg.metricsAddr); err != nil {
@@ -765,34 +721,30 @@ func runServer(cfg runConfig, stdout, stderr io.Writer) error {
 	}
 
 	app, err := server.New(server.Config{
-		DataDir:                    cfg.dataDir,
-		Listen:                     cfg.listen,
-		AdminSocket:                cfg.adminSocket,
-		Domain:                     cfg.domain,
-		ACMEEmail:                  cfg.acmeEmail,
-		ACMEHTTPAddr:               cfg.acmeHTTPAddr,
-		ACMETLSAddr:                cfg.acmeTLSAddr,
-		ACMEDirectoryURL:           envString("ROSTALK_ACME_DIRECTORY", ""),
-		PublicHost:                 cfg.publicHost,
-		AdvertiseIP:                cfg.advertiseIP,
-		EnableLoopbackCandidate:    cfg.enableLoopbackCandidate,
-		LoginMode:                  cfg.loginMode,
-		ServerPassword:             cfg.serverPassword,
-		MediaSignalPort:            cfg.mediaSignalPort,
-		MediaUDPPort:               cfg.mediaUDPPort,
-		MediaTCPPort:               cfg.mediaTCPPort,
-		DisableMediaBatchIO:        !cfg.mediaBatchIO,
-		NATMode:                    cfg.natMode,
-		MetricsAddr:                cfg.metricsAddr,
-		Version:                    version.String(),
-		Logger:                     logger,
-		NewYearDisabled:            cfg.newYearDisabled,
-		NewYearTZ:                  cfg.newYearTZ,
-		NewYearUnlimitedPlacements: cfg.newYearUnlimitedPlacements,
-		GIFAPIKey:                  cfg.gifAPIKey,
-		MusicGatewayAddress:        cfg.musicGatewayAddr,
-		MusicGatewayToken:          cfg.musicGatewayToken,
-		MusicGatewayMediaURL:       cfg.musicGatewayMediaURL,
+		DataDir:                 cfg.dataDir,
+		Listen:                  cfg.listen,
+		AdminSocket:             cfg.adminSocket,
+		Domain:                  cfg.domain,
+		ACMEEmail:               cfg.acmeEmail,
+		ACMEHTTPAddr:            cfg.acmeHTTPAddr,
+		ACMETLSAddr:             cfg.acmeTLSAddr,
+		ACMEDirectoryURL:        envString("ROSTALK_ACME_DIRECTORY", ""),
+		PublicHost:              cfg.publicHost,
+		AdvertiseIP:             cfg.advertiseIP,
+		EnableLoopbackCandidate: cfg.enableLoopbackCandidate,
+		LoginMode:               cfg.loginMode,
+		ServerPassword:          cfg.serverPassword,
+		MediaSignalPort:         cfg.mediaSignalPort,
+		MediaUDPPort:            cfg.mediaUDPPort,
+		MediaTCPPort:            cfg.mediaTCPPort,
+		DisableMediaBatchIO:     !cfg.mediaBatchIO,
+		NATMode:                 cfg.natMode,
+		MetricsAddr:             cfg.metricsAddr,
+		Version:                 version.String(),
+		Logger:                  logger,
+		NewYearDisabled:         cfg.newYearDisabled,
+		NewYearTZ:               cfg.newYearTZ,
+		GIFAPIKey:               cfg.gifAPIKey,
 	})
 	if err != nil {
 		return err

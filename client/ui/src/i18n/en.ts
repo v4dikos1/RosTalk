@@ -823,7 +823,6 @@ export const en: typeof ru = {
       gif: "GIF",
       soundCloud: "SoundCloud",
       newYear: "New Year tree",
-      musicCookies: "External music",
     },
     soundCloud: {
       title: "Track search",
@@ -1084,28 +1083,6 @@ export const en: typeof ru = {
           "The environment variable sets the key. Change it and restart the server.",
       },
     },
-    musicCookies: {
-      title: "External music",
-      hint: "A cookies.txt file from the account of an external music source. Uploaded once and kept on the server.",
-      configured: "Cookies are uploaded: the source plays as this account for every participant.",
-      empty: "No cookies uploaded. The source may refuse requests without a sign-in.",
-      file: "cookies.txt file",
-      fileHint: "Netscape format. At most 512 KB.",
-      choose: "Choose a file",
-      save: "Save",
-      delete: "Remove cookies",
-      confirm: "Remove the cookies?",
-      help:
-        "Sign in to a dedicated account of the source, export cookies.txt and upload it here. The file is account access: it stays on the server, is never shown after saving and goes only to the local music gateway. Participants do not need their own accounts.",
-      errors: {
-        invalid: "Use a Netscape cookies.txt file.",
-        tooLarge: "The file is larger than 512 KB.",
-        forbidden: "Requires the “Manage server” permission.",
-        unsupported: "This server does not support cookie uploads.",
-        network: "The server did not answer.",
-        unavailable: "Could not read the cookie settings.",
-      },
-    },
   },
   errors: {
     panel: {
@@ -1293,9 +1270,15 @@ export const en: typeof ru = {
     started: "{{count}} min",
     local: "Mock without video",
     tab: "Streams ({{count}})",
-    start: "Screen",
+    start: "Video",
     stop: "Stop the stream",
-    startTitle: "Show screen",
+    camera: "Turn on camera",
+    cameraHint: "Channel members can watch. Audio stays in voice chat.",
+    cameraError: "Camera unavailable. Check camera access and the server version.",
+    stopCamera: "Turn off camera",
+    shareScreen: "Share screen",
+    air: "On air",
+    startTitle: "Screen or camera",
     nativeMode: "Native capture (experimental)",
     nativeHint:
       "Windows capture without the WebView2 badge. Watching other streams pauses while you share in this mode.",
@@ -1392,9 +1375,9 @@ export const en: typeof ru = {
       startFromMessage: "Play in channel",
     },
     dialog: {
-      hint: "Paste a track link. SoundCloud plays in each listener's own player; an external link is played by the server inside the voice channel.",
+      hint: "Paste a track link. Everyone hears it in their own player; the sound does not travel through the voice channel.",
       linkLabel: "Track link",
-      placeholder: "SoundCloud track link or an external address",
+      placeholder: "SoundCloud track link",
     },
     error: {
       shortLink:
@@ -1438,15 +1421,6 @@ export const en: typeof ru = {
     startedBy: "Started by {{name}}",
     startedByUnknown: "a participant",
     widgetTitle: "Music player",
-    pause: "Pause",
-    resume: "Resume",
-    seek: "Seek",
-    external: {
-      untitled: "Untitled",
-      unknownAuthor: "Unknown author",
-      loading: "Loading the track on the server",
-      serverPlayback: "The track plays through the server: everyone in the channel hears it.",
-    },
   },
   controls: {
     mic: "Microphone",
@@ -1470,7 +1444,7 @@ export const en: typeof ru = {
     pttUnavailable: "Push-to-talk unavailable",
     screen: "Screen",
     screenOn: "Stop showing the screen",
-    screenOff: "Show screen",
+    screenOff: "Share screen or turn on camera",
     soundSettings: "Sound settings",
     settings: "Settings",
     connected: "Voice channel",
@@ -1541,6 +1515,8 @@ export const en: typeof ru = {
       saved: "Nickname saved",
     },
     appearance: {
+      experimental: "Experimental design",
+      experimentalHint: "On Air changes the room, channels and chat. Choose your colours below.",
       preset: "Preset",
       accent: "Accent",
       accentHint: "Every option passes AA contrast",

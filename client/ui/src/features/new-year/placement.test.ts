@@ -20,13 +20,13 @@ it("offers the top to only the first star", () => {
   expect(isWithinCrown(copy.x, copy.y)).toBe(true);
 });
 
-it("keeps offering a spot after the fixed seats run out", () => {
+it("suggests distinct positions on a crowded tree", () => {
   const placements: Placement[] = [];
-  for (let i = 0; i < 42; i++) {
-    placements.push({ itemId: "ball-red", ...openPlacement(placements), scale: 100, rotation: 0 });
+  for (let i = 0; i < 125; i++) {
+    placements.push({ itemId: "ball-red", ...openPlacement(placements, "ball-red"), scale: 100, rotation: 0 });
   }
   const extra = openPlacement(placements, "ball-red");
-  expect(extra).toBeDefined();
+  expect(new Set([...placements, extra].map((p) => [p.x, p.y].join(","))).size).toBe(126);
   expect(isWithinCrown(extra.x, extra.y)).toBe(true);
 });
 it("accepts only integer server rotation bounds", () => {

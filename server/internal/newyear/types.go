@@ -6,8 +6,6 @@ const (
 	SpinCost     = 6
 	defaultDecor = 1
 	allDecor     = 15
-	// defaultMaxPlacements caps saved layouts unless the server lifts it.
-	defaultMaxPlacements = 20
 )
 
 type Phase string
@@ -24,6 +22,7 @@ type RuleError string
 func (e RuleError) Error() string { return string(e) }
 
 const (
+	ErrTradeConflict      RuleError = "trade_conflict"
 	ErrClosed             RuleError = "event_closed"
 	ErrNotEnrolled        RuleError = "not_enrolled"
 	ErrDayChanged         RuleError = "day_changed"
@@ -44,6 +43,7 @@ type Support struct {
 }
 
 type State struct {
+	Trades              []Trade  `json:"trades"`
 	Season              string   `json:"season"`
 	Phase               Phase    `json:"phase"`
 	Zone                string   `json:"zone"`

@@ -196,7 +196,7 @@ components:
           items: { $ref: '#/components/schemas/NewYearPlacement' }
     NewYearState:
       type: object
-      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, wideCrown, maxPlacements, history]
+      required: [season, phase, zone, day, nextDayAt, enrolled, water, flakes, claims, wateredDays, growthDays, inventory, layout, unlockedBackgrounds, unlockedDecor, wideCrown, maxPlacements, trades, history]
       example:
         season: '2026-12'
         phase: active
@@ -214,7 +214,8 @@ components:
         layout: { version: 0, background: dusk, placements: [], decor: 1 }
         unlockedDecor: 1
         unlockedBackgrounds: [dusk, aurora]
-        maxPlacements: 20
+        maxPlacements: 0
+        trades: []
         history: [{ kind: voice, delta: 2, at: '2026-12-01T12:05:00Z' }]
       properties:
         season: { type: string }
@@ -254,7 +255,18 @@ components:
           type: array
           items: { type: string, enum: [dusk, aurora] }
         unlockedDecor: { type: integer, minimum: 0, maximum: 15, description: Available scene decoration bits. Availability of this field enables decor case draws. }
-        maxPlacements: { type: integer, minimum: 0, description: "Placement cap enforced on layout writes; 0 means the server lifted it (ROSTALK_NEW_YEAR_UNLIMITED_PLACEMENTS)." }
+        maxPlacements: { type: integer, minimum: 0, description: "Zero means no count limit." }
+        trades:
+          type: array
+          items:
+            type: object
+            required: [id, peer, incoming, offered, wanted]
+            properties:
+              id: { type: string, format: uuid }
+              peer: { type: integer }
+              incoming: { type: boolean }
+              offered: { type: string }
+              wanted: { type: string }
         history:
           type: array
           maxItems: 20
@@ -431,7 +443,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NewYearTooLarge:
-      description: The body exceeds 256 bytes (4096 for the layout), `file_too_large`.
+      description: The body exceeds 256 bytes (512 for trades, 524288 for the layout), `file_too_large`.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1121,13 +1133,47 @@ paths:
         '415': { $ref: '#/components/responses/NewYearUnsupportedMedia' }
         '429': { $ref: '#/components/responses/NewYearRateLimited' }
         '500': { $ref: '#/components/responses/NewYearInternal' }
+  /events/new-year/me/trades:
+    post:
+      summary: Offer, accept or close a one-for-one ornament trade
+      requestBody:
+        required: true
+        description: 512 bytes maximum. Offers need both item IDs. Accept and close reference the original UUID and peer.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, id, peer]
+              properties:
+                action: { type: string, enum: [offer, accept, close] }
+                id: { type: string, format: uuid }
+                peer: { type: integer }
+                offered: { type: string }
+                wanted: { type: string }
+      responses:
+        '200':
+          description: Success
+          headers:
+            Cache-Control: *newYearNoStore
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NewYearState' }
+        '400': { $ref: '#/components/responses/NewYearBadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/NewYearConflict' }
+        '413': { $ref: '#/components/responses/NewYearTooLarge' }
+        '415': { $ref: '#/components/responses/NewYearUnsupportedMedia' }
+        '429': { $ref: '#/components/responses/NewYearRateLimited' }
+        '500': { $ref: '#/components/responses/NewYearInternal' }
   /events/new-year/me/layout:
     put:
       summary: Replace the caller's tree layout
       description: A changed layout increments its version. A stale changed layout conflicts. An identical replay returns the current state.
       requestBody:
         required: true
-        description: 4096 bytes maximum.
+        description: 524288 bytes maximum.
         content:
           application/json:
             schema:

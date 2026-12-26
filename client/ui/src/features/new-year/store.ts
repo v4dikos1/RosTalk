@@ -5,6 +5,7 @@ import {
   isIndeterminate,
   type Background,
   type GameApi,
+  type TradeRequest,
   type GameState,
   type GameTarget,
   type Layout,
@@ -13,7 +14,7 @@ import {
   type SpinReceipt,
 } from "./api";
 
-export type Operation = "enroll" | "claim" | "spin" | "layout";
+export type Operation = "trade" | "enroll" | "claim" | "spin" | "layout";
 export type PeerStatus = "loading" | "ready" | "empty" | "notFound" | "error";
 
 export interface GameFailure {
@@ -53,6 +54,7 @@ export interface GameStoreState {
   conflict: boolean;
   peer: { status: PeerStatus; tree: PublicTree | null };
   load(): Promise<void>;
+  trade(request: TradeRequest): Promise<boolean>;
   claim(): Promise<string | null>;
   spin(): Promise<SpinReceipt | null>;
   saveLayout(): Promise<boolean>;
@@ -235,6 +237,12 @@ export function createGameStore(api: GameApi, scope: string, target: GameTarget)
           return { state: result.state, lastClaim: result.itemId };
         });
         return out.item;
+      },
+
+      trade: async (request) => {
+        const send = api.trade;
+        if (!send || get().state?.phase !== "active" || get().draft) return false;
+        return mutate("trade", (signal) => send(request, signal), (state) => ({ state }));
       },
 
       spin: async () => {

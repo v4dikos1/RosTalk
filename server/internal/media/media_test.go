@@ -34,10 +34,6 @@ func TestIdentityForAndParse(t *testing.T) {
 	if stream != "42:stream" {
 		t.Fatalf("stream identity = %q", stream)
 	}
-	music := IdentityFor(0, KindMusic)
-	if music != "music" {
-		t.Fatalf("music identity = %q", music)
-	}
 
 	userID, kind, ok := ParseIdentity(voice)
 	if !ok || userID != 42 || kind != KindVoice {
@@ -47,12 +43,8 @@ func TestIdentityForAndParse(t *testing.T) {
 	if !ok || userID != 42 || kind != KindStream {
 		t.Fatalf("ParseIdentity(%q) = %d, %v, %v", stream, userID, kind, ok)
 	}
-	userID, kind, ok = ParseIdentity(music)
-	if !ok || userID != 0 || kind != KindMusic {
-		t.Fatalf("ParseIdentity(%q) = %d, %v, %v", music, userID, kind, ok)
-	}
 
-	for _, identity := range []string{"", "42", "42:camera", "0:voice", "-1:voice", "abc:voice", ":voice", "0:music"} {
+	for _, identity := range []string{"", "42", "42:camera", "0:voice", "-1:voice", "abc:voice", ":voice"} {
 		if _, _, ok := ParseIdentity(identity); ok {
 			t.Fatalf("ParseIdentity(%q) succeeded", identity)
 		}
@@ -71,28 +63,13 @@ func TestTokenRequestValidate(t *testing.T) {
 		t.Fatalf("valid request rejected: %v", err)
 	}
 
-	musicValid := TokenRequest{
-		Room:      RoomName(5),
-		ChannelID: 5,
-		Kind:      KindMusic,
-		TTL:       MusicTokenTTL,
-		Grants:    Grants{CanPublish: true, PublishSources: []Source{SourceMicrophone}},
-	}
-	if err := musicValid.Validate(); err != nil {
-		t.Fatalf("valid music request rejected: %v", err)
-	}
-	musicWithUser := musicValid
-	musicWithUser.UserID = 9
-	if err := musicWithUser.Validate(); err == nil {
-		t.Fatal("a music token with a user id was accepted")
-	}
-
 	cases := map[string]TokenRequest{
 		"no channel":       {Room: RoomName(5), UserID: 9, Kind: KindVoice},
 		"no user":          {Room: RoomName(5), ChannelID: 5, Kind: KindVoice},
 		"foreign room":     {Room: RoomName(6), ChannelID: 5, UserID: 9, Kind: KindVoice},
 		"unknown kind":     {Room: RoomName(5), ChannelID: 5, UserID: 9, Kind: Kind(9)},
-		"unknown source":   {Room: RoomName(5), ChannelID: 5, UserID: 9, Kind: KindVoice, Grants: Grants{PublishSources: []Source{"camera"}}},
+		"camera on voice":  {Room: RoomName(5), ChannelID: 5, UserID: 9, Kind: KindVoice, Grants: Grants{PublishSources: []Source{SourceCamera}}},
+		"unknown source":   {Room: RoomName(5), ChannelID: 5, UserID: 9, Kind: KindStream, Grants: Grants{PublishSources: []Source{"invalid"}}},
 		"no room at all  ": {ChannelID: 5, UserID: 9, Kind: KindVoice},
 	}
 	for name, req := range cases {

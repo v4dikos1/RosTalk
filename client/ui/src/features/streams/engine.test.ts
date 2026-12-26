@@ -85,6 +85,7 @@ vi.mock("livekit-client", () => {
   };
   const Track = {
     Source: {
+      Camera: "camera",
       ScreenShare: "screen_share",
       ScreenShareAudio: "screen_share_audio",
     },
@@ -282,6 +283,39 @@ describe("StreamEngine", () => {
     vi.useRealTimers();
   });
 
+  it("publishes only camera video and stops the device on channel change", async () => {
+    const engine = engineWithProvider();
+    engine.setChannel(4);
+    const { video, getDisplayMedia } = stubScreenCapture();
+    const getUserMedia = vi.fn(async () => ({ getVideoTracks: () => [video], getTracks: () => [video] }));
+    Object.assign(navigator.mediaDevices, { getUserMedia });
+    await engine.startCamera();
+    expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({ audio: false }));
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    expect(currentRoom().localParticipant.publishTrack).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ source: "camera" }),
+    );
+    expect(engine.getSnapshot().local).toMatchObject({ camera: true, hasAudio: false });
+    engine.setChannel(5);
+    expect(video.stop).toHaveBeenCalled();
+    await engine.shutdown();
+  });
+
+  it("drops a late camera permission result after leaving without publishing", async () => {
+    const engine = engineWithProvider();
+    engine.setChannel(4);
+    const { video } = stubScreenCapture();
+    Object.assign(navigator.mediaDevices, {
+      getUserMedia: async () => ({ getTracks: () => [video], getVideoTracks: () => [video] }),
+    });
+    const pending = engine.startCamera();
+    engine.setChannel(0);
+    await pending;
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(rooms).toHaveLength(0);
+    expect(engine.getSnapshot().local.streaming).toBe(false);
+  });
+
   it("attaches audio that was requested before the participant existed", async () => {
     const engine = engineWithProvider();
     engine.setChannel(4);
@@ -431,7 +465,7 @@ describe("StreamEngine", () => {
     expect(video.contentHint).toBe("motion");
     expect(publishTrack).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ degradationPreference: "balanced" }),
+      expect.objectContaining({ degradationPreference: "maintain-framerate" }),
     );
     await engine.stopLocal();
 
@@ -478,7 +512,7 @@ describe("StreamEngine", () => {
     await engine.stopLocal();
   });
 
-  it("publishes 1080p60 at 9 Mbit/s and the native preset at 12 Mbit/s", async () => {
+  it("publishes 1080p60 at 12 Mbit/s and the native preset at 18 Mbit/s", async () => {
     const engine = engineWithProvider();
     engine.setChannel(4);
     const { getDisplayMedia } = stubScreenCapture();
@@ -486,13 +520,14 @@ describe("StreamEngine", () => {
     await engine.startLocal({ preset: "1080p60", includeAudio: false });
     let options = currentRoom(rooms.length - 1).localParticipant.publishTrack.mock
       .calls[0]?.[1] as { screenShareEncoding: { maxBitrate: number } };
-    expect(options.screenShareEncoding.maxBitrate).toBe(9_000_000);
+    expect(options.screenShareEncoding.maxBitrate).toBe(12_000_000);
+    expect(options).toMatchObject({ screenShareSimulcastLayers: [{ name: "h720" }] });
     await engine.stopLocal();
 
     await engine.startLocal({ preset: "source", includeAudio: false });
     options = currentRoom(rooms.length - 1).localParticipant.publishTrack.mock
       .calls[0]?.[1] as { screenShareEncoding: { maxBitrate: number } };
-    expect(options.screenShareEncoding.maxBitrate).toBe(12_000_000);
+    expect(options.screenShareEncoding.maxBitrate).toBe(18_000_000);
     const constraints = getDisplayMedia.mock.calls.at(-1)?.[0] as {
       video: { width: { ideal: number }; height: { ideal: number }; frameRate: { ideal: number } };
     };

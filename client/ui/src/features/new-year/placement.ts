@@ -54,18 +54,30 @@ export function validRotation(rotation: number) {
   return Number.isInteger(rotation) && rotation >= -45 && rotation <= 45;
 }
 
-const seats = [500, 360, 640, 755, 245, 870].flatMap((y) => {
-  const edge = Math.floor(0.42 * y) - 35;
-  return [0, -.62, .62, -.31, .31, -.9, .9].map((offset) => ({ x: 500 + Math.round(offset * edge), y }));
-});
-
 export function openPlacement(placements: Placement[], itemId?: string) {
   if (itemId === TOPPER.itemId && !placements.some(isTopper)) {
     return { x: TOPPER.x, y: TOPPER.y };
   }
-  // Keep the first placement near eye level and spread later pieces across
-  // the branches; with no cap the fixed set can run out, so reuse a seat.
-  return seats.find(({ x, y }) => placements.every((p) => Math.hypot(p.x - x, p.y - y) >= 92))
-    ?? seats.find(({ x, y }) => placements.every((p) => p.x !== x || p.y !== y))
-    ?? seats[placements.length % seats.length]!;
+  const wide = itemId !== undefined;
+  if (placements.length === 0) return { x: 500, y: 500 };
+  // Sample a low-discrepancy sequence across the actual crown. Prefer a
+  // pocket with space on every side, even after many copies have been hung.
+  let best = { x: 500, y: 500 };
+  let clearance = -1;
+  for (let n = 1; n <= 180; n++) {
+    const k = n + placements.length * 97;
+    const y = Math.round(160 + 740 * ((k * 0.569840291) % 1));
+    const [left, right] = crownBounds(y, wide);
+    const x = Math.round(left + (right - left) * (.06 + .88 * ((k * .754877666) % 1)));
+    let nearest = Infinity;
+    for (const p of placements) {
+      nearest = Math.min(nearest, ((p.x - x) ** 2 + (p.y - y) ** 2) / (100 + p.scale) ** 2);
+      if (nearest <= clearance) break;
+    }
+    if (nearest > clearance) {
+      best = { x, y };
+      clearance = nearest;
+    }
+  }
+  return best;
 }

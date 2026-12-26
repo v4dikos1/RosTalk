@@ -104,6 +104,7 @@ export function App() {
     root.preset = appearance.preset;
     root.accent = appearance.accent;
     root.density = appearance.density;
+    root.experimental = String(appearance.experimental === true);
     root.radius = appearance.radius;
     root.fontScale = String(appearance.fontScale);
     document.documentElement.lang = settings.locale;

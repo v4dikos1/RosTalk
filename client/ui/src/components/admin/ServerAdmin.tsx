@@ -2,9 +2,9 @@
 import {
   BadgeCheck,
   Film,
+  Music2,
   KeyRound,
   ListChecks,
-  Music2,
   ScrollText,
   Shield,
   Ticket,
@@ -39,7 +39,6 @@ import { InvitesPanel } from "./InvitesPanel";
 import { MembersPanel } from "./MembersPanel";
 import { RoleEditor } from "./RoleEditor";
 import { ServerGeneral } from "./ServerGeneral";
-import { MusicCookiesPanel } from "./MusicCookiesPanel";
 import { SoundCloudPanel } from "./SoundCloudPanel";
 
 type AdminTab = AdminTabId;
@@ -56,7 +55,6 @@ const TAB_ICONS = {
   gif: Film,
   soundCloud: Music2,
   newYear: TreePine,
-  musicCookies: Music2,
 } as const;
 
 /**
@@ -81,7 +79,6 @@ export function ServerAdmin() {
       "gif",
       "soundCloud",
       "newYear",
-      "musicCookies",
     ];
     return allowed.includes(requested as AdminTab)
       ? (requested as AdminTab)
@@ -230,7 +227,6 @@ export function ServerAdmin() {
         {tab === "gif" ? <GifPanel /> : null}
         {tab === "soundCloud" && manageServer && state.server ? <SoundCloudPanel key={state.server.id} /> : null}
         {tab === "newYear" ? <Suspense fallback={null}><CatalogAdmin /></Suspense> : null}
-        {tab === "musicCookies" ? <MusicCookiesPanel /> : null}
       </div>
     </div>
   );
