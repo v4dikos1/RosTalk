@@ -354,7 +354,10 @@ export function StreamStartDialog({
             )}
           >
             <p>
-              {cameraAttempt ? t("streams.cameraError") : error.code === "noSource"
+              {cameraAttempt
+                ? t(error.code === "noSource" ? "streams.cameraError"
+                  : error.code === "permissionDenied" ? "streams.cameraDenied" : "streams.cameraPublishError")
+                : error.code === "noSource"
                 ? t("streams.noSource")
                 : error.code === "permissionDenied"
                   ? t("streams.noPermission")

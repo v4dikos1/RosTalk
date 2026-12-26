@@ -301,6 +301,48 @@ describe("StreamEngine", () => {
     await engine.shutdown();
   });
 
+  it.each(["connect", "publish"])("releases the camera if the room is replaced during %s", async (phase) => {
+    const engine = engineWithProvider();
+    engine.setChannel(4);
+    await engine.setVisible(true);
+    await engine.watch(9);
+    const old = currentRoom();
+    const { video } = stubScreenCapture();
+    Object.assign(navigator.mediaDevices, {
+      getUserMedia: async () => ({ getVideoTracks: () => [video], getTracks: () => [video] }),
+    });
+    // A reconnect can replace the room while the channel and capture epoch
+    // stay unchanged. Simulate the old room closing without a disconnect event.
+    const replace = async () => {
+      old.state = "disconnected";
+      await engine.watch(9);
+    };
+    if (phase === "connect") {
+      const target = engine as unknown as { ensureRoom(): Promise<FakeRoom> };
+      vi.spyOn(target, "ensureRoom").mockImplementationOnce(async () => {
+        await replace();
+        return old;
+      });
+    } else {
+      old.localParticipant.publishTrack.mockImplementationOnce(replace);
+    }
+    await engine.startCamera();
+    expect(video.stop).toHaveBeenCalled();
+    expect(engine.getSnapshot().local.streaming).toBe(false);
+    expect(engine.getSnapshot().error?.code).toBe("connectFailed");
+    if (phase === "publish") {
+      expect(old.localParticipant.unpublishTrack).toHaveBeenCalledWith(
+        old.localParticipant.publishTrack.mock.calls[0]![0], true,
+      );
+    } else {
+      expect(old.localParticipant.publishTrack).not.toHaveBeenCalled();
+    }
+    engine.unwatchAll();
+    expect(currentRoom(1).disconnect).toHaveBeenCalled();
+    await engine.shutdown();
+    expect(currentRoom(1).localParticipant.unpublishTrack).not.toHaveBeenCalled();
+  });
+
   it("drops a late camera permission result after leaving without publishing", async () => {
     const engine = engineWithProvider();
     engine.setChannel(4);

@@ -85,7 +85,11 @@ function Game({ store, target, locale, selfId }: { selfId: number; store: GameSt
   }, [ready]);
 
   const reload = () => void (self ? s.load() : s.loadPeer());
-  const errorText = s.error ? t(`errors.${errorKey(s.error)}`) : "";
+  const errorText = s.error?.op === "trade" && s.error.code === "not_enrolled"
+    ? t("trade.enrollment")
+    : s.error?.op === "trade" && s.error.code === "not_owned"
+      ? t("trade.missing")
+      : s.error ? t(`errors.${errorKey(s.error)}`) : "";
   const banner = s.error && s.error.op !== "spin" && s.error.op !== "layout" ? errorText : "";
   const fatal = self && s.state === null && s.error !== null;
   const title = self ? t("title") : t("titlePeer", { name: target.kind === "peer" ? target.nickname : "" });

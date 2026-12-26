@@ -49,11 +49,11 @@ export function Exchange({ selfId, state, store, locale }: {
       const to = incoming ? offered : wanted;
       const available = (free.get(from) ?? 0) > 0;
       return <section key={id}>
-        <strong>{t(incoming ? "trade.incoming" : "trade.outgoing")} · {people.get(peer) ?? peer}</strong>
+        <strong>{t(incoming ? "trade.incoming" : "trade.outgoing")} · {people.get(peer) || t("trade.member", { id: peer })}</strong>
         <div className="ny-exchange-pair">
           <span>{t("trade.give")}<Ornament itemId={from} locale={locale} />{catalog.name(from, locale)}</span>
           <ArrowRightLeft size={16} />
-          <span>{t("trade.want")}<Ornament itemId={to} locale={locale} />{catalog.name(to, locale)}</span>
+          <span>{t(incoming ? "trade.receive" : "trade.want")}<Ornament itemId={to} locale={locale} />{catalog.name(to, locale)}</span>
         </div>
         {incoming && !available && <p>{t("trade.unavailable")}</p>}
         {incoming && <Button size="sm" disabled={disabled || !available} onClick={() => void send({ id, peer, action: "accept" })}>{t("trade.accept")}</Button>}

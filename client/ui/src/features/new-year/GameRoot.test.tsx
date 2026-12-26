@@ -61,6 +61,14 @@ describe("ornament trades", () => {
     expect(await openTrade()).toBeDisabled();
     expect(screen.getByRole("button", { name: game("trade.decline") })).toBeEnabled();
   });
+
+  it("explains that either player may have used their spare copy", async () => {
+    server.fail(/POST \/me\/trades/, 409, "not_owned");
+    const accept = await openTrade();
+    expect(screen.getByText(game("trade.receive"), { exact: false })).toBeInTheDocument();
+    await userEvent.click(accept);
+    expect(await screen.findByTestId("ny-error")).toHaveTextContent(game("trade.missing"));
+  });
 });
 
 describe("GameRoot calendar", () => {

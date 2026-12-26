@@ -471,6 +471,8 @@ export class StreamEngine {
     this.starting = true;
     const epoch = ++this.captureEpoch;
     const current = () => epoch === this.captureEpoch;
+    let pending: { room: Room; track: LocalVideoTrack } | undefined;
+    let connecting = false;
     this.setError(null);
     try {
       // No microphone or desktop audio. Never fall back to screen capture.
@@ -486,27 +488,37 @@ export class StreamEngine {
       const video = media.getVideoTracks()[0];
       if (!video || video.readyState === "ended") throw new Error("camera unavailable");
       video.addEventListener("ended", () => { if (current()) void this.stopLocal(); }, { once: true });
+      connecting = true;
       const room = await this.ensureRoom();
-      if (!current() || this.room !== room) { await this.disconnectIfIdle(); return; }
+      if (!current() || this.room !== room) throw new Error("camera connection superseded");
       const track = new LocalVideoTrack(video, undefined, true);
-      this.localVideo = track;
+      // Until publication completes this track belongs to the original room,
+      // even if a reconnect installs a replacement while we are awaiting it.
+      pending = { room, track };
       await room.localParticipant.publishTrack(track, {
         source: Track.Source.Camera, name: "camera", videoCodec: "h264",
         simulcast: true, videoSimulcastLayers: [VideoPresets.h360],
         videoEncoding: { maxBitrate: 1_800_000, maxFramerate: 30 },
       });
-      if (!current() || this.room !== room) {
-        track.stop();
-        await room.localParticipant.unpublishTrack(track, true).catch(() => {});
-        return;
-      }
+      if (!current() || this.room !== room) throw new Error("camera connection superseded");
+      this.localVideo = track;
+      pending = undefined;
       this.setLocal({ streaming: true, camera: true, preset: "720p30", hasAudio: false, audioPath: null, stats: null });
       this.attachLocal(this.localVideoElement);
       this.emit();
-    } catch {
-      if (current()) {
-        await this.stopLocal();
-        this.fail("noSource", "camera unavailable");
+    } catch (error) {
+      // Stop the device before waiting for any network cleanup. A cancelled
+      // epoch has already released its raw capture in stopLocal or shutdown.
+      const reportFailure = current();
+      const cleanup = reportFailure ? this.stopLocal() : this.disconnectIfIdle();
+      const stoppedEpoch = this.captureEpoch;
+      if (pending) {
+        pending.track.stop();
+        await pending.room.localParticipant.unpublishTrack(pending.track, true).catch(() => {});
+      }
+      await cleanup;
+      if (reportFailure && stoppedEpoch === this.captureEpoch) {
+        this.fail(errorCode(error) ?? (connecting ? "connectFailed" : "noSource"), "camera unavailable");
       }
     } finally {
       this.starting = false;

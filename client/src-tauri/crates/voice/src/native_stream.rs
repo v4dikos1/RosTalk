@@ -814,6 +814,13 @@ mod windows_impl {
     /// picture) alive without paying for 30 identical frames per second.
     const STATIC_FRAME_KEEPALIVE: Duration = Duration::from_secs(1);
 
+    // WGC may go silent immediately after this update. Always keep the newest
+    // image, even when the previous image is still waiting for a feed tick.
+    fn store_capture(latest: &Mutex<Option<CpuFrame>>, frame: CpuFrame) {
+        let replaced = latest.lock().ok().and_then(|mut slot| slot.replace(frame));
+        drop(replaced);
+    }
+
     /// Picks the frame for one paced tick: a freshly captured frame wins;
     /// otherwise the last frame is reused once per keepalive interval.
     fn take_feed_frame(
@@ -1518,12 +1525,6 @@ mod windows_impl {
                     }
                     return Ok(());
                 }
-                // The encoder consumes at most one frame per tick. Do not stall
-                // the GPU for readbacks the encoder cannot take on 120+ Hz displays.
-                if latest.lock().is_ok_and(|slot| slot.is_some()) {
-                    let _ = frame.Close();
-                    return Ok(());
-                }
                 let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
                 let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
                 let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -1565,15 +1566,16 @@ mod windows_impl {
                     }
                     context.Unmap(staging_texture, 0);
                 }
-                drop(st);
-                let _ = frame.Close();
-                if let Ok(mut latest) = latest.lock() {
-                    *latest = Some(CpuFrame {
+                store_capture(
+                    &latest,
+                    CpuFrame {
                         width,
                         height,
                         bgra: buffer,
-                    });
-                }
+                    },
+                );
+                drop(st);
+                let _ = frame.Close();
                 frame_counters.stored();
                 frames.fetch_add(1, Ordering::Relaxed);
                 Ok(())
@@ -1614,6 +1616,21 @@ mod windows_impl {
     #[cfg(test)]
     mod feed_tests {
         use super::*;
+
+        #[test]
+        fn last_change_before_idle_wins_and_is_kept_alive() {
+            let latest = Mutex::new(None);
+            let mut last = None;
+            let now = Instant::now();
+            let mut last_fed = now;
+            store_capture(&latest, frame(2, 1, 1));
+            store_capture(&latest, frame(2, 1, 2));
+            for tick in [now, now + STATIC_FRAME_KEEPALIVE] {
+                let (_, _, pixels) = take_feed_frame(&latest, &mut last, &mut last_fed, tick)
+                    .expect("fresh frame or keepalive");
+                assert_eq!(pixels.as_slice(), &[2; 8]);
+            }
+        }
 
         fn frame(width: u32, height: u32, value: u8) -> CpuFrame {
             CpuFrame {

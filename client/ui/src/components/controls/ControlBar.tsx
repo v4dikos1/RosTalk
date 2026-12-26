@@ -170,7 +170,7 @@ export function ControlBar({ docked = false }: { docked?: boolean }) {
       </div>
 
       <div className="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1">
-        {docked && <VoiceControls />}
+        {docked && connected && <VoiceControls />}
         {!connected ? (
           <Button
             variant="secondary"

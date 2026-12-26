@@ -132,6 +132,34 @@ describe("MusicCard listener consent", () => {
     expect(screen.queryByTestId("music-hidden")).toBeNull();
   });
 
+  it("ducks for another speaker but ignores the listener's own microphone", () => {
+    vi.useFakeTimers();
+    installStores("accepted");
+    const origin = "http://127.0.0.1:38101";
+    useChatStore.getState().setProxy({ baseUrl: origin, token: "fixture" });
+    const self = fixtureState.selfUserId;
+    const channel = channelWithMusic();
+    const card = (ids: number[]) => (
+      <MusicCard channel={channel} speakingUserIds={new Set(ids)} canStop />
+    );
+    const view = render(card([self]));
+    const source = screen.getByTestId<HTMLIFrameElement>("music-widget").contentWindow!;
+    const send = vi.spyOn(source, "postMessage").mockImplementation(() => {});
+    for (const type of ["ready", "loaded"]) {
+      act(() => window.dispatchEvent(new MessageEvent("message", { source, origin, data: { type } })));
+    }
+    act(() => vi.advanceTimersByTime(300));
+    const volumes = () => send.mock.calls.map(([command]) => command).filter((c) => c.type === "volume");
+    expect(volumes().at(-1)).toEqual({ type: "volume", value: 70 });
+    view.rerender(card([self, self + 1]));
+    act(() => vi.advanceTimersByTime(300));
+    expect(volumes().at(-1)).toEqual({ type: "volume", value: 53 });
+    view.rerender(card([self]));
+    act(() => vi.advanceTimersByTime(950));
+    expect(volumes().at(-1)).toEqual({ type: "volume", value: 70 });
+    send.mockRestore();
+  });
+
   it("waits for the track and reloads the iframe after a timeout", () => {
     vi.useFakeTimers();
     installStores("accepted");

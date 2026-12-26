@@ -129,7 +129,8 @@ export function MusicCard({
     voice?.deafened === true ||
     self?.voice.selfDeafened === true ||
     self?.voice.serverDeafened === true;
-  const someoneSpeaking = speakingUserIds.size > 0;
+  // Local speaker bleed can trigger the microphone and make the track pump.
+  const someoneSpeaking = [...speakingUserIds].some((id) => id !== selfId);
 
   const musicRef = useRef<ChannelMusicView | null>(null);
   const positionRef = useRef(localPositionMs);
