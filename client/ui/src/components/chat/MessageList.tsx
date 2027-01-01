@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { coreApi } from "@/core";
 import type { ChatTarget, MessageView } from "@/core/api";
 import { conversationKey } from "@/lib/chat";
+import type { ChatMatch } from "@/lib/chatFind";
 import { buildFeedRows, readAnchor, type FeedRow } from "@/lib/chatFeed";
 import {
   captureAnchor,
@@ -33,6 +34,10 @@ import { MessageItem } from "./MessageItem";
 export interface MessageListProps {
   target: ChatTarget;
   canManage: boolean;
+  find?: {
+    selectedId: number | null;
+    hits: ReadonlyMap<number, ChatMatch>;
+  } | null;
   onReply?: ((message: MessageView) => void) | undefined;
   /**
    * False while the chat is mounted but hidden behind another tab. The real
@@ -57,6 +62,7 @@ export function MessageList({
   canManage,
   onReply,
   active = true,
+  find = null,
 }: MessageListProps) {
   const { t } = useTranslation();
   const key = conversationKey(target);
@@ -82,6 +88,7 @@ export function MessageList({
 
   const parentRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const finding = useRef(false);
   // The floating "to the latest" button (P39): shown once the reader is more
   // than a screen away from the newest message, with a count of messages that
   // arrived meanwhile.
@@ -139,6 +146,7 @@ export function MessageList({
     }
     return directory;
   }, [state?.members, state?.users]);
+  const newestId = messages.at(-1)?.id ?? 0;
   const oldestMessageId = messages[0]?.id ?? 0;
   rowsRef.current = rows;
 
@@ -183,6 +191,7 @@ export function MessageList({
     if (
       !element ||
       element.clientHeight === 0 ||
+      finding.current ||
       restoring.current ||
       !useChatStore.getState().conversations[key]?.loaded
     ) {
@@ -230,62 +239,48 @@ export function MessageList({
     setShowJump(false);
     setJumpCount(0);
     scrollToBottom();
+    // scrollToBottom already set nearBottom, so onScroll sees no transition.
+    if (active && !document.hidden && newestId > 0) {
+      void markRead(target, newestId);
+    }
     if (conversation?.stale) {
       void ensureLoaded(target);
     }
-  }, [conversation?.stale, ensureLoaded, scrollToBottom, target]);
+  }, [active, conversation?.stale, ensureLoaded, markRead, newestId, scrollToBottom, target]);
 
-  /**
-   * Places one message row at the offset it was remembered at. The virtualizer
-   * measures rows lazily, so the target is re-applied for a few frames until
-   * the row starts stay put; `restoring` keeps those frames from being stored
-   * as a new position.
-   */
-  const applyAnchor = useCallback(
-    (resolved: { index: number; offsetPx: number }) => {
-      const element = parentRef.current;
-      if (!element) {
+  // Own one cancellable retry loop while row heights settle. scrollToIndex
+  // retries on its own and can undo a newer find jump or an exact offset.
+  const placeRow = useCallback((index: number, offset: number | "center") => {
+    cancelAnimationFrame(restoreFrame.current);
+    restoring.current = true;
+    let attempts = 0;
+    let quiet = 0;
+    const settle = () => {
+      const node = parentRef.current;
+      const list = virtualizerRef.current;
+      if (!node || !visible.current) {
+        restoring.current = false;
         return;
       }
-      nearBottom.current = false;
-      restoring.current = true;
-      cancelAnimationFrame(restoreFrame.current);
-      virtualizerRef.current.measure();
-      virtualizerRef.current.scrollToIndex(resolved.index, { align: "start" });
-      let attempts = 0;
-      let quiet = 0;
-      const settle = () => {
-        const node = parentRef.current;
-        if (!node) {
-          restoring.current = false;
-          return;
-        }
-        const item = virtualizerRef.current
-          .getVirtualItems()
-          .find((entry) => entry.index === resolved.index);
-        if (item) {
-          const target = Math.max(0, item.start - resolved.offsetPx);
-          const settled = Math.abs(node.scrollTop - target) <= 1;
-          if (!settled) {
-            node.scrollTop = target;
-          }
-          quiet = settled ? quiet + 1 : 0;
-        } else {
-          // The row is still estimated or outside the rendered window.
-          virtualizerRef.current.measure();
-          quiet = 0;
-        }
-        attempts += 1;
-        if (attempts >= 20 || quiet >= 2) {
-          restoring.current = false;
-          return;
-        }
-        restoreFrame.current = requestAnimationFrame(settle);
-      };
-      settle();
-    },
-    [],
-  );
+      const item = list.getVirtualItems().find((entry) => entry.index === index);
+      const position = offset === "center"
+        ? list.getOffsetForIndex(index, "center")?.[0]
+        : item?.start ?? list.getOffsetForIndex(index, "start")?.[0];
+      if (position !== undefined) {
+        const target = Math.max(0, position - (offset === "center" ? 0 : offset));
+        const settled = Math.abs(node.scrollTop - target) <= 1;
+        if (!settled) node.scrollTop = target;
+        quiet = item && settled ? quiet + 1 : 0;
+      }
+      attempts += 1;
+      if (attempts >= 20 || quiet >= 2) {
+        restoring.current = false;
+        return;
+      }
+      restoreFrame.current = requestAnimationFrame(settle);
+    };
+    settle();
+  }, []);
 
   /**
    * Reveals the feed once the first placement has stopped moving. Estimated
@@ -333,9 +328,11 @@ export function MessageList({
         scrollToBottom();
         return;
       }
-      applyAnchor(resolved);
+      nearBottom.current = false;
+      virtualizerRef.current.measure();
+      placeRow(resolved.index, resolved.offsetPx);
     },
-    [applyAnchor, scrollToBottom],
+    [placeRow, scrollToBottom],
   );
 
   // `display: none` drops the offset of a real browser scroller, and the
@@ -388,6 +385,31 @@ export function MessageList({
     return () => cancelAnimationFrame(frame);
   }, [active, canRestore, readMemory, restore, revealWhenSettled]);
 
+  // A find jump is temporary. Freeze the normal reading position and keep it
+  // out of pagination, read receipts and the conversation's scroll memory.
+  const searching = find !== null;
+  const selectedId = find?.selectedId;
+  const resultIndex = selectedId == null
+    ? -1
+    : rows.findIndex((row) => row.kind === "message" && row.message.id === selectedId);
+  useLayoutEffect(() => {
+    if (searching && !finding.current) {
+      rememberNow();
+      cancelAnimationFrame(restoreFrame.current);
+      restoring.current = false;
+    }
+    if (!searching && finding.current && active && canRestore) {
+      restore(readMemory());
+    }
+    finding.current = searching;
+    if (resultIndex < 0) return;
+    placeRow(resultIndex, "center");
+    return () => {
+      cancelAnimationFrame(restoreFrame.current);
+      restoring.current = false;
+    };
+  }, [searching, resultIndex, selectedId, active, canRestore, readMemory, rememberNow, restore, placeRow]);
+
   const stale = conversation?.stale ?? false;
   useEffect(() => {
     // A hidden chat must not load (and acknowledge) history behind the streams
@@ -406,18 +428,25 @@ export function MessageList({
   // Reading history must not clear the unread counter of messages the user has
   // not reached yet; a hidden feed must not clear messages the user has not
   // seen, and returning at the bottom acknowledges what arrived meanwhile.
-  const newestId = messages.at(-1)?.id ?? 0;
+  const newestBeforeFind = useRef<number | null>(null);
   useEffect(() => {
-    if (!active || !newestId || !nearBottom.current || document.hidden) {
+    if (searching) {
+      newestBeforeFind.current ??= newestId;
+      return;
+    }
+    const unchanged = newestBeforeFind.current === newestId;
+    newestBeforeFind.current = null;
+    if (unchanged || !active || !newestId || !nearBottom.current || document.hidden) {
       return;
     }
     void markRead(target, newestId);
-  }, [active, newestId, target, markRead]);
+  }, [active, searching, newestId, target, markRead]);
 
   useEffect(() => {
     const onVisibility = () => {
       if (
         active &&
+        !finding.current &&
         !document.hidden &&
         nearBottom.current &&
         newestId > 0
@@ -448,9 +477,8 @@ export function MessageList({
       (message) => message.senderId !== selfUserId,
     ).length;
     const own = incoming < added.length;
-    if (!active) {
-      // Behind the streams tab the feed does not move. The count still grows
-      // for a reader who will return to a scrolled-up position.
+    if (!active || finding.current) {
+      // Keep the count for a reader returning from streams or a search.
       if (!nearBottom.current && incoming > 0) {
         setJumpCount((value) => value + incoming);
       }
@@ -462,7 +490,8 @@ export function MessageList({
       cancelAnimationFrame(restoreFrame.current);
       restoreFrame.current = requestAnimationFrame(() => {
         restoreFrame.current = 0;
-        virtualizerRef.current.scrollToIndex(rows.length - 1, {
+        if (!visible.current || (!own && !nearBottom.current)) return;
+        virtualizerRef.current.scrollToIndex(rowsRef.current.length - 1, {
           align: "end",
         });
       });
@@ -471,7 +500,7 @@ export function MessageList({
     if (!nearBottom.current && incoming > 0) {
       setJumpCount((value) => value + incoming);
     }
-  }, [active, messages, rows.length, selfUserId, newestId]);
+  }, [active, messages, selfUserId, newestId]);
 
   // Trimming the 400-message cache at the top, or prepending an older page,
   // moves every row above the viewport. The stored anchor still names the same
@@ -484,7 +513,7 @@ export function MessageList({
     if (previous === oldestMessageId) {
       return;
     }
-    if (!active || !conversation?.loaded || nearBottom.current) {
+    if (!active || finding.current || !conversation?.loaded || nearBottom.current) {
       return;
     }
     const memory = readMemory();
@@ -509,13 +538,13 @@ export function MessageList({
         return;
       }
       width = next;
-      if (!active || nearBottom.current) {
+      if (!active || finding.current || nearBottom.current) {
         return;
       }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const memory = readMemory();
-        if (memory && !memory.atBottom) restore(memory);
+        if (!finding.current && memory && !memory.atBottom) restore(memory);
       });
     });
     observer.observe(element);
@@ -548,7 +577,7 @@ export function MessageList({
 
   const onScroll = useCallback(() => {
     const element = parentRef.current;
-    if (!element || !active || restoring.current) {
+    if (!element || !active || finding.current || restoring.current) {
       return;
     }
     const distanceToBottom =
@@ -676,7 +705,14 @@ export function MessageList({
                 key={item.key}
                 data-index={item.index}
                 ref={virtualizer.measureElement}
-                className={cn("absolute left-0 top-0 w-full")}
+                aria-current={item.index === resultIndex || undefined}
+                className={cn(
+                  "absolute left-0 top-0 w-full",
+                  row.kind === "message" && find?.hits.has(row.message.id) &&
+                    (item.index === resultIndex
+                      ? "bg-accent/15 shadow-[inset_3px_0_0_0_var(--accent)]"
+                      : "bg-accent/5"),
+                )}
                 style={{ transform: `translateY(${item.start}px)` }}
               >
                 {row.kind === "date" ? (
@@ -699,11 +735,9 @@ export function MessageList({
                         ? messagesById.get(row.message.reply.messageId)
                         : undefined
                     }
-                    onEdit={async (messageId, body) => {
-                      await runCoreAction(() =>
-                        coreApi.editMessage(messageId, body),
-                      );
-                    }}
+                    onEdit={(messageId, body) =>
+                      runCoreAction(() => coreApi.editMessage(messageId, body))
+                    }
                     onDelete={async (messageId) => {
                       await runCoreAction(() =>
                         coreApi.deleteMessage(messageId),
@@ -719,6 +753,7 @@ export function MessageList({
       {/* The button sits right after the feed in DOM order, so Tab reaches it
           after the message list; it fades instead of unmounting (P39). */}
       <Button
+        hidden={searching}
         type="button"
         size={jumpCount > 0 ? "sm" : "icon"}
         variant="secondary"

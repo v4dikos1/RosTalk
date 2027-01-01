@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MemberView } from "@/core/api";
 import { i18n } from "@/i18n";
@@ -430,6 +430,288 @@ describe("MembersPane", () => {
     expect(useChatStore.getState().notices.at(-1)?.title).toBe(
       "Некого заглушать",
     );
+  });
+
+  it("hides mute-all outside the voice channel the self user is in", () => {
+    // The self row is in channel 3; channel 4 has three other members. The
+    // core command mutes the caller's own room, not the open channel, so the
+    // header must not offer it here.
+    renderPane({ channelId: 4 });
+    expect(screen.queryByTestId("members-mute-all")).toBeNull();
+  });
+
+  it("returns focus to the member's new row after they come online while their profile is open", async () => {
+    const { rerender, props } = renderPane({ channelId: 3 });
+    const offlineRow = screen.getByTestId("member-pane-offline-11");
+    await userEvent.click(offlineRow);
+    expect(screen.getByTestId("member-profile")).toHaveTextContent("Марина");
+
+    const template = fixtureState.users[0]!;
+    const marina = {
+      ...template,
+      id: 11,
+      nickname: "Марина",
+      roleIds: [3],
+      color: "#8ab4f8",
+      channelId: 4,
+      voice: { ...template.voice },
+      connectedAtUnixMs: Date.now(),
+    };
+    rerender(
+      <MembersPane
+        {...props}
+        users={[...props.users, marina]}
+      />,
+    );
+    expect(screen.getByTestId("member-pane-11")).toBeInTheDocument();
+    expect(screen.getByTestId("member-profile")).toHaveTextContent("Марина");
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("member-profile")).toBeNull();
+    expect(screen.getByTestId("member-pane-11")).toHaveFocus();
+  });
+
+  it("orders the other online groups in channel tree order", () => {
+    const users = fixtureState.users.map((user) => {
+      if (user.id === 5) return { ...user, channelId: 6 };
+      if (user.id === 6 || user.id === 7) return { ...user, channelId: 4 };
+      return user;
+    });
+    renderPane({ channelId: 3, users });
+    const pane = screen.getByTestId("members-pane");
+    const games = within(pane).getByText("Игры");
+    const cinema = within(pane).getByText("Кино");
+    expect(
+      games.compareDocumentPosition(cinema) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows the local mute indicator on an offline member row", () => {
+    useSettingsStore.setState({
+      settings: {
+        ...fixtureSettings,
+        participants: [{ key: "fixture-server:11", volume: 100, muted: true }],
+      },
+    });
+    renderPane({ channelId: 3 });
+    const row = screen.getByTestId("member-pane-offline-11");
+    expect(within(row).getByTestId("member-local-muted-11")).toHaveAttribute(
+      "aria-label",
+      "Не слышать",
+    );
+  });
+});
+
+describe("MembersPane relative time", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    useSettingsStore.setState({ settings: fixtureSettings, persistedNewYear: "absent" });
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refreshes offline last-seen time while open and cleans up the clock", () => {
+    vi.useFakeTimers();
+    const start = new Date("2026-12-29T12:00:00.000Z").getTime();
+    vi.setSystemTime(start);
+    const members = fixtureState.members.map((member) =>
+      member.id === 11
+        ? { ...member, lastSeenAtUnixMs: start - 1_000 }
+        : member,
+    );
+    const baselineTimers = vi.getTimerCount();
+    const { unmount } = renderPane({ channelId: 3, members });
+    const row = screen.getByTestId("member-pane-offline-11");
+    const format = new Intl.RelativeTimeFormat("ru-RU", { numeric: "auto" });
+    expect(row).toHaveTextContent(
+      `Последний раз в сети ${format.format(-1, "second")}`,
+    );
+    expect(vi.getTimerCount()).toBeGreaterThan(baselineTimers);
+
+    act(() => {
+      vi.advanceTimersByTime(120_000);
+    });
+    expect(row).toHaveTextContent(
+      `Последний раз в сети ${format.format(-2, "minute")}`,
+    );
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(baselineTimers);
+  });
+});
+
+describe("MembersPane roster filter", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    useSettingsStore.setState({ settings: fixtureSettings, persistedNewYear: "absent" });
+    useChatStore.setState({
+      proxy: { baseUrl: "http://127.0.0.1:7777", token: "test-token" },
+    });
+  });
+
+  async function openFilter() {
+    await userEvent.click(screen.getByTestId("members-filter-toggle"));
+    const input = screen.getByTestId("members-filter-query");
+    expect(input).toHaveFocus();
+    return input;
+  }
+
+  it("filters by nickname, announces the count and keeps input focus on clear", async () => {
+    renderPane({ channelId: 3 });
+    const input = await openFilter();
+
+    await userEvent.type(input, "марина");
+    expect(screen.queryByTestId("member-pane-1")).toBeNull();
+    expect(screen.getByTestId("member-pane-offline-11")).toBeInTheDocument();
+    expect(screen.queryByTestId("member-pane-offline-12")).toBeNull();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Найдено: 1",
+    );
+    expect(input).toHaveFocus();
+
+    await userEvent.click(screen.getByTestId("members-filter-clear-query"));
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("members-filter-status")).toBeNull();
+    expect(input).toHaveFocus();
+
+    await userEvent.click(screen.getByTestId("members-filter-toggle"));
+    expect(screen.queryByTestId("members-filter-panel")).toBeNull();
+  });
+
+  it("matches translated role names and channel names in upper or lower case", async () => {
+    await i18n.changeLanguage("en");
+    useSettingsStore.setState({
+      settings: { ...fixtureSettings, locale: "en" },
+      persistedNewYear: "absent",
+    });
+    renderPane({ channelId: 3 });
+    const input = await openFilter();
+
+    await userEvent.type(input, "ADMIN");
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+    expect(screen.getByTestId("member-pane-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("member-pane-3")).toBeNull();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Found: 2",
+    );
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "иГрЫ");
+    for (const id of [5, 6, 7]) {
+      expect(screen.getByTestId(`member-pane-${id}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId("member-pane-1")).toBeNull();
+  });
+
+  it("combines role and voice filters", async () => {
+    renderPane({ channelId: 3 });
+    await openFilter();
+
+    await userEvent.click(screen.getByTestId("members-filter-role"));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Без роли" }),
+    );
+    expect(screen.getByTestId("member-pane-offline-12")).toBeInTheDocument();
+    expect(screen.getByTestId("member-pane-offline-13")).toBeInTheDocument();
+    expect(screen.queryByTestId("member-pane-1")).toBeNull();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Найдено: 2",
+    );
+
+    await userEvent.click(screen.getByTestId("members-filter-role"));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Участник" }),
+    );
+    await userEvent.click(screen.getByTestId("members-filter-voice"));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Без звука" }),
+    );
+    for (const id of [3, 4, 7]) {
+      expect(screen.getByTestId(`member-pane-${id}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId("member-pane-5")).toBeNull();
+    expect(screen.queryByTestId("member-pane-offline-11")).toBeNull();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Найдено: 3",
+    );
+
+    await userEvent.click(screen.getByTestId("members-filter-role"));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Все роли" }),
+    );
+    await userEvent.click(screen.getByTestId("members-filter-voice"));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Отошёл" }),
+    );
+    expect(screen.getByTestId("member-pane-5")).toBeInTheDocument();
+    expect(screen.getByTestId("member-pane-7")).toBeInTheDocument();
+    expect(screen.queryByTestId("member-pane-3")).toBeNull();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Найдено: 2",
+    );
+  });
+
+  it("shows an empty state and clears or closes with Escape with focus kept", async () => {
+    renderPane({ channelId: 3 });
+    const toggle = screen.getByTestId("members-filter-toggle");
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    const input = screen.getByTestId("members-filter-query");
+    expect(input).toHaveFocus();
+
+    await userEvent.type(input, "нет-такого-ника");
+    expect(screen.getByTestId("members-filter-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("members-filter-status")).toHaveTextContent(
+      "Найдено: 0",
+    );
+    expect(screen.queryByTestId("member-pane-1")).toBeNull();
+    expect(input).toHaveFocus();
+
+    await userEvent.click(screen.getByTestId("members-filter-empty-clear"));
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    await userEvent.type(input, "марина");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("members-filter-status")).toBeNull();
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("members-filter-panel")).toBeNull();
+    expect(toggle).toHaveFocus();
+  });
+
+  it("keeps focus across speaking updates and resets on a server switch", async () => {
+    const view = renderPane({ channelId: 3 });
+    const input = await openFilter();
+    await userEvent.type(input, "maxim");
+    expect(input).toHaveFocus();
+    expect(screen.getByTestId("member-pane-3")).toBeInTheDocument();
+
+    view.rerender(
+      <MembersPane {...view.props} speakingUserIds={new Set([3])} />,
+    );
+    expect(input).toHaveFocus();
+    expect(screen.getByTestId("member-pane-3")).toBeInTheDocument();
+
+    const row = screen.getByTestId("member-pane-3");
+    row.focus();
+    view.rerender(
+      <MembersPane {...view.props} speakingUserIds={new Set([4])} />,
+    );
+    expect(screen.getByTestId("member-pane-3")).toHaveFocus();
+
+    view.rerender(<MembersPane {...view.props} serverId="another-server" />);
+    expect(screen.queryByTestId("members-filter-panel")).toBeNull();
+    expect(screen.queryByTestId("members-filter-status")).toBeNull();
+    expect(screen.getByTestId("member-pane-1")).toBeInTheDocument();
+    expect(screen.getByTestId("member-pane-offline-11")).toBeInTheDocument();
   });
 });
 

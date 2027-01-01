@@ -37,11 +37,11 @@ declare global {
 /** The first visible message and how it sits in the viewport. */
 async function readReading(page: Page): Promise<Reading> {
   return page.getByTestId("message-list").evaluate((list) => {
-    const top = list.getBoundingClientRect().top;
+    const { top, bottom } = list.getBoundingClientRect();
     const rows = Array.from(list.querySelectorAll<HTMLElement>("[data-index]"));
     for (const row of rows) {
       const rect = row.getBoundingClientRect();
-      if (rect.bottom <= top + 1) {
+      if (rect.bottom <= top + 1 || rect.top >= bottom) {
         continue;
       }
       const message = row.querySelector<HTMLElement>("[data-message-id]");
@@ -144,16 +144,27 @@ async function scrollUp(page: Page) {
       list.evaluate((node) => node.scrollHeight - node.clientHeight),
     )
     .toBeGreaterThan(400);
-  const target = await list.evaluate((node) => {
+  await list.evaluate((node) => {
     node.scrollTop = Math.floor((node.scrollHeight - node.clientHeight) * 0.5);
-    return node.scrollTop;
   });
-  expect(target).toBeGreaterThan(0);
-  await expect
-    .poll(() => list.evaluate((node) => node.scrollTop))
-    .toBe(target);
-  // Let the throttled capture store the anchor.
-  await page.waitForTimeout(100);
+  // The virtualizer corrects the estimated midpoint as rows mount. Require
+  // a stable visible anchor at least a screen away from either end, and give
+  // the frame-throttled scroll handler time to save it.
+  await expect(async () => {
+    const reading = await readReading(page);
+    expect(reading.messageId).not.toBeNull();
+    const { height, range } = await list.evaluate(async (node) => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return {
+        height: node.clientHeight,
+        range: node.scrollHeight - node.clientHeight,
+      };
+    });
+    expect(reading.scrollTop).toBeGreaterThan(height);
+    expect(range - reading.scrollTop).toBeGreaterThan(height);
+    expect(await readReading(page)).toEqual(reading);
+  }).toPass({ timeout: 5000 });
 }
 
 /**

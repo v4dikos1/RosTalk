@@ -1,14 +1,39 @@
 import { useEffect } from "react";
 
-import { participantKeyScope } from "@/components/settings/hotkeyScope";
+import { isScopedAction, participantKeyScope } from "@/components/settings/hotkeyScope";
 import { coreApi } from "@/core";
 import type { HotkeyAction } from "@/core/api";
 import { toggleUserMute } from "@/lib/localMute";
-import { DEFAULT_SETTINGS, matchesAccelerator, matchesMouseAccelerator } from "@/lib/settings";
+import {
+  acceleratorFromEvent,
+  DEFAULT_SETTINGS,
+  matchesAccelerator,
+  matchesMouseAccelerator,
+} from "@/lib/settings";
 import { useAppStore } from "@/store/appStore";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
+
+/**
+ * Raw Input receives the physical key even when the WebView cancels its
+ * default action. Focused shortcuts must yield to an installed binding.
+ */
+export function rawInputOwnsKey(event: KeyboardEvent): boolean {
+  const global = useVoiceStore.getState().state?.globalInput;
+  if (!global?.registered || !global.keyboardCaptured) return false;
+  const voice = useSettingsStore.getState().settings?.voice ?? DEFAULT_SETTINGS.voice;
+  if (voice.backgroundKeyboard === false) return false;
+  return voice.hotkeys.some(({ action, accelerator }) => {
+    if (!isScopedAction(action) || !global[action] || !accelerator) return false;
+    if (action !== "pushToTalk") return matchesAccelerator(accelerator, event);
+    // ptt.rs accepts extra modifiers for a hold, but toggles match exactly.
+    const pressed = acceleratorFromEvent(event)?.toLowerCase().split("+");
+    const required = accelerator.toLowerCase().split("+");
+    return !!pressed && required.pop() === pressed.pop() &&
+      required.every((modifier) => pressed.includes(modifier));
+  }) || voice.userHotkeys.some(({ accelerator }) => matchesAccelerator(accelerator, event));
+}
 
 /**
  * Window-local hotkeys and the focused-window half of the global ones.
@@ -71,21 +96,7 @@ export function useGlobalHotkeys(): void {
      */
     function handledGlobally(action: HotkeyAction): boolean {
       const global = useVoiceStore.getState().state?.globalInput;
-      if (!global?.registered) {
-        return false;
-      }
-      switch (action) {
-        case "pushToTalk":
-          return global.pushToTalk;
-        case "toggleMute":
-          return global.toggleMute;
-        case "toggleDeafen":
-          return global.toggleDeafen;
-        case "muteChannel":
-          return global.muteChannel;
-        default:
-          return false;
-      }
+      return !!global?.registered && isScopedAction(action) && global[action];
     }
 
     function isTyping(target: EventTarget | null): boolean {
@@ -215,7 +226,7 @@ export function useGlobalHotkeys(): void {
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (isBlocked()) {
+      if (event.defaultPrevented || isBlocked()) {
         return;
       }
       const id = event.code || event.key;

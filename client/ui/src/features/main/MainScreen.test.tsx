@@ -37,6 +37,18 @@ describe("MainScreen", () => {
     useAppStore.setState({ selectedChannelId: 3, view: "chat" });
   });
 
+  it("opens chat when reselecting the channel showing streams", async () => {
+    useAppStore.setState({ selectedChannelId: 4, dmPeerId: null });
+    await act(async () => {
+      renderScreen();
+    });
+    fireEvent.click(screen.getByTestId("main-tab-streams"));
+    expect(screen.getByTestId("chat-view")).toHaveClass("hidden");
+    fireEvent.click(screen.getByTestId("channel-4"));
+    expect(screen.getByTestId("chat-view")).not.toHaveClass("hidden");
+    expect(screen.getByTestId("main-tab-chat")).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("shows channels and users from the core snapshot", () => {
     renderScreen();
 

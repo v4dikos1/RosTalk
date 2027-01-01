@@ -1,6 +1,7 @@
 import { coreApi } from "@/core";
-import type { ChannelView, CoreState } from "@/core/api";
+import type { ChannelView, CoreState, UnreadView } from "@/core/api";
 import { asCoreError } from "@/lib/coreError";
+import { hasPermission } from "@/lib/permissions";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore, runCoreAction } from "@/store/coreStore";
 import { useVoiceStore } from "@/store/voiceStore";
@@ -48,6 +49,42 @@ export function flattenChannels(
   }
   walk(0, 0);
   return result;
+}
+
+/** Keep the cycle independent of incoming message ids and counter updates. */
+export function unreadQueue(state: CoreState | null): UnreadView[] {
+  if (state?.connection !== "connected" || !state.server || !state.selfUserId) {
+    return [];
+  }
+  if (!state.unread.length) return [];
+  // The server includes one effective permission entry per visible channel.
+  const visible = new Set(
+    state.permissions?.channels
+      .filter((entry) => hasPermission(entry.permissions, "viewChannel"))
+      .map((entry) => entry.channelId),
+  );
+  const channels = new Map<number, UnreadView>();
+  const direct: UnreadView[] = [];
+  for (const counter of state.unread) {
+    if (counter.unread <= 0 && counter.mentions <= 0) continue;
+    const { channelId, peerUserId } = counter;
+    if (channelId > 0 && peerUserId === 0 && visible.has(channelId)) {
+      channels.set(channelId, counter);
+    } else if (channelId === 0 && peerUserId > 0 && peerUserId !== state.selfUserId) {
+      direct.push(counter);
+    }
+  }
+
+  const queue: UnreadView[] = [];
+  if (channels.size > 0) {
+    for (const { channel } of flattenChannels(state.channels)) {
+      const counter = channels.get(channel.id);
+      if (counter) queue.push(counter);
+    }
+  }
+  queue.push(...direct.sort((a, b) => a.peerUserId - b.peerUserId));
+  // Stable partition: mentions first, then the same tree and peer order.
+  return queue.sort((a, b) => Number(b.mentions > 0) - Number(a.mentions > 0));
 }
 
 /**

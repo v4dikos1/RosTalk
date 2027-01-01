@@ -1,6 +1,7 @@
 import { Loader2, Paperclip, Reply, SendHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -10,14 +11,17 @@ import {
 } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
 import type { ChatTarget, MessageView, UserView } from "@/core/api";
+import { conversationKey } from "@/lib/chat";
 import { composerMetrics } from "@/lib/composer";
 import { cn } from "@/lib/utils";
+import { useChatStore } from "@/store/chatStore";
 import { runCoreAction, useCoreStore } from "@/store/coreStore";
+import { canDraft, draftSession, emptyDraft, openDraft } from "@/store/draftStore";
 
 import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker } from "./GifPicker";
 import { PendingAttachmentChip } from "./PendingAttachmentChip";
-import type { ChatUploads } from "./useChatUploads";
+import { MAX_ATTACHMENTS, type ChatUploads } from "./useChatUploads";
 import { useTypingSignal } from "./useTypingSignal";
 
 export interface MessageComposerProps {
@@ -52,19 +56,60 @@ const NO_MENTION_CANDIDATES: UserView[] = [];
  * click inserts "@nick". The list only swallows Enter while it is open, so
  * Shift+Enter and a plain Enter on a closed list keep their meaning.
  */
-export function MessageComposer({
+export function MessageComposer(props: MessageComposerProps) {
+  const session = useCoreStore(({ state }) => draftSession(state));
+  const { target, onClearReply } = props;
+  const selectedId = props.replyTo?.id;
+  // The parent keeps its own reply selection while mounted. Invalidate it
+  // even when a new identity opens the same conversation on the same server.
+  useLayoutEffect(() => {
+    if (!selectedId || !onClearReply) return;
+    return useCoreStore.subscribe(({ state }, previous) => {
+      if (state === previous.state) return;
+      if (!state || draftSession(state) !== session || !canDraft(state, target)) {
+        onClearReply(selectedId);
+      }
+    });
+  }, [session, target, selectedId, onClearReply]);
+  const allowed = useCoreStore(({ state }) =>
+    target.kind !== "dm" || (!!state && canDraft(state, target)),
+  );
+  const canSend = props.canSend && !!session && allowed;
+  return (
+    <Composer
+      key={`${session}:${conversationKey(target)}:${canSend}`}
+      {...props}
+      canSend={canSend}
+      canAttach={canSend && props.canAttach}
+    />
+  );
+}
+
+function Composer({
   target,
   placeholder,
   canSend,
   canAttach,
   mentionCandidates = NO_MENTION_CANDIDATES,
   uploads,
-  replyTo,
+  replyTo: selectedReply,
   onClearReply,
 }: MessageComposerProps) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
+  const [editor] = useState(() => openDraft(target));
+  const [initial] = useState(() => {
+    const { start, end, direction, text, replyId, revision } = editor.getState();
+    return { start, end, direction, restored: !!(text || replyId), revision };
+  });
+  const { text: draft, replyId, revision, sending } = useStore(editor);
+  const statusId = useId();
+  const restored = initial.restored && revision === initial.revision;
+  const key = conversationKey(target);
+  const savedReply = useChatStore(({ conversations }) =>
+    replyId ? conversations[key]?.messages.find((message) => message.id === replyId) : undefined,
+  );
+  const repliesEnabled = useCoreStore(({ state }) => state?.server?.chatReplies);
+  const replyTo = canSend && repliesEnabled ? selectedReply ?? savedReply : undefined;
   const [mention, setMention] = useState<{ start: number; query: string } | null>(
     null,
   );
@@ -74,9 +119,13 @@ export function MessageComposer({
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const replyToId = replyTo?.id;
+  useLayoutEffect(() => {
+    if (replyId !== replyToId) editor.setState({ replyId: replyToId });
+  }, [editor, replyId, replyToId]);
+  const selectedId = selectedReply?.id;
   useEffect(() => {
-    if (replyToId) textareaRef.current?.focus();
-  }, [replyToId]);
+    if (selectedId) textareaRef.current?.focus();
+  }, [selectedId]);
   // The server owns the catalogue switch; without the right to attach files
   // the button has no use and is not drawn at all (ADR 0044).
   const gifEnabled = useCoreStore(
@@ -99,6 +148,12 @@ export function MessageComposer({
   );
 
   const hasAttachments = uploads.pending.length > 0;
+  const activeUploads = uploads.pending.filter((item) => item.error === null);
+  const failedUploads = uploads.pending.filter((item) => item.error !== null);
+  const retryableUploads = failedUploads.filter((item) => item.retryable === true);
+  const remainingSlots =
+    uploads.remainingSlots ?? Math.max(0, MAX_ATTACHMENTS - activeUploads.length);
+  const retryDisabled = remainingSlots <= 0;
   const canSubmit =
     canSend &&
     !sending &&
@@ -120,11 +175,45 @@ export function MessageComposer({
   // above the whole composer instead of covering the text (P31).
   const tooltipOffset = Math.max(6, fieldHeight - 20);
 
+  useLayoutEffect(() => {
+    const field = textareaRef.current;
+    if (!field || !initial.restored) return;
+    field.setSelectionRange(initial.start, initial.end, initial.direction);
+    resizeField(field);
+  }, [initial]);
+
+  function edit(text: string, start: number, end = start) {
+    editor.setState({ text, start, end, direction: "none", revision: revision + 1 });
+    typing.onChange(text);
+  }
+
+  function clearReply() {
+    editor.setState({ replyId: undefined });
+    if (replyToId) onClearReply?.(replyToId);
+    textareaRef.current?.focus();
+  }
+
+  function discard() {
+    typing.stop();
+    editor.setState({ ...emptyDraft, revision: revision + 1 });
+    for (const item of uploads.pending) uploads.remove(item.localId);
+    setMention(null);
+    clearReply();
+    requestAnimationFrame(() => {
+      if (textareaRef.current) resizeField(textareaRef.current);
+    });
+  }
+
   function insertEmoji(char: string) {
     const element = textareaRef.current;
     const start = element?.selectionStart ?? draft.length;
     const end = element?.selectionEnd ?? start;
-    setDraft(draft.slice(0, start) + char + draft.slice(end));
+    const next = draft.slice(0, start) + char + draft.slice(end);
+    if (!canSend || next.length > MAX_DRAFT_LENGTH) {
+      element?.focus();
+      return;
+    }
+    edit(next, start + char.length);
     requestAnimationFrame(() => {
       const field = textareaRef.current;
       if (!field) {
@@ -138,33 +227,39 @@ export function MessageComposer({
   }
 
   async function send() {
-    if (!canSubmit) {
+    if (!canSubmit || editor.getState().sending) {
       return;
     }
     // Sending ends the indicator even if the request fails: the user stopped
     // typing, and the next change announces a new frame.
     typing.stop();
-    setSending(true);
+    editor.setState({ sending: true });
     const body = draft.trim();
     const ok = await runCoreAction(() =>
       replyToId
         ? coreApi.sendMessage(target, body, uploads.readyIds, replyToId)
         : coreApi.sendMessage(target, body, uploads.readyIds),
     );
-    if (ok) {
-      setDraft("");
-      setMention(null);
+    const current = editor.getState();
+    const unchanged = current.revision === revision;
+    editor.setState({
+      ...(ok && unchanged ? { ...emptyDraft, revision: revision + 1 } : {}),
+      replyId: ok && current.replyId === replyToId ? undefined : current.replyId,
+      sending: false,
+    });
+    if (ok && textareaRef.current) {
       uploads.clear();
       if (replyToId) onClearReply?.(replyToId);
-      requestAnimationFrame(() => {
-        const field = textareaRef.current;
-        if (field) {
-          field.focus();
+      if (unchanged) {
+        setMention(null);
+        requestAnimationFrame(() => {
+          const field = textareaRef.current;
+          if (!field || field.value) return;
+          if (document.activeElement === document.body) field.focus();
           resizeField(field);
-        }
-      });
+        });
+      }
     }
-    setSending(false);
   }
 
   /** Opens or closes the picker for the "@" left of the caret. */
@@ -229,7 +324,7 @@ export function MessageComposer({
       return;
     }
     const position = mention.start + user.nickname.length + 2;
-    setDraft(next);
+    edit(next, position);
     setMention(null);
     window.requestAnimationFrame(() => {
       const node = textareaRef.current;
@@ -243,6 +338,9 @@ export function MessageComposer({
   }
 
   function onPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (!canAttach) {
+      return;
+    }
     const files = Array.from(event.clipboardData.files);
     const images = files.filter((file) => file.type.startsWith("image/"));
     if (images.length > 0) {
@@ -253,6 +351,23 @@ export function MessageComposer({
 
   return (
     <div className="shrink-0 px-4 pb-4 pt-1" data-testid="message-composer">
+      {canSend && (draft || replyTo) ? (
+        <div className="mb-1 flex items-center justify-end gap-2 text-xs text-muted">
+          {restored ? (
+            <span id={statusId} role="status">{t("chat.drafts.restored")}</span>
+          ) : null}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={sending}
+            onClick={discard}
+            data-testid="discard-draft"
+          >
+            {t("chat.drafts.discard")}
+          </Button>
+        </div>
+      ) : null}
       {replyTo ? (
         <div
           className="mb-1 flex items-center gap-2 rounded-md bg-raised px-2 py-1"
@@ -274,27 +389,71 @@ export function MessageComposer({
             disabled={sending}
             aria-label={t("chat.cancelReply")}
             title={t("chat.cancelReply")}
-            onClick={() => {
-              onClearReply?.(replyTo.id);
-              textareaRef.current?.focus();
-            }}
+            onClick={clearReply}
           >
             <X className="size-4" aria-hidden />
           </Button>
         </div>
       ) : null}
       {hasAttachments ? (
-        <div
-          className="mb-1 flex flex-wrap gap-2 px-1.5"
-          data-testid="upload-queue"
-        >
-          {uploads.pending.map((item) => (
-            <PendingAttachmentChip
-              key={item.localId}
-              item={item}
-              onRemove={uploads.remove}
-            />
-          ))}
+        <div className="mb-1 space-y-1">
+          {failedUploads.length > 0 ? (
+            <div
+              className="flex items-center justify-between gap-2 px-1.5 text-xs text-danger"
+              data-testid="upload-queue-summary"
+            >
+              <span role="status">
+                {t("chat.uploadQueue.failedCount", { count: failedUploads.length })}
+              </span>
+              <span className="flex items-center gap-1">
+                {canAttach && retryableUploads.length > 0 && uploads.retryAllFailed ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={retryDisabled}
+                    onClick={() => uploads.retryAllFailed?.()}
+                    data-testid="upload-retry-all"
+                  >
+                    {retryableUploads.length > 1
+                      ? t("chat.uploadQueue.retryAll")
+                      : t("chat.uploadQueue.retry")}
+                  </Button>
+                ) : null}
+                {uploads.removeAllFailed ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      const emptiesQueue = failedUploads.length === uploads.pending.length;
+                      uploads.removeAllFailed?.();
+                      if (emptiesQueue) {
+                        textareaRef.current?.focus();
+                      }
+                    }}
+                    data-testid="upload-clear-failed"
+                  >
+                    {t("chat.uploadQueue.clearFailed")}
+                  </Button>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
+          <div
+            className="flex flex-wrap gap-2 px-1.5"
+            data-testid="upload-queue"
+          >
+            {uploads.pending.map((item) => (
+              <PendingAttachmentChip
+                key={item.localId}
+                item={item}
+                onRemove={uploads.remove}
+                onRetry={canAttach ? uploads.retry : undefined}
+                retryDisabled={retryDisabled}
+              />
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -336,7 +495,9 @@ export function MessageComposer({
           hidden
           onChange={(event) => {
             const files = Array.from(event.target.files ?? []);
-            uploads.addFiles(files);
+            if (canAttach) {
+              uploads.addFiles(files);
+            }
             event.target.value = "";
           }}
         />
@@ -369,22 +530,29 @@ export function MessageComposer({
 
         <textarea
           ref={textareaRef}
-          value={draft}
+          value={canSend ? draft : ""}
           rows={1}
           maxLength={MAX_DRAFT_LENGTH}
           onChange={(event) => {
             const value = event.target.value;
-            setDraft(value);
-            typing.onChange(value);
+            edit(value, event.target.selectionStart, event.target.selectionEnd);
             syncMention(value, event.target.selectionStart ?? value.length);
             resizeField(event.currentTarget);
           }}
           onPaste={onPaste}
-          onSelect={syncCaretMention}
+          onSelect={({ currentTarget }) => {
+            editor.setState({
+              start: currentTarget.selectionStart,
+              end: currentTarget.selectionEnd,
+              direction: currentTarget.selectionDirection,
+            });
+            syncCaretMention();
+          }}
           onKeyUp={syncCaretMention}
           onClick={syncCaretMention}
           onBlur={() => setMention(null)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             const caret =
               event.currentTarget.selectionStart ??
               event.currentTarget.value.length;
@@ -436,6 +604,7 @@ export function MessageComposer({
           disabled={!canSend}
           placeholder={canSend ? placeholder : t("chat.cannotSend")}
           aria-label={placeholder}
+          aria-describedby={restored && (draft || replyTo) ? statusId : undefined}
           data-testid="chat-input"
           className={cn(
             "max-h-[132px] min-h-8 flex-1 resize-none rounded-md border border-transparent bg-transparent px-2 py-1.5 text-[13px] text-foreground outline-none select-text placeholder:text-faint focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60",
@@ -454,7 +623,7 @@ export function MessageComposer({
           />
         ) : null}
 
-        <EmojiPicker onSelect={insertEmoji} />
+        <EmojiPicker disabled={!canSend} onSelect={insertEmoji} />
 
         <Tooltip>
           <TooltipTrigger asChild>

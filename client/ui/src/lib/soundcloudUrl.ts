@@ -81,6 +81,19 @@ export function parseSoundCloudUrl(raw: string): SoundCloudResult {
   if (authority.includes(":")) {
     return { ok: false, error: "invalid" };
   }
+  // WHATWG URL normalises `.` and `..` segments (including `%2e`) before
+  // pathname validation, while the server's Go parser rejects them. Check the
+  // raw path first so both sides accept exactly the same links.
+  const rawPath =
+    link.slice(scheme[0].length + authority.length).split(/[?#]/, 1)[0] ?? "";
+  if (rawPath.includes("%")) {
+    return { ok: false, error: "invalid" };
+  }
+  for (const segment of rawPath.split("/")) {
+    if (segment === "." || segment === "..") {
+      return { ok: false, error: "invalid" };
+    }
+  }
 
   let parsed: URL;
   try {

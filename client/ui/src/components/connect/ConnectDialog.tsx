@@ -1,5 +1,19 @@
-import { Fingerprint, Link2, LogIn, ServerCog, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  Fingerprint,
+  Link2,
+  LogIn,
+  ServerCog,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { CertificatePanel } from "@/components/connect/CertificatePanel";
@@ -14,11 +28,28 @@ import { Input } from "@/components/ui/input";
 import { coreApi } from "@/core";
 import type { CoreError, ServerProbeView } from "@/core/api";
 import { asCoreError, coreErrorText } from "@/lib/coreError";
+import {
+  isLoopbackHost,
+  parseInviteLink,
+  shortFingerprint,
+  type InviteLinkError,
+} from "@/lib/link";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/store/appStore";
 import { useSettingsStore } from "@/store/settingsStore";
 
 type LoginMode = "link" | "direct";
+
+function linkErrorMessage(error: InviteLinkError): string {
+  switch (error) {
+    case "missingHost":
+      return "connect.linkErrorHost";
+    case "invalidFingerprint":
+      return "connect.linkErrorFingerprint";
+    case "invalidLink":
+      return "connect.linkErrorInvalid";
+  }
+}
 
 /**
  * Quick connect form for "one more server".
@@ -58,17 +89,38 @@ function ConnectDialogContent() {
   const [probing, setProbing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CoreError | null>(null);
+  const probeSeq = useRef(0);
+  const mounted = useRef(true);
+  const linkErrorId = useId();
+
+  const linkValue = link.trim();
+  const linkResult = useMemo(
+    () => (linkValue.length === 0 ? null : parseInviteLink(linkValue)),
+    [linkValue],
+  );
+  const linkView = linkResult?.ok === true ? linkResult.link : null;
+  const linkError = linkResult?.ok === false ? linkResult.error : null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      probeSeq.current += 1;
+    };
+  }, []);
 
   function switchMode(next: LoginMode) {
+    probeSeq.current += 1;
     setMode(next);
     setError(null);
     setProbe(null);
     setTrusted(false);
+    setProbing(false);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || probing) {
+    if (submitDisabled) {
       return;
     }
     setBusy(true);
@@ -78,7 +130,7 @@ function ConnectDialogContent() {
       const request =
         mode === "link"
           ? {
-              target: { mode: "link" as const, link: link.trim() },
+              target: { mode: "link" as const, link: linkValue },
               nickname: nicknameValue,
             }
           : {
@@ -112,11 +164,15 @@ function ConnectDialogContent() {
     if (probing || value === "") {
       return;
     }
+    const sequence = ++probeSeq.current;
     setProbing(true);
     setError(null);
     setTrusted(false);
     try {
       const found = await coreApi.probeServer(value);
+      if (!mounted.current || sequence !== probeSeq.current) {
+        return;
+      }
       setProbe(found);
       if (found.mode === "pinned") {
         // The digest and its confirmation are the point of the pinned mode;
@@ -124,10 +180,15 @@ function ConnectDialogContent() {
         setAdvanced(false);
       }
     } catch (reason) {
+      if (!mounted.current || sequence !== probeSeq.current) {
+        return;
+      }
       setProbe(null);
       setError(asCoreError(reason));
     } finally {
-      setProbing(false);
+      if (mounted.current && sequence === probeSeq.current) {
+        setProbing(false);
+      }
     }
   }
 
@@ -152,7 +213,7 @@ function ConnectDialogContent() {
     probing ||
     nicknameNeeded ||
     (mode === "link"
-      ? link.trim() === ""
+      ? linkView === null
       : address.trim() === "" || manualInvalid || !directReady);
 
   const reason = submitDisabled
@@ -163,7 +224,9 @@ function ConnectDialogContent() {
         : nicknameNeeded
           ? t("connect.reasonNickname")
           : mode === "link"
-            ? t("connect.reasonLink")
+            ? linkValue === ""
+              ? t("connect.reasonLink")
+              : t("connect.reasonLinkInvalid")
             : address.trim() === ""
               ? t("connect.reasonAddress")
               : manualInvalid
@@ -221,22 +284,103 @@ function ConnectDialogContent() {
             </div>
 
             {mode === "link" ? (
-              <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-muted">
-                  {t("connect.link")}
-                </span>
-                <Input
-                  value={link}
-                  onChange={(event) => setLink(event.target.value)}
-                  placeholder="rostalk://join?host=192.168.0.13:7443&fp=…&invite=…"
-                  autoComplete="off"
-                  spellCheck={false}
-                  data-testid="connect-link"
-                />
-                <span className="block text-[11px] text-faint">
-                  {t("connect.linkHint")}
-                </span>
-              </label>
+              <div className="space-y-2">
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-muted">
+                    {t("connect.link")}
+                  </span>
+                  <Input
+                    value={link}
+                    onChange={(event) => {
+                      setLink(event.target.value);
+                      setError(null);
+                    }}
+                    aria-invalid={linkError !== null}
+                    aria-describedby={linkError ? linkErrorId : undefined}
+                    placeholder="rostalk://join?host=192.168.0.13:7443&fp=…&invite=…"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="connect-link"
+                  />
+                  <span className="block text-[11px] text-faint">
+                    {t("connect.linkHint")}
+                  </span>
+                </label>
+                {linkError ? (
+                  <p
+                    id={linkErrorId}
+                    role="alert"
+                    className="text-[11px] leading-snug text-danger"
+                    data-testid="connect-link-error"
+                  >
+                    {t(linkErrorMessage(linkError))}
+                  </p>
+                ) : null}
+                {linkView ? (
+                  <div
+                    role="group"
+                    aria-label={t("connect.preview.label")}
+                    data-testid="connect-preview"
+                    className="space-y-1.5 rounded-sm border border-border bg-raised px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <ServerCog
+                        className="size-3.5 shrink-0 text-faint"
+                        aria-hidden
+                      />
+                      <span className="text-muted">
+                        {t("connect.preview.destination")}
+                      </span>
+                      <span
+                        className="min-w-0 flex-1 truncate text-right font-medium text-foreground"
+                        title={linkView.host}
+                        data-testid="connect-preview-host"
+                      >
+                        {linkView.host}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <ShieldCheck
+                        className="size-3.5 shrink-0 text-faint"
+                        aria-hidden
+                      />
+                      <span className="text-muted">
+                        {t("connect.preview.fingerprint")}
+                      </span>
+                      <span
+                        className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-foreground"
+                        title={linkView.fingerprint}
+                        data-testid="connect-preview-fingerprint"
+                      >
+                        {shortFingerprint(linkView.fingerprint)}
+                      </span>
+                    </div>
+                    <p
+                      className="text-[11px] leading-snug text-muted"
+                      data-testid="connect-preview-invite"
+                    >
+                      {linkView.invite
+                        ? t("connect.preview.invite")
+                        : t("connect.preview.saved")}
+                    </p>
+                    {isLoopbackHost(linkView.host) ? (
+                      <p
+                        className="flex items-start gap-1.5 rounded-sm border border-warning/35 bg-warning/10 px-2 py-1.5 text-[11px] leading-snug text-foreground"
+                        data-testid="connect-preview-loopback"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 size-3.5 shrink-0 text-warning"
+                          aria-hidden
+                        />
+                        <span>{t("connect.preview.loopback")}</span>
+                      </p>
+                    ) : null}
+                    <p className="text-[11px] leading-snug text-faint">
+                      {t("connect.preview.asWritten")}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <div className="space-y-2">
                 <label className="block space-y-1">
@@ -248,8 +392,11 @@ function ConnectDialogContent() {
                     onChange={(event) => {
                       setAddress(event.target.value);
                       // A different address means a different certificate.
+                      probeSeq.current += 1;
                       setProbe(null);
                       setTrusted(false);
+                      setProbing(false);
+                      setError(null);
                     }}
                     onBlur={() => void checkCertificate()}
                     onKeyDown={(event) => {
@@ -327,8 +474,11 @@ function ConnectDialogContent() {
                           value={manualFingerprint}
                           onChange={(event) => {
                             setManualFingerprint(event.target.value);
+                            probeSeq.current += 1;
                             setProbe(null);
                             setTrusted(false);
+                            setProbing(false);
+                            setError(null);
                           }}
                           placeholder="sha256…"
                           autoComplete="off"

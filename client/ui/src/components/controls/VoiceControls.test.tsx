@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
 import type { PttStatus, VoiceState } from "@/core/api";
 import { i18n } from "@/i18n";
-import { fixtureState } from "@/mock/fixtures";
+import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
 import { useCoreStore, useVoiceStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
@@ -321,5 +321,91 @@ describe("VoiceControls", () => {
     expect(screen.getByTestId("gate-option-continuous")).toHaveTextContent(
       "Передача всегда",
     );
+  });
+
+  it("syncs the settings store when switching transmission mode from VoiceControls so later edits do not revert it", async () => {
+    const user = userEvent.setup();
+    const settings = structuredClone(fixtureSettings);
+    settings.voice.gate = {
+      mode: "voiceActivation",
+      threshold_db: -45,
+      hold_ms: 300,
+    };
+    useSettingsStore.setState({ settings, loaded: true, error: null });
+    const setGate = vi.spyOn(coreApi, "setVoiceGate").mockResolvedValue();
+    const updateSettings = vi
+      .spyOn(coreApi, "updateSettings")
+      .mockImplementation(async (next) => next);
+    prepare();
+    renderControls();
+
+    await user.click(screen.getByTestId("control-gate"));
+    await user.click(screen.getByTestId("gate-option-pushToTalk"));
+
+    await waitFor(() =>
+      expect(setGate).toHaveBeenCalledWith({ mode: "pushToTalk" }),
+    );
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.voice.gate).toEqual({
+        mode: "pushToTalk",
+      }),
+    );
+
+    await useSettingsStore.getState().updateVoice({ outputVolume: 85 });
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voice: expect.objectContaining({
+          gate: { mode: "pushToTalk" },
+          outputVolume: 85,
+        }),
+      }),
+    );
+  });
+
+  it("marks sound settings with a warning indicator only when an audio device issue exists", () => {
+    const settings = structuredClone(fixtureSettings);
+    settings.voice.inputDevice = "unplugged-headset";
+    useSettingsStore.setState({ settings, loaded: true, error: null });
+    prepare();
+    useVoiceStore.setState({
+      devices: {
+        inputs: [
+          {
+            id: "fixture-mic",
+            name: "Built-in Mic",
+            isDefault: true,
+            channels: 1,
+            sampleRate: 48_000,
+            sampleFormat: "F32",
+          },
+        ],
+        outputs: [
+          {
+            id: "fixture-headphones",
+            name: "Headphones",
+            isDefault: true,
+            channels: 2,
+            sampleRate: 48_000,
+            sampleFormat: "F32",
+          },
+        ],
+        defaultInput: "fixture-mic",
+        defaultOutput: "fixture-headphones",
+      },
+    });
+
+    const { rerender } = renderControls();
+    expect(screen.getByTestId("device-status-dot")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-control-row").children).toHaveLength(7);
+
+    const healthy = structuredClone(fixtureSettings);
+    healthy.voice.inputDevice = null;
+    useSettingsStore.setState({ settings: healthy, loaded: true, error: null });
+    rerender(
+      <TooltipProvider delayDuration={0}>
+        <VoiceControls />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByTestId("device-status-dot")).toBeNull();
   });
 });

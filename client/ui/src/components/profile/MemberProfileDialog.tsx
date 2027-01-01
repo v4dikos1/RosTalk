@@ -46,6 +46,8 @@ export interface MemberProfileDialogProps {
   roles: RoleView[];
   channels: ChannelView[];
   locale: LocalePreference;
+  /** Shared clock for relative times; defaults to the current time. */
+  now?: number;
   /** Opens the tree for the member when the new-year plugin is live. */
   onOpenTree?: (() => void) | undefined;
 }
@@ -74,6 +76,7 @@ export function MemberProfileDialog({
   roles,
   channels,
   locale,
+  now,
   onOpenTree,
 }: MemberProfileDialogProps) {
   const { t } = useTranslation();
@@ -83,6 +86,7 @@ export function MemberProfileDialog({
   // The failure belongs to one URL and one opening: a new hash or a new
   // opening is a new attempt, so a temporary error does not stay forever.
   const [failure, setFailure] = useState<{ source: string; attempt: number } | null>(null);
+  const [fallbackNow] = useState(() => Date.now());
   const dmButton = useRef<HTMLButtonElement>(null);
 
   const profile = user ?? member;
@@ -146,7 +150,11 @@ export function MemberProfileDialog({
         })
       : !online && member && member.lastSeenAtUnixMs > 0
         ? t("memberProfile.lastSeen", {
-            time: formatRelative(member.lastSeenAtUnixMs, locale),
+            time: formatRelative(
+              member.lastSeenAtUnixMs,
+              locale,
+              now ?? fallbackNow,
+            ),
           })
         : null;
 

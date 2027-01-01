@@ -16,6 +16,392 @@ import {
   presetTheme,
 } from "@/lib/appearance";
 
+export type SettingsSearchSection =
+  | "profile"
+  | "general"
+  | "appearance"
+  | "notifications"
+  | "voice"
+  | "hotkeys"
+  | "identity"
+  | "diagnostics"
+  | "updates"
+  | "plugins"
+  | "about";
+
+export interface SettingsSearchEntry {
+  /** Matches the `data-setting-id` of the row or control in the dialog. */
+  id: string;
+  section: SettingsSearchSection;
+  labelKey: string;
+  hintKeys?: readonly string[];
+  /** Omit a row that is not rendered in the current settings state. */
+  when?: (settings: ClientSettings) => boolean;
+}
+
+/**
+ * Static index of settings labels. Searching reads these i18n keys for the
+ * active locale instead of mounting every section; only the selected section
+ * is mounted when the user jumps to a result.
+ */
+export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
+  { id: "profile.avatar", section: "profile", labelKey: "avatar.change" },
+  {
+    id: "profile.nickname",
+    section: "profile",
+    labelKey: "settings.general.nickname",
+  },
+  {
+    id: "general.language",
+    section: "general",
+    labelKey: "settings.general.language",
+  },
+  {
+    id: "general.closeToTray",
+    section: "general",
+    labelKey: "settings.general.closeToTray",
+    hintKeys: ["settings.general.closeToTrayHint"],
+  },
+  {
+    id: "general.economyMode",
+    section: "general",
+    labelKey: "settings.general.economyMode",
+    hintKeys: ["settings.general.economyModeHint"],
+  },
+  {
+    id: "general.economyMinutes",
+    section: "general",
+    labelKey: "settings.general.economyMinutes",
+    hintKeys: ["settings.general.economyMinutesHint"],
+  },
+  {
+    id: "general.restartOnboarding",
+    section: "general",
+    labelKey: "settings.general.restartOnboarding",
+    hintKeys: ["settings.general.restartOnboardingHint"],
+  },
+  {
+    id: "appearance.experimental",
+    section: "appearance",
+    labelKey: "settings.appearance.experimental",
+    hintKeys: ["settings.appearance.experimentalHint"],
+  },
+  {
+    id: "appearance.preset",
+    section: "appearance",
+    labelKey: "settings.appearance.preset",
+  },
+  {
+    id: "appearance.accent",
+    section: "appearance",
+    labelKey: "settings.appearance.accent",
+    hintKeys: ["settings.appearance.accentHint"],
+  },
+  {
+    id: "appearance.density",
+    section: "appearance",
+    labelKey: "settings.appearance.density",
+    hintKeys: ["settings.appearance.densityHint"],
+  },
+  {
+    id: "appearance.radius",
+    section: "appearance",
+    labelKey: "settings.appearance.radius",
+  },
+  {
+    id: "appearance.fontScale",
+    section: "appearance",
+    labelKey: "settings.appearance.fontScale",
+    hintKeys: ["settings.appearance.fontScaleHint"],
+  },
+  {
+    id: "notifications.enabled",
+    section: "notifications",
+    labelKey: "settings.notifications.enabled",
+    hintKeys: ["settings.notifications.enabledHint"],
+  },
+  {
+    id: "notifications.scope",
+    section: "notifications",
+    labelKey: "settings.notifications.scope",
+    hintKeys: ["settings.notifications.scopeHint"],
+  },
+  {
+    id: "notifications.showText",
+    section: "notifications",
+    labelKey: "settings.notifications.showText",
+    hintKeys: ["settings.notifications.showTextHint"],
+  },
+  {
+    id: "voice.inputDevice",
+    section: "voice",
+    labelKey: "voice.inputDevice",
+  },
+  {
+    id: "voice.outputDevice",
+    section: "voice",
+    labelKey: "voice.outputDevice",
+  },
+  { id: "voice.level", section: "voice", labelKey: "voice.level" },
+  { id: "voice.mode", section: "voice", labelKey: "voice.mode" },
+  {
+    id: "voice.threshold",
+    section: "voice",
+    labelKey: "voice.threshold",
+    hintKeys: ["voice.thresholdHint"],
+    when: (settings) => settings.voice.gate.mode === "voiceActivation",
+  },
+  {
+    id: "voice.noiseModel",
+    section: "voice",
+    labelKey: "voice.noiseModel",
+    hintKeys: ["voice.help.noiseModel"],
+  },
+  {
+    id: "voice.echoCancellation",
+    section: "voice",
+    labelKey: "voice.stages.echoCancellation",
+    hintKeys: ["voice.help.echoCancellation"],
+  },
+  {
+    id: "voice.noiseSuppression",
+    section: "voice",
+    labelKey: "voice.stages.noiseSuppression",
+    hintKeys: ["voice.help.noiseSuppression"],
+  },
+  {
+    id: "voice.gainControl",
+    section: "voice",
+    labelKey: "voice.stages.gainControl",
+    hintKeys: ["voice.help.gainControl"],
+  },
+  {
+    id: "voice.highPassFilter",
+    section: "voice",
+    labelKey: "voice.stages.highPassFilter",
+    hintKeys: ["voice.help.highPassFilter"],
+  },
+  {
+    id: "voice.outputVolume",
+    section: "voice",
+    labelKey: "voice.outputVolume",
+  },
+  {
+    id: "voice.levelVoices",
+    section: "voice",
+    labelKey: "voice.levelVoices",
+    hintKeys: ["voice.levelVoicesHint"],
+  },
+  {
+    id: "voice.soundsEnabled",
+    section: "voice",
+    labelKey: "voice.soundsEnabled",
+  },
+  {
+    id: "voice.soundsVolume",
+    section: "voice",
+    labelKey: "voice.soundsVolume",
+  },
+  {
+    id: "voice.soundGroup.channel",
+    section: "voice",
+    labelKey: "voice.soundGroups.channel",
+  },
+  {
+    id: "voice.soundGroup.microphone",
+    section: "voice",
+    labelKey: "voice.soundGroups.microphone",
+  },
+  {
+    id: "voice.soundGroup.sound",
+    section: "voice",
+    labelKey: "voice.soundGroups.sound",
+  },
+  {
+    id: "voice.soundGroup.streams",
+    section: "voice",
+    labelKey: "voice.soundGroups.streams",
+  },
+  {
+    id: "voice.soundGroup.messages",
+    section: "voice",
+    labelKey: "voice.soundGroups.messages",
+    hintKeys: ["voice.soundGroups.messagesHint"],
+  },
+  {
+    id: "voice.soundGroup.mentions",
+    section: "voice",
+    labelKey: "voice.soundGroups.mentions",
+    hintKeys: ["voice.soundGroups.mentionsHint"],
+  },
+  {
+    id: "voice.soundGroup.connection",
+    section: "voice",
+    labelKey: "voice.soundGroups.connection",
+  },
+  {
+    id: "voice.soundGroup.pushToTalk",
+    section: "voice",
+    labelKey: "voice.soundGroups.pushToTalk",
+  },
+  {
+    id: "hotkeys.background",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.background",
+    hintKeys: ["voice.hotkeys.backgroundHint"],
+  },
+  {
+    id: "hotkey.pushToTalk",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.pushToTalk",
+  },
+  {
+    id: "hotkey.toggleMute",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.toggleMute",
+  },
+  {
+    id: "hotkey.toggleDeafen",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.toggleDeafen",
+  },
+  {
+    id: "hotkey.muteChannel",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.muteChannel",
+  },
+  {
+    id: "hotkey.commandPalette",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.commandPalette",
+  },
+  {
+    id: "hotkey.openSettings",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.openSettings",
+  },
+  {
+    id: "hotkey.leaveChannel",
+    section: "hotkeys",
+    labelKey: "voice.hotkeys.leaveChannel",
+  },
+  {
+    id: "identity.chooseFile",
+    section: "identity",
+    labelKey: "settings.identity.chooseFile",
+  },
+  {
+    id: "identity.password",
+    section: "identity",
+    labelKey: "settings.identity.password",
+  },
+  {
+    id: "diagnostics.enabled",
+    section: "diagnostics",
+    labelKey: "settings.diagnostics.enabled",
+    hintKeys: ["settings.diagnostics.enabledHint"],
+  },
+  {
+    id: "diagnostics.export",
+    section: "diagnostics",
+    labelKey: "settings.diagnostics.export",
+    hintKeys: ["settings.diagnostics.exportHint"],
+  },
+  {
+    id: "diagnostics.clear",
+    section: "diagnostics",
+    labelKey: "settings.diagnostics.clear",
+    hintKeys: ["settings.diagnostics.clearHint"],
+  },
+  {
+    id: "updates.autostart",
+    section: "updates",
+    labelKey: "settings.updates.autostart",
+    hintKeys: ["settings.updates.autostartHint"],
+  },
+  {
+    id: "updates.source",
+    section: "updates",
+    labelKey: "settings.updates.source",
+    hintKeys: [
+      "settings.updates.sourceHint",
+      "settings.updates.sourceEnv",
+    ],
+  },
+  {
+    id: "updates.checkNow",
+    section: "updates",
+    labelKey: "settings.updates.checkNow",
+  },
+  {
+    id: "plugins.newYear",
+    section: "plugins",
+    labelKey: "newYearShell.title",
+  },
+];
+
+export interface SettingsSearchHit {
+  id: string;
+  section: SettingsSearchSection;
+  label: string;
+  hint: string;
+}
+
+/** Case- and diacritic-insensitive text used for setting search matching. */
+export function normalizeSettingSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Filters the static settings index for the active locale. Label matches rank
+ * above hint-only matches, then entries keep their section order.
+ */
+export function searchSettings(
+  query: string,
+  translate: (key: string) => string,
+  settings?: ClientSettings,
+): SettingsSearchHit[] {
+  const tokens = normalizeSettingSearch(query).split(" ").filter(Boolean);
+  if (tokens.length === 0) {
+    return [];
+  }
+  const joined = tokens.join(" ");
+  const ranked: { hit: SettingsSearchHit; score: number; order: number }[] = [];
+  SETTINGS_SEARCH_ENTRIES.forEach((entry, order) => {
+    if (entry.when && (!settings || !entry.when(settings))) {
+      return;
+    }
+    const label = translate(entry.labelKey);
+    const hint = (entry.hintKeys ?? []).map(translate).join(" ");
+    const normalizedLabel = normalizeSettingSearch(label);
+    const haystack = normalizeSettingSearch(`${label} ${hint}`);
+    if (!tokens.every((token) => haystack.includes(token))) {
+      return;
+    }
+    const score =
+      normalizedLabel === joined
+        ? 0
+        : normalizedLabel.startsWith(joined)
+          ? 1
+          : normalizedLabel.includes(joined)
+            ? 2
+            : 3;
+    ranked.push({
+      hit: { id: entry.id, section: entry.section, label, hint },
+      score,
+      order,
+    });
+  });
+  return ranked
+    .sort((a, b) => a.score - b.score || a.order - b.order)
+    .map((item) => item.hit);
+}
+
 /** Mirrors the Rust defaults so a failed `getSettings` still renders. */
 export const DEFAULT_SETTINGS: ClientSettings = {
   version: 4,

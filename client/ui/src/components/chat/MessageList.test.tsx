@@ -1,12 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { coreApi } from "@/core";
 import type { MessageView } from "@/core/api";
+import { i18n } from "@/i18n";
 import type { ScrollMemory } from "@/lib/chatScroll";
 import { fixtureState } from "@/mock/fixtures";
+import { useAppStore } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 
+import { ChatPanel } from "./ChatPanel";
 import { MessageList } from "./MessageList";
 
 // TanStack Virtual measures DOM nodes; jsdom has no layout. The mock returns
@@ -24,6 +29,8 @@ vi.mock("@tanstack/react-virtual", () => ({
         key: index,
         start: index * 80,
       })),
+    getOffsetForIndex: (index: number, align: string) =>
+      [index * 80 - (align === "center" ? 60 : 0), align],
     measureElement: () => {},
     measure: () => {},
     scrollToIndex: virtualizer.scrollToIndex,
@@ -150,6 +157,28 @@ async function flushFrames(times = 3) {
 }
 
 describe("MessageList", () => {
+  it("keeps the unsaved edit after the server rejects it", async () => {
+    useCoreStore.setState({ state: { ...fixtureState, selfUserId: 1 } });
+    loadMessages([{ ...message(1, "original"), senderId: 1 }]);
+    const edit = vi.spyOn(coreApi, "editMessage").mockRejectedValueOnce(new Error("offline"));
+    try {
+      render(<MessageList target={channelTarget} canManage={false} />);
+      fireEvent.click(screen.getByTestId("message-edit"));
+      const input = screen.getByTestId("message-edit-input");
+      fireEvent.change(input, { target: { value: "revised" } });
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter" });
+      });
+      expect(edit).toHaveBeenCalledWith(1, "revised");
+      expect(screen.queryByTestId("message-edit-input")).toHaveValue("revised");
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(screen.queryByTestId("message-edit-input")).toBeNull());
+    } finally {
+      edit.mockRestore();
+      useCoreStore.getState().setActionError(null);
+    }
+  });
+
   it("renders messages and keeps HTML in the body inert", () => {
     const messages = [
       message(1, "hello **world**"),
@@ -803,9 +832,7 @@ describe("MessageList scroll memory", () => {
     await flushFrames();
 
     // Date separator at 0, messages 1..8 at 1..8: message 5 is index 5.
-    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(5, {
-      align: "start",
-    });
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
     // 400 px start minus the remembered 10 px screenshot of the old layout.
     expect(list.scrollTop).toBe(390);
   });
@@ -842,9 +869,7 @@ describe("MessageList scroll memory", () => {
     });
     await flushFrames();
 
-    const call = virtualizer.scrollToIndex.mock.calls.at(-1);
-    expect(call?.[0]).toBe(3);
-    expect(call?.[1]).toEqual({ align: "start" });
+    expect(screen.getByTestId("message-list").scrollTop).toBe(3 * 80);
   });
 
   it("a new message while scrolled up does not move the feed", async () => {
@@ -917,6 +942,32 @@ describe("MessageList jump to latest", () => {
     await flushFrames(1);
     return list;
   }
+
+  it("acknowledges unread arrivals when jumping to the latest message", async () => {
+    const markRead = vi.fn().mockResolvedValue(undefined);
+    useChatStore.setState({ markRead });
+    const list = await renderScrolledUp();
+    markRead.mockClear();
+    act(() => useChatStore.getState().applyMessage(message(4, "new"), 1));
+    expect(markRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("chat-jump-latest"));
+    list.scrollTop = 1800;
+    fireEvent.scroll(list);
+    expect(markRead).toHaveBeenCalledExactlyOnceWith(channelTarget, 4);
+  });
+
+  it("lets a manual scroll up supersede a queued follow of a new message", async () => {
+    seedScroll([1, 2, 3].map((id) => message(id, "text")));
+    render(<MessageList target={channelTarget} canManage={false} />);
+    const list = giveGeometry();
+    await flushFrames();
+    virtualizer.scrollToIndex.mockClear();
+    act(() => useChatStore.getState().applyMessage(message(4, "new"), 1));
+    list.scrollTop = 300;
+    fireEvent.scroll(list);
+    await flushFrames();
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+  });
 
   it("shows the jump button only after scrolling up a screen", async () => {
     seedScroll([1, 2, 3].map((id) => message(id, `m${id}`)));
@@ -1036,5 +1087,151 @@ describe("MessageList jump to latest", () => {
       "false",
     );
     expect(screen.queryByTestId("chat-jump-count")).toBeNull();
+  });
+});
+
+describe("Find in loaded chat", () => {
+  const shortcut = { ctrlKey: true, key: "а", code: "KeyF" };
+  const input = () => within(screen.getByRole("search")).getByRole("textbox");
+  const status = () => within(screen.getByRole("search")).getByRole("status");
+  const originalLoadOlder = useChatStore.getState().loadOlder;
+
+  beforeEach(() => {
+    useCoreStore.setState({ state: { ...fixtureState, unread: [] } });
+    useChatStore.setState({
+      markRead: vi.fn().mockResolvedValue(undefined),
+      loadOlder: vi.fn().mockResolvedValue(undefined),
+    });
+    seedScroll([message(2, "two"), message(3, "three"), message(4, "two too")]);
+  });
+
+  afterEach(() => {
+    useChatStore.setState({ loadOlder: originalLoadOlder });
+    useAppStore.getState().closeSettings();
+  });
+
+  it("cycles across separators, ignores auto-follow and restores the reading anchor", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => message(i + 1, i % 12 ? "x" : "word"));
+    const conversation = conversationOf(rows)["channel:1"];
+    useChatStore.setState({
+      conversations: { "channel:1": { ...conversation, hasMore: true } },
+    });
+    useCoreStore.setState({
+      state: { ...fixtureState, unread: [{
+        channelId: 1, peerUserId: 0, unread: 10, mentions: 0,
+        lastMessageId: 25, lastReadMessageId: 15,
+        peerNickname: "",
+      }] },
+    });
+    render(<ChatPanel target={channelTarget} />, { wrapper: TooltipProvider });
+    const list = giveGeometry();
+    await flushFrames();
+    list.scrollTop = 422;
+    fireEvent.scroll(list);
+    list.focus();
+    fireEvent.keyDown(list, shortcut);
+    expect(input()).toHaveFocus();
+    fireEvent.change(input(), { target: { value: "Word" } });
+    expect(list.scrollTop).toBe(1 * 80 - 60);
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    expect(useChatStore.getState().loadOlder).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
+    expect(list.scrollTop).toBe(26 * 80 - 60);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(list.scrollTop).toBe(1 * 80 - 60);
+    virtualizer.scrollToIndex.mockClear();
+    act(() => useChatStore.getState().applyMessage({ ...message(26, "mine"), senderId: 1 }, 1));
+    await flushFrames();
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), { key: "Escape" });
+    await flushFrames();
+    expect(list).toHaveFocus();
+    expect(list.scrollTop).toBe(422);
+    expect(useChatStore.getState().markRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the selected id through a prepend, edits and deletion", () => {
+    render(<ChatPanel target={channelTarget} />, { wrapper: TooltipProvider });
+    const trigger = screen.getByRole("button", { name: /Ctrl\+F/ });
+    fireEvent.click(trigger);
+    fireEvent.change(input(), { target: { value: "two" } });
+    const next = within(screen.getByRole("search")).getByRole("button", {
+      name: i18n.t("chat.find.next"),
+    });
+    fireEvent.click(next);
+    expect(status()).toHaveTextContent(i18n.t("chat.find.position", { number: 2, total: 2 }));
+    act(() => useChatStore.getState().applyMessage(message(1, "two"), 1));
+    expect(status()).toHaveTextContent(i18n.t("chat.find.position", { number: 3, total: 3 }));
+    expect(screen.getByTestId("message-list").scrollTop).toBe(4 * 80 - 60);
+    act(() => useChatStore.getState().applyMessage(message(4, "gone"), 1));
+    expect(status()).toHaveTextContent(i18n.t("chat.find.position", { number: 1, total: 2 }));
+    for (const messageId of [1, 2]) {
+      act(() => useChatStore.getState().removeMessage({
+        channelId: 1, senderId: 2, recipientId: 0, messageId,
+      }, 1));
+    }
+    expect(status()).toHaveTextContent(i18n.t("chat.find.none"));
+    expect(next).toBeDisabled();
+    fireEvent.keyDown(input(), { key: "Escape" });
+    expect(screen.getByRole("button", { name: /Ctrl\+F/ })).toHaveFocus();
+    expect(useChatStore.getState().markRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not take shortcuts from settings, dialogs, editors, other panes or hidden chat", () => {
+    seedScroll([{ ...message(2, "edit"), senderId: 1 }]);
+    const { rerender } = render(<ChatPanel target={channelTarget} />, {
+      wrapper: TooltipProvider,
+    });
+    const list = screen.getByTestId("message-list");
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true);
+    expect(fireEvent.keyDown(screen.getByTestId("chat-input"), shortcut)).toBe(true);
+    fireEvent.click(screen.getByTestId("message-edit"));
+    expect(fireEvent.keyDown(screen.getByTestId("message-edit-input"), shortcut)).toBe(true);
+    useAppStore.getState().openSettings();
+    expect(fireEvent.keyDown(list, shortcut)).toBe(true);
+    useAppStore.getState().closeSettings();
+    rerender(<><ChatPanel target={channelTarget} /><div role="dialog" /></>);
+    expect(fireEvent.keyDown(screen.getByTestId("message-list"), shortcut)).toBe(true);
+    rerender(<ChatPanel target={channelTarget} active={false} />);
+    expect(fireEvent.keyDown(screen.getByTestId("message-list"), shortcut)).toBe(true);
+    expect(screen.queryByRole("search")).toBeNull();
+  });
+
+  it("clears local search on access loss, disconnect and tab changes", () => {
+    const { rerender } = render(<ChatPanel target={channelTarget} />, {
+      wrapper: TooltipProvider,
+    });
+    for (const change of ["permissions", "connection", "tab"]) {
+      fireEvent.keyDown(screen.getByTestId("message-list"), shortcut);
+      expect(input()).toHaveValue("");
+      fireEvent.change(input(), { target: { value: "two" } });
+      if (change === "tab") {
+        rerender(<ChatPanel target={channelTarget} active={false} />);
+      } else {
+        act(() => useCoreStore.setState({ state: {
+          ...fixtureState,
+          ...(change === "permissions" ? { permissions: null } : { connection: "reconnecting" as const }),
+        } }));
+      }
+      expect(screen.queryByRole("search")).toBeNull();
+      act(() => useCoreStore.setState({ state: fixtureState }));
+      rerender(<ChatPanel target={channelTarget} />);
+      expect(screen.queryByRole("search")).toBeNull();
+    }
+  });
+
+  it("highlights literal text without changing markup or links", () => {
+    const payload = "<img onerror=alert(1)>";
+    const row = message(2, `🐈 **bold** @Anya ${payload} https://example.invalid`);
+    seedScroll([{ ...row, mentionUserIds: [2] }]);
+    const { container } = render(<ChatPanel target={channelTarget} />, { wrapper: TooltipProvider });
+    fireEvent.keyDown(screen.getByTestId("message-list"), shortcut);
+    fireEvent.change(input(), { target: { value: payload } });
+    expect(container.querySelector("mark")).toHaveTextContent(payload);
+    expect(container.querySelector("[onerror]")).toBeNull();
+    expect(container.querySelector("strong")).toHaveTextContent("bold");
+    expect(container.querySelector("[data-mention-id]")).toHaveTextContent("@Anya");
+    expect(container.querySelector("a")).toHaveAttribute("href", "https://example.invalid");
   });
 });

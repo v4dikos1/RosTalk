@@ -35,7 +35,9 @@ function Notice({ notice }: { notice: ChatNotice }) {
   const openDm = useAppStore((state) => state.openDm);
   const selectChannel = useAppStore((state) => state.selectChannel);
   const setView = useAppStore((state) => state.setView);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const remaining = useRef(6000);
 
   useEffect(() => {
@@ -90,10 +92,14 @@ function Notice({ notice }: { notice: ChatNotice }) {
         notice.mention ? "border-danger/50" : "border-border",
       )}
       data-testid="chat-notice"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
     >
       <span
         className={cn(

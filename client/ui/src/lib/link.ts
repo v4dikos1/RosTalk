@@ -29,6 +29,22 @@ export type InviteLinkResult =
 
 const FINGERPRINT = /^[0-9a-f]{64}$/i;
 
+/** Match the core's plain host, optional port and bracketed IPv6 rules. */
+function validInviteHost(value: string): boolean {
+  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d+))?$/i.exec(value);
+  const host = match?.[1];
+  const port = match?.[2];
+  if (!host || (port !== undefined && (Number(port) < 1 || Number(port) > 65535))) {
+    return false;
+  }
+  if (host.startsWith("[")) {
+    return URL.canParse("https://" + host);
+  }
+  return host.length <= 253 && host.split(".").every(
+    (label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label),
+  );
+}
+
 export function parseInviteLink(raw: string): InviteLinkResult {
   const value = raw.trim();
   if (value.length === 0) {
@@ -46,19 +62,30 @@ export function parseInviteLink(raw: string): InviteLinkResult {
     return { ok: false, error: "invalidLink" };
   }
   // Both `rostalk://join?...` and `rostalk:join?...` are accepted by Windows.
-  const action = url.hostname || url.pathname.replace(/^\/+/, "");
-  if (action !== "join") {
+  const join = url.hostname === "join" && (url.pathname === "" || url.pathname === "/");
+  const windowsJoin = url.hostname === "" && url.pathname === "join";
+  if ((!join && !windowsJoin) || url.username || url.password || url.port) {
     return { ok: false, error: "invalidLink" };
+  }
+  // URLSearchParams.get takes the first value, while the core takes the last.
+  // Count decoded names, including empty values, before building a preview.
+  for (const key of ["host", "fp", "invite", "password"]) {
+    if (url.searchParams.getAll(key).length > 1) {
+      return { ok: false, error: "invalidLink" };
+    }
   }
   const host = url.searchParams.get("host")?.trim() ?? "";
   if (host.length === 0) {
     return { ok: false, error: "missingHost" };
   }
+  if (!validInviteHost(host)) {
+    return { ok: false, error: "invalidLink" };
+  }
   const fingerprint = url.searchParams.get("fp")?.trim() ?? "";
   if (!FINGERPRINT.test(fingerprint)) {
     return { ok: false, error: "invalidFingerprint" };
   }
-  const invite = url.searchParams.get("invite");
+  const invite = url.searchParams.get("invite")?.trim();
   const password = url.searchParams.get("password");
   return {
     ok: true,

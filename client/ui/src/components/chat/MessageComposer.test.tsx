@@ -1,12 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
-import type { UserView } from "@/core/api";
+import type { ChatTarget, MessageView, UserView } from "@/core/api";
 import { fixtureMessages } from "@/mock/chatFixtures";
 import { fixtureState } from "@/mock/fixtures";
+import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 
 import { MessageComposer } from "./MessageComposer";
@@ -70,6 +71,56 @@ const people: UserView[] = [
 ];
 
 describe("MessageComposer", () => {
+  beforeEach(() => setGifEnabled(false));
+
+  it("leaves Enter to the IME while the user confirms a candidate", () => {
+    const send = vi.spyOn(coreApi, "sendMessage").mockResolvedValue(undefined);
+    renderComposer(
+      <MessageComposer target={target} placeholder="Message" canSend canAttach uploads={uploads()} />,
+    );
+    const input = screen.getByTestId("chat-input");
+    fireEvent.change(input, { target: { value: "東京" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(send.mock.calls.length).toBe(0);
+    expect(input).toHaveValue("東京");
+  });
+
+  it("keeps edits made while waiting for send confirmation", async () => {
+    let resolve!: () => void;
+    const request = new Promise<void>((done) => { resolve = done; });
+    const send = vi.spyOn(coreApi, "sendMessage").mockReturnValue(request);
+    renderComposer(
+      <MessageComposer target={target} placeholder="Message" canSend canAttach uploads={uploads()} />,
+    );
+    const input = screen.getByTestId("chat-input");
+    fireEvent.change(input, { target: { value: "first" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.change(input, { target: { value: "second" } });
+    await act(async () => resolve());
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("second");
+    expect(screen.getByTestId("chat-send")).toBeEnabled();
+  });
+
+  it("respects the field limit when inserting an emoji from the picker", async () => {
+    const user = userEvent.setup();
+    renderComposer(
+      <MessageComposer target={target} placeholder="Message" canSend canAttach uploads={uploads()} />,
+    );
+    const input = screen.getByTestId("chat-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "a".repeat(4000) } });
+    await user.click(screen.getByTestId("chat-emoji"));
+    await user.click(await screen.findByTestId("emoji-😀"));
+    expect(input.value.length).toBe(4000);
+    input.setSelectionRange(3998, 4000);
+    await user.click(screen.getByTestId("chat-emoji"));
+    await user.click(await screen.findByTestId("emoji-😀"));
+    expect(input.value.endsWith("😀")).toBe(true);
+    expect(input.value.length).toBe(4000);
+  });
+
   it("sends on Enter and keeps Shift+Enter as a line break", async () => {
     const user = userEvent.setup();
     const state = uploads();
@@ -257,6 +308,223 @@ describe("MessageComposer", () => {
     await user.click(screen.getByRole("button", { name: "Отмена" }));
 
     expect(state.remove).toHaveBeenCalledWith(7);
+  });
+
+  it("does not intercept pasted images or call addFiles when attaching is disallowed", () => {
+    const state = uploads();
+    renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach={false}
+        uploads={state}
+      />,
+    );
+
+    const input = screen.getByTestId("chat-input");
+    const image = new File(["png"], "clip.png", { type: "image/png" });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [image] },
+    });
+
+    const notCancelled = input.dispatchEvent(event);
+    expect(notCancelled).toBe(true);
+    expect(event.defaultPrevented).toBe(false);
+    expect(state.addFiles).not.toHaveBeenCalled();
+  });
+
+  it("renders manual retry and bulk recovery controls for failed uploads without auto-sending", async () => {
+    const user = userEvent.setup();
+    const send = vi.spyOn(coreApi, "sendMessage").mockResolvedValue(undefined);
+    const retry = vi.fn();
+    const retryAllFailed = vi.fn();
+    const removeAllFailed = vi.fn();
+    const state = uploads({
+      pending: [
+        {
+          localId: 10,
+          id: null,
+          name: "shot.png",
+          size: 4096,
+          image: true,
+          progress: 0,
+          previewUrl: null,
+          error: "network",
+          retryable: true,
+        },
+        {
+          localId: 11,
+          id: null,
+          name: "huge.zip",
+          size: 30_000_000,
+          image: false,
+          progress: 0,
+          previewUrl: null,
+          error: "tooLarge",
+          retryable: false,
+        },
+      ],
+      retry,
+      retryAllFailed,
+      removeAllFailed,
+    });
+    try {
+      renderComposer(
+        <MessageComposer
+          target={target}
+          placeholder="Message"
+          canSend
+          canAttach
+          uploads={state}
+        />,
+      );
+
+      expect(screen.getByTestId("upload-queue-summary")).toHaveTextContent(
+        "Не загружено: 2",
+      );
+      // Only the retryable network error gets an inline retry button; oversize does not.
+      const retryButtons = screen.getAllByTestId("upload-retry");
+      expect(retryButtons).toHaveLength(1);
+      retryButtons[0]!.focus();
+      await user.keyboard("{Enter}");
+      expect(retry).toHaveBeenCalledWith(10);
+
+      await user.click(screen.getByTestId("upload-retry-all"));
+      expect(retryAllFailed).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByTestId("upload-clear-failed"));
+      expect(removeAllFailed).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("chat-input")).toHaveFocus();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it("disables per-chip and bulk retry controls when all 10 attachment slots are occupied until space is freed", async () => {
+    const user = userEvent.setup();
+    const retry = vi.fn();
+    const retryAllFailed = vi.fn();
+    const remove = vi.fn();
+    const removeAllFailed = vi.fn();
+    const activeItems = Array.from({ length: 10 }, (_, index) => ({
+      localId: index + 1,
+      id: index < 6 ? 100 + index : null,
+      name: index < 6 ? `ready-${index}.png` : `uploading-${index}.png`,
+      size: 1024,
+      image: true,
+      progress: index < 6 ? 1 : 0.4,
+      previewUrl: null,
+      error: null,
+    }));
+    const failedItems = [
+      {
+        localId: 11,
+        id: null,
+        name: "retry-1.png",
+        size: 2048,
+        image: true,
+        progress: 0,
+        previewUrl: null,
+        error: "network",
+        retryable: true,
+      },
+      {
+        localId: 12,
+        id: null,
+        name: "retry-2.png",
+        size: 2048,
+        image: true,
+        progress: 0,
+        previewUrl: null,
+        error: "timeout",
+        retryable: true,
+      },
+      {
+        localId: 13,
+        id: null,
+        name: "huge.zip",
+        size: 30_000_000,
+        image: false,
+        progress: 0,
+        previewUrl: null,
+        error: "tooLarge",
+        retryable: false,
+      },
+    ];
+
+    const fullQueue = uploads({
+      pending: [...activeItems, ...failedItems],
+      uploading: true,
+      readyIds: activeItems.slice(0, 6).map((item) => item.id as number),
+      remove,
+      retry,
+      retryAllFailed,
+      removeAllFailed,
+    });
+
+    const { rerender } = renderComposer(
+      <MessageComposer
+        target={target}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={fullQueue}
+      />,
+    );
+
+    expect(screen.getByTestId("upload-queue-summary")).toHaveTextContent(
+      "Не загружено: 3",
+    );
+    const fullRetryButtons = screen.getAllByTestId("upload-retry");
+    expect(fullRetryButtons).toHaveLength(2);
+    for (const button of fullRetryButtons) {
+      expect(button).toBeDisabled();
+    }
+    const retryAllButton = screen.getByTestId("upload-retry-all");
+    expect(retryAllButton).toBeDisabled();
+    expect(screen.getByTestId("upload-clear-failed")).toBeEnabled();
+
+    await user.click(fullRetryButtons[0]!);
+    await user.click(retryAllButton);
+    expect(retry).not.toHaveBeenCalled();
+    expect(retryAllFailed).not.toHaveBeenCalled();
+
+    // Freeing one occupied slot re-enables both per-chip and bulk retry controls.
+    const freedQueue = uploads({
+      pending: [...activeItems.slice(0, 9), ...failedItems],
+      uploading: true,
+      readyIds: activeItems.slice(0, 6).map((item) => item.id as number),
+      remove,
+      retry,
+      retryAllFailed,
+      removeAllFailed,
+    });
+    rerender(
+      <TooltipProvider>
+        <MessageComposer
+          target={target}
+          placeholder="Message"
+          canSend
+          canAttach
+          uploads={freedQueue}
+        />
+      </TooltipProvider>,
+    );
+
+    const enabledRetryButtons = screen.getAllByTestId("upload-retry");
+    expect(enabledRetryButtons).toHaveLength(2);
+    for (const button of enabledRetryButtons) {
+      expect(button).toBeEnabled();
+    }
+    expect(screen.getByTestId("upload-retry-all")).toBeEnabled();
+
+    await user.click(enabledRetryButtons[0]!);
+    expect(retry).toHaveBeenCalledWith(11);
+    await user.click(screen.getByTestId("upload-retry-all"));
+    expect(retryAllFailed).toHaveBeenCalledTimes(1);
   });
 
   it("offers people after @ and picks one with the keyboard without sending", async () => {
@@ -980,7 +1248,7 @@ describe("MessageComposer", () => {
     );
 
     expect(screen.queryByTestId("chat-gif")).toBeNull();
-    setGifEnabled(false);
+    act(() => setGifEnabled(false));
   });
 
   it("shows the GIF button when the catalogue is on and files may be attached", () => {
@@ -996,6 +1264,184 @@ describe("MessageComposer", () => {
     );
 
     expect(screen.getByTestId("chat-gif")).toBeInTheDocument();
+    act(() => setGifEnabled(false));
+  });
+});
+
+describe("conversation drafts", () => {
+  const channel = { kind: "channel", channelId: 1 } as const;
+  const dm = { kind: "dm", peerId: 2 } as const;
+  const original = fixtureMessages[0]!;
+  const input = () => screen.getByTestId("chat-input") as HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.change(input(), { target: { value } });
+
+  function open(chat: ChatTarget, replyTo?: MessageView) {
+    return renderComposer(
+      <MessageComposer
+        target={chat}
+        placeholder="Message"
+        canSend
+        canAttach
+        uploads={uploads()}
+        replyTo={replyTo}
+      />,
+    );
+  }
+
+  beforeEach(() => {
+    useCoreStore.setState({ state: null });
     setGifEnabled(false);
+    useChatStore.getState().clear();
+    useChatStore.getState().applyMessage(original, fixtureState.selfUserId);
+  });
+
+  it("allows a legacy online DM and drops its draft when the peer leaves", () => {
+    const legacy = { ...fixtureState, members: [] };
+    useCoreStore.getState().snapshot(legacy);
+    const first = open(dm);
+    expect(input()).toBeEnabled();
+    type("hello");
+    first.unmount();
+    // The mirror fills individual directory rows on presence updates.
+    useCoreStore.getState().delta({ type: "userUpdated", payload: fixtureState.users[0]! });
+    useCoreStore.getState().delta({ type: "userUpdated", payload: fixtureState.users[1]! });
+    const restored = open(dm);
+    expect(input()).toHaveValue("hello");
+    restored.unmount();
+    useCoreStore.getState().delta({ type: "userLeft", payload: { userId: dm.peerId } });
+    const missing = open(dm);
+    expect(input()).toBeDisabled();
+    missing.unmount();
+    useCoreStore.getState().snapshot(legacy);
+    open(dm);
+    expect(input()).toHaveValue("");
+  });
+
+  it("keeps legacy DMs read-only without write permission", () => {
+    useCoreStore.getState().snapshot({ ...fixtureState, members: [], permissions: null });
+    open(dm);
+    expect(input()).toBeDisabled();
+  });
+
+  it("honors a directory removal even with a lingering online row", () => {
+    open(dm);
+    type("private");
+    act(() => useCoreStore.getState().delta({
+      type: "memberRemoved", payload: { userId: dm.peerId },
+    }));
+    expect(input()).toBeDisabled();
+    expect(input()).toHaveValue("");
+    act(() => useCoreStore.getState().snapshot(fixtureState));
+    expect(input()).toHaveValue("");
+  });
+
+  it("restores selection and reply without typing signals, then discards only that draft", async () => {
+    const typing = vi.spyOn(coreApi, "setTyping").mockResolvedValue(undefined);
+    const storage = vi.spyOn(Storage.prototype, "setItem");
+    const first = open(channel, original);
+    type("one\ntwo");
+    input().setSelectionRange(1, 5, "backward");
+    fireEvent.select(input());
+    first.unmount();
+    const second = open(dm);
+    expect(input()).toHaveValue("");
+    expect(screen.queryByTestId("reply-draft")).toBeNull();
+    type("other");
+    second.unmount();
+    typing.mockClear();
+
+    const restored = open(channel);
+    expect(input()).toHaveValue("one\ntwo");
+    expect([input().selectionStart, input().selectionEnd, input().selectionDirection])
+      .toEqual([1, 5, "backward"]);
+    expect(screen.getByTestId("reply-draft")).toHaveTextContent(original.senderNickname);
+    expect(screen.getByRole("status")).toHaveTextContent("Черновик восстановлен");
+    expect(input()).toHaveAccessibleDescription("Черновик восстановлен");
+    expect(typing).not.toHaveBeenCalled();
+    const user = userEvent.setup();
+    screen.getByTestId("discard-draft").focus();
+    await user.keyboard("{Enter}");
+    expect(input()).toHaveFocus();
+    expect(input()).toHaveValue("");
+    expect(screen.queryByTestId("reply-draft")).toBeNull();
+    restored.unmount();
+    const discarded = open(channel);
+    expect(input()).toHaveValue("");
+    discarded.unmount();
+    open(dm);
+    expect(input()).toHaveValue("other");
+    expect(storage).not.toHaveBeenCalled();
+  });
+
+  it("resets a mounted composer on a batched reconnect with the same IDs", () => {
+    function Panel() {
+      const [selection, setSelection] = useState<MessageView | undefined>(original);
+      return (
+        <MessageComposer
+          target={channel}
+          placeholder="Message"
+          canSend
+          canAttach
+          uploads={uploads()}
+          replyTo={selection}
+          onClearReply={() => setSelection(undefined)}
+        />
+      );
+    }
+    renderComposer(<Panel />);
+    type("before");
+    act(() => {
+      useCoreStore.setState({ state: null });
+      useCoreStore.setState({ state: fixtureState });
+    });
+    expect(input()).toHaveValue("");
+    expect(screen.queryByTestId("reply-draft")).toBeNull();
+  });
+
+  it("drops a deleted reply but keeps the text and retries a failed send", async () => {
+    const send = vi.spyOn(coreApi, "sendMessage")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined);
+    const first = open(channel, original);
+    type("answer");
+    first.unmount();
+    useChatStore.getState().removeMessage({
+      channelId: 1, senderId: original.senderId, recipientId: 0, messageId: original.id,
+    }, fixtureState.selfUserId);
+    const next = open(channel);
+    expect(screen.queryByTestId("reply-draft")).toBeNull();
+    await act(async () => { fireEvent.keyDown(input(), { key: "Enter" }); });
+    expect(send).toHaveBeenCalledWith(channel, "answer", []);
+    expect(input()).toHaveValue("answer");
+    expect(screen.getByTestId("chat-send")).toBeEnabled();
+    await act(async () => { fireEvent.keyDown(input(), { key: "Enter" }); });
+    next.unmount();
+    open(channel);
+    expect(input()).toHaveValue("");
+  });
+
+  it("locks a pending send across remounts and only clears its own conversation", async () => {
+    let resolve!: () => void;
+    const request = new Promise<void>((done) => { resolve = done; });
+    const send = vi.spyOn(coreApi, "sendMessage").mockReturnValue(request);
+    const first = open(channel, original);
+    type("answer");
+    first.unmount();
+    const restored = open(channel);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(send).toHaveBeenCalledWith(channel, "answer", [], original.id);
+    restored.unmount();
+    const other = open(dm);
+    type("other");
+    other.unmount();
+    const pending = open(channel);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => resolve());
+    expect(input()).toHaveValue("");
+    expect(screen.queryByTestId("reply-draft")).toBeNull();
+    pending.unmount();
+    open(dm);
+    expect(input()).toHaveValue("other");
   });
 });

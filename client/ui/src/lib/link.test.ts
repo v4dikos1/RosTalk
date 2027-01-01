@@ -5,6 +5,51 @@ import { isLoopbackHost, parseInviteLink, shortFingerprint } from "./link";
 const fingerprint = "ab".repeat(32);
 
 describe("parseInviteLink", () => {
+  it.each([
+    ["host", "h%6fst", "other.example"],
+    ["fp", "%66p", "cd".repeat(32)],
+    ["invite", "inv%69te", "second"],
+    ["password", "pass%77ord", "second"],
+  ])("rejects repeated %s even when encoded or empty", (key, encoded, value) => {
+    const link = `rostalk://join?host=voice.example&fp=${fingerprint}&invite=first&password=first`;
+    for (const repeat of [`${key}=${value}`, `${encoded}=${value}`, `${key}=`, encoded]) {
+      expect(parseInviteLink(`${link}&${repeat}`)).toEqual({
+        ok: false,
+        error: "invalidLink",
+      });
+    }
+  });
+
+  it("rejects an empty first occurrence and identical repeats", () => {
+    const link = `hearth://join?host=voice.example&fp=${fingerprint}`;
+    for (const repeat of ["invite=&invite=second", "password&password", "host=voice.example"]) {
+      expect(parseInviteLink(`${link}&${repeat}`).ok).toBe(false);
+    }
+  });
+
+  it("preserves unique decoded fields and repeated future parameters", () => {
+    const raw = `rostalk://join/?h%6fst=[2001:db8::1]:8443&%66p=${fingerprint}&future=x&future=y&invite=a%26invite%3Db`;
+    expect(parseInviteLink(raw)).toMatchObject({
+      ok: true,
+      link: { host: "[2001:db8::1]:8443", fingerprint, invite: "a&invite=b", raw },
+    });
+  });
+
+  it.each(["user@join", ":example@join", "join/path"])(
+    "rejects malformed join targets (%s)",
+    (target) => {
+      expect(parseInviteLink(`rostalk://${target}?host=voice.example&fp=${fingerprint}`).ok).toBe(false);
+    },
+  );
+
+  it.each([
+    "user%40voice.example", "voice.example/path", "voice..example", "-bad.example",
+    "voice.example:0", "voice.example:65536", "voice.example:abc",
+    "2001:db8::1", "[2001:db8::1]x", "[:::]",
+  ])("rejects malformed server addresses (%s)", (host) => {
+    expect(parseInviteLink(`rostalk://join?host=${host}&fp=${fingerprint}`).ok).toBe(false);
+  });
+
   it("keeps the host and fingerprint exactly as given", () => {
     const result = parseInviteLink(
       `rostalk://join?host=192.168.0.13:7443&fp=${fingerprint}&invite=token`,

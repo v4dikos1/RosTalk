@@ -11,13 +11,19 @@ import {
   Play,
   RefreshCw,
   ScrollText,
+  Search,
   Settings2,
   ShieldCheck,
   Upload,
   UserRound,
   Volume2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { UserAvatar } from "@/components/common/UserAvatar";
@@ -66,6 +72,11 @@ import type {
   UpdateProgress,
 } from "@/core/api";
 import { useAcceleratorCapture } from "@/hooks/useAcceleratorCapture";
+import {
+  describeAudioDeviceIssue,
+  summarizeAudioDevices,
+  type DeviceRoleStatus,
+} from "@/lib/audioDevices";
 import { asCoreError, coreErrorKey, coreErrorText } from "@/lib/coreError";
 import { readDebugFlags } from "@/lib/debug";
 import { defaultUpdateSource, RELEASES_URL } from "@/lib/release";
@@ -76,7 +87,10 @@ import {
   assignUserHotkey,
   formatAccelerator,
   markOnboardingReset,
+  searchSettings,
   withoutConflictingUserHotkeys,
+  type SettingsSearchHit,
+  type SettingsSearchSection,
 } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import {
@@ -104,6 +118,49 @@ const sections: {
   { id: "about", icon: Info },
 ];
 
+const FOCUSABLE_SELECTOR = [
+  "input:not([disabled]):not([type='hidden'])",
+  "button:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[href]",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+function sectionLabelKey(
+  section: SettingsSection | SettingsSearchSection,
+): string {
+  if (section === "plugins") {
+    return "newYearShell.plugins";
+  }
+  return `settings.tabs.${section}`;
+}
+
+/** Focuses the control of one indexed setting after its section mounts. */
+function focusSettingIn(content: HTMLElement | null, id: string): boolean {
+  if (!content) {
+    return false;
+  }
+  const anchor = content.querySelector<HTMLElement>(
+    `[data-setting-id="${id}"]`,
+  );
+  if (!anchor) {
+    return false;
+  }
+  const control = anchor.querySelector<HTMLElement>("[data-setting-control]");
+  const scope = control ?? anchor;
+  const target =
+    (scope.matches(FOCUSABLE_SELECTOR)
+      ? scope
+      : scope.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)) ?? anchor;
+  if (!target.matches(FOCUSABLE_SELECTOR) && !target.hasAttribute("tabindex")) {
+    target.tabIndex = -1;
+  }
+  target.scrollIntoView?.({ block: "center" });
+  target.focus({ preventScroll: true });
+  return true;
+}
+
 /**
  * Profile: how other members see you, then the nickname. The default channel
  * stays in the general section; the server is the authority for the nickname,
@@ -115,8 +172,9 @@ function ProfileSection() {
   const settings = useSettingsStore((store) => store.settings);
   const update = useSettingsStore((store) => store.update);
   const state = useCoreStore((store) => store.state);
-  const [nickname, setNickname] = useState(settings?.nickname ?? "");
+  const [nicknameDraft, setNicknameDraft] = useState<string | null>(null);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const nickname = nicknameDraft ?? settings?.nickname ?? "";
 
   if (!settings) {
     return null;
@@ -141,6 +199,7 @@ function ProfileSection() {
       return;
     }
     await update({ nickname: value });
+    setNicknameDraft(null);
     if (state?.connection === "connected" && state.nickname !== value) {
       await runCoreAction(() => coreApi.setNickname(value));
     }
@@ -150,7 +209,7 @@ function ProfileSection() {
     <div className="max-w-[620px]">
       <div className="w-full max-w-[480px] rounded-md border border-border p-4">
         <SettingsGroups>
-          <div>
+          <div data-setting-id="profile.avatar">
             <SectionTitle>{t("settings.general.avatarPreview")}</SectionTitle>
             <div className="flex items-start gap-4">
               <button
@@ -207,13 +266,13 @@ function ProfileSection() {
               </div>
             </div>
           </div>
-          <div>
+          <div data-setting-id="profile.nickname">
             <SectionTitle>{t("settings.general.nickname")}</SectionTitle>
             <div className="flex items-center gap-2">
               <div className="w-[320px] shrink-0">
                 <Input
                   value={nickname}
-                  onChange={(event) => setNickname(event.target.value)}
+                  onChange={(event) => setNicknameDraft(event.target.value)}
                   maxLength={32}
                   aria-label={t("settings.general.nickname")}
                   data-testid="settings-nickname"
@@ -241,6 +300,7 @@ function GeneralSection() {
   const settings = useSettingsStore((store) => store.settings);
   const update = useSettingsStore((store) => store.update);
   const closeSettings = useAppStore((store) => store.closeSettings);
+  const [minutesDraft, setMinutesDraft] = useState<string | null>(null);
 
   if (!settings) {
     return null;
@@ -250,7 +310,10 @@ function GeneralSection() {
     <SettingsGroups className="max-w-[620px]">
       <div>
         <SectionTitle>{t("settings.general.interface")}</SectionTitle>
-        <SettingRow label={t("settings.general.language")}>
+        <SettingRow
+          label={t("settings.general.language")}
+          settingId="general.language"
+        >
           <Segmented<LocalePreference>
             value={settings.locale}
             onChange={(locale) => void update({ locale })}
@@ -268,6 +331,7 @@ function GeneralSection() {
         <SettingRow
           label={t("settings.general.closeToTray")}
           hint={t("settings.general.closeToTrayHint")}
+          settingId="general.closeToTray"
         >
           <Switch
             checked={settings.closeToTray}
@@ -278,6 +342,7 @@ function GeneralSection() {
         <SettingRow
           label={t("settings.general.economyMode")}
           hint={t("settings.general.economyModeHint")}
+          settingId="general.economyMode"
         >
           <Switch
             checked={settings.economyMode}
@@ -288,19 +353,36 @@ function GeneralSection() {
         <SettingRow
           label={t("settings.general.economyMinutes")}
           hint={t("settings.general.economyMinutesHint")}
+          settingId="general.economyMinutes"
         >
           <Input
             type="number"
             min={1}
             max={240}
-            value={settings.economyModeIdleMinutes}
+            value={minutesDraft ?? settings.economyModeIdleMinutes}
             disabled={!settings.economyMode}
             onChange={(event) => {
-              const minutes = Number.parseInt(event.target.value, 10);
+              const raw = event.target.value;
+              setMinutesDraft(raw);
+              const minutes = Number.parseInt(raw, 10);
               if (Number.isFinite(minutes)) {
                 void update({
                   economyModeIdleMinutes: Math.min(240, Math.max(1, minutes)),
                 });
+              }
+            }}
+            onBlur={() => {
+              const minutes = Number.parseInt(minutesDraft ?? "", 10);
+              if (Number.isFinite(minutes)) {
+                void update({
+                  economyModeIdleMinutes: Math.min(240, Math.max(1, minutes)),
+                });
+              }
+              setMinutesDraft(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.currentTarget.blur();
               }
             }}
             className="w-24"
@@ -312,7 +394,10 @@ function GeneralSection() {
 
       <div>
         <SectionTitle>{t("settings.general.onboarding")}</SectionTitle>
-        <div className="flex flex-wrap items-center gap-2 py-2">
+        <div
+          className="flex flex-wrap items-center gap-2 py-2"
+          data-setting-id="general.restartOnboarding"
+        >
           <Button
             size="sm"
             variant="secondary"
@@ -336,11 +421,34 @@ function GeneralSection() {
   );
 }
 
+// The core has a single loopback. A command from a reopened Voice section
+// supersedes any cleanup still waiting on the previous section's IPC.
+let micTestGeneration = 0;
+type MicTestCleanup = "none" | "stop" | "retry";
+
+async function stopMicTestOnExit(
+  pending: MicTestCleanup | Promise<MicTestCleanup>,
+) {
+  const generation = micTestGeneration;
+  const action = await pending;
+  if (action === "none" || generation !== micTestGeneration) return;
+
+  try {
+    await coreApi.setVoiceMicTest(false);
+  } catch {
+    // Allow one retry in total, including a failed manual stop.
+    if (action === "stop" && generation === micTestGeneration) {
+      await coreApi.setVoiceMicTest(false).catch(() => {});
+    }
+  }
+}
+
 function VoiceSection() {
   const { t } = useTranslation();
   const settings = useSettingsStore((store) => store.settings);
   const updateVoice = useSettingsStore((store) => store.updateVoice);
   const devices = useVoiceStore((store) => store.devices);
+  const refreshing = useVoiceStore((store) => store.refreshing);
   const voiceState = useVoiceStore((store) => store.state);
   const levelDb = useVoiceStore((store) => store.levels?.selfLevelDb ?? -100);
   const [importingSound, setImportingSound] = useState<
@@ -350,26 +458,47 @@ function VoiceSection() {
     event: SoundEvent | null;
     key: string;
   } | null>(null);
+  const [recoveringDevice, setRecoveringDevice] = useState(false);
+  const recoveringDeviceRef = useRef(false);
+  const [micTestErrorContext, setMicTestErrorContext] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     void useVoiceStore.getState().refresh();
   }, []);
 
-  // The loopback keeps the microphone open and used to stay on after the
-  // panel's ear was removed. Leaving the voice tab always stops it once.
-  const micTestRunning = voiceState?.micTest === true;
-  const micTestRunningRef = useRef(micTestRunning);
+  const testing = voiceState?.micTest === true;
+  const micTestContext = `${testing}:${settings?.voice.inputDevice ?? ""}:${settings?.voice.outputDevice ?? ""}`;
+  const micTestError = micTestErrorContext === micTestContext;
+  const micTestCleanup = useRef<MicTestCleanup | Promise<MicTestCleanup>>(
+    testing ? "stop" : "none",
+  );
   useEffect(() => {
-    micTestRunningRef.current = micTestRunning;
-  }, [micTestRunning]);
+    micTestCleanup.current = testing ? "stop" : "none";
+  }, [testing]);
   useEffect(
     () => () => {
-      if (micTestRunningRef.current) {
-        void coreApi.setVoiceMicTest(false).catch(() => {});
-      }
+      void stopMicTestOnExit(micTestCleanup.current);
     },
     [],
   );
+
+  function toggleMicTest() {
+    setMicTestErrorContext(null);
+    const contextAtCall = micTestContext;
+    micTestGeneration++;
+    // A snapshot may lag behind the command. Wait for its outcome on exit
+    // so a late start cannot overtake cleanup or a failed stop escape it.
+    const previous = micTestCleanup.current;
+    micTestCleanup.current = coreApi.setVoiceMicTest(!testing).then(
+      () => (testing ? "none" : "stop"),
+      () => {
+        setMicTestErrorContext(contextAtCall);
+        return testing ? "retry" : previous;
+      },
+    );
+  }
 
   if (!settings) {
     return null;
@@ -425,8 +554,98 @@ function VoiceSection() {
       setImportingSound(null);
     }
   };
-  const testing = voiceState?.micTest === true;
   const available = (devices?.inputs.length ?? 0) > 0;
+  const deviceSummary = summarizeAudioDevices(voice, voiceState, devices);
+  const deviceIssue = describeAudioDeviceIssue(deviceSummary, t);
+  const roleHint = (status: DeviceRoleStatus): string | undefined => {
+    switch (status.kind) {
+      case "fallback":
+        return status.activeDevice
+          ? t("voice.deviceStatus.fallbackHint", {
+              device: status.activeDevice.name,
+            })
+          : t("voice.deviceStatus.missingHint");
+      case "missing":
+        return t("voice.deviceStatus.missingHint");
+      case "none":
+        return t(
+          status.role === "input"
+            ? "voice.deviceStatus.noneInputHint"
+            : "voice.deviceStatus.noneOutputHint",
+        );
+      case "mismatch":
+        return status.activeDevice
+          ? t("voice.deviceStatus.mismatchHint", {
+              device: status.activeDevice.name,
+            })
+          : undefined;
+      case "ok":
+        return status.savedId === null && status.defaultDevice
+          ? t("voice.deviceStatus.defaultDeviceHint", {
+              device: status.defaultDevice.name,
+            })
+          : undefined;
+      default:
+        return undefined;
+    }
+  };
+
+  async function switchToDefaultDevices() {
+    if (
+      recoveringDeviceRef.current ||
+      deviceSummary.recoverableToDefault.length === 0
+    ) {
+      return;
+    }
+    recoveringDeviceRef.current = true;
+    setRecoveringDevice(true);
+    try {
+      const patch: { inputDevice?: null; outputDevice?: null } = {};
+      if (deviceSummary.recoverableToDefault.includes("input")) {
+        patch.inputDevice = null;
+      }
+      if (deviceSummary.recoverableToDefault.includes("output")) {
+        patch.outputDevice = null;
+      }
+      await updateVoice(patch);
+    } finally {
+      recoveringDeviceRef.current = false;
+      setRecoveringDevice(false);
+    }
+  }
+
+  async function reapplySavedDevices() {
+    if (recoveringDeviceRef.current || deviceSummary.reapplyable.length === 0) {
+      return;
+    }
+    recoveringDeviceRef.current = true;
+    setRecoveringDevice(true);
+    try {
+      if (
+        deviceSummary.reapplyable.includes("input") &&
+        deviceSummary.input.savedId
+      ) {
+        await runCoreAction(() =>
+          coreApi.setVoiceInputDevice(deviceSummary.input.savedId),
+        );
+      }
+      if (
+        deviceSummary.reapplyable.includes("output") &&
+        deviceSummary.output.savedId
+      ) {
+        await runCoreAction(() =>
+          coreApi.setVoiceOutputDevice(deviceSummary.output.savedId),
+        );
+      }
+      await useVoiceStore.getState().refresh();
+    } finally {
+      recoveringDeviceRef.current = false;
+      setRecoveringDevice(false);
+    }
+  }
+
+  const inputHint = roleHint(deviceSummary.input);
+  const outputHint = roleHint(deviceSummary.output);
   const threshold =
     voice.gate.mode === "voiceActivation"
       ? voice.gate.threshold_db ?? voice.activationThresholdDb ?? -45
@@ -443,13 +662,88 @@ function VoiceSection() {
           <Button
             size="xs"
             variant="ghost"
+            disabled={refreshing}
+            aria-busy={refreshing}
+            data-testid="settings-devices-refresh"
             onClick={() => void useVoiceStore.getState().refresh()}
           >
             <RefreshCw className="size-3" aria-hidden />
             {t("voice.refresh")}
           </Button>
         </div>
-        <SettingRow label={t("voice.inputDevice")}>
+        {deviceIssue ? (
+          <div
+            data-testid="settings-device-status"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2"
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertTriangle
+                className="mt-0.5 size-3.5 shrink-0 text-warning"
+                aria-hidden
+              />
+              <div className="min-w-0">
+                <p
+                  role="status"
+                  data-testid="settings-device-status-title"
+                  className="text-[12px] font-medium text-foreground"
+                >
+                  {deviceIssue.title}
+                </p>
+                <p
+                  data-testid="settings-device-status-detail"
+                  className="text-[11px] text-muted"
+                >
+                  {deviceIssue.detail}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {deviceSummary.recoverableToDefault.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={recoveringDevice}
+                  aria-busy={recoveringDevice}
+                  data-testid="settings-device-use-default"
+                  onClick={() => void switchToDefaultDevices()}
+                >
+                  {t("voice.deviceStatus.useSystemDefault")}
+                </Button>
+              ) : null}
+              {deviceSummary.reapplyable.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={recoveringDevice}
+                  aria-busy={recoveringDevice}
+                  data-testid="settings-device-apply"
+                  onClick={() => void reapplySavedDevices()}
+                >
+                  {t("voice.deviceStatus.applySelected")}
+                </Button>
+              ) : null}
+              {deviceSummary.recoverableToDefault.length === 0 &&
+              deviceSummary.reapplyable.length === 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={refreshing}
+                  aria-busy={refreshing}
+                  data-testid="settings-device-status-refresh"
+                  onClick={() => void useVoiceStore.getState().refresh()}
+                >
+                  <RefreshCw className="size-3" aria-hidden />
+                  {t("voice.refresh")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        <SettingRow
+          label={t("voice.inputDevice")}
+          {...(inputHint ? { hint: inputHint } : {})}
+          settingId="voice.inputDevice"
+        >
           <Select
             value={voice.inputDevice ?? "default"}
             onValueChange={(value) =>
@@ -460,6 +754,15 @@ function VoiceSection() {
             data-testid="settings-input-device"
           >
             <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
+            {voice.inputDevice !== null && !deviceSummary.input.savedDevice ? (
+              <SelectItem value={voice.inputDevice}>
+                {devices === null
+                  ? voice.inputDevice
+                  : t("voice.deviceStatus.unavailableOption", {
+                      device: voice.inputDevice,
+                    })}
+              </SelectItem>
+            ) : null}
             {devices?.inputs.map((device) => (
               <SelectItem key={device.id} value={device.id}>
                 {device.name}
@@ -467,7 +770,11 @@ function VoiceSection() {
             ))}
           </Select>
         </SettingRow>
-        <SettingRow label={t("voice.outputDevice")}>
+        <SettingRow
+          label={t("voice.outputDevice")}
+          {...(outputHint ? { hint: outputHint } : {})}
+          settingId="voice.outputDevice"
+        >
           <Select
             value={voice.outputDevice ?? "default"}
             onValueChange={(value) =>
@@ -478,6 +785,15 @@ function VoiceSection() {
             data-testid="settings-output-device"
           >
             <SelectItem value="default">{t("voice.systemDefault")}</SelectItem>
+            {voice.outputDevice !== null && !deviceSummary.output.savedDevice ? (
+              <SelectItem value={voice.outputDevice}>
+                {devices === null
+                  ? voice.outputDevice
+                  : t("voice.deviceStatus.unavailableOption", {
+                      device: voice.outputDevice,
+                    })}
+              </SelectItem>
+            ) : null}
             {devices?.outputs.map((device) => (
               <SelectItem key={device.id} value={device.id}>
                 {device.name}
@@ -486,7 +802,10 @@ function VoiceSection() {
           </Select>
         </SettingRow>
 
-        <div className="rounded-md border border-border bg-raised p-3">
+        <div
+          className="rounded-md border border-border bg-raised p-3"
+          data-setting-id="voice.level"
+        >
           <div className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 text-[12px] font-medium text-foreground">
               <Volume2 className="size-4 text-accent" aria-hidden />
@@ -509,25 +828,36 @@ function VoiceSection() {
           />
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] text-faint">
-              {available
-                ? testing
+              {testing
+                ? available
                   ? t("voice.testRunning")
-                  : t("voice.testHint")
-                : t("voice.noDevices")}
+                  : t("voice.deviceStatus.testNoInput")
+                : available
+                  ? t("voice.testHint")
+                  : t("voice.noDevices")}
             </p>
             <Button
               size="xs"
               variant={testing ? "secondary" : "outline"}
-              disabled={!available}
-              onClick={() => {
-                void coreApi.setVoiceMicTest(!testing).catch(() => {});
-              }}
+              disabled={!available && !testing}
+              onClick={toggleMicTest}
               data-testid="settings-mic-test"
             >
               {testing ? t("voice.testStop") : t("voice.testStart")}
             </Button>
           </div>
-          {voiceState?.error && !voiceState.mediaIssue ? (
+          {micTestError ? (
+            <p
+              role="alert"
+              data-testid="settings-mic-test-error"
+              className="mt-2 text-[11px] text-danger"
+            >
+              {t("voice.deviceStatus.testFailed")}
+            </p>
+          ) : null}
+          {voiceState?.error &&
+          !voiceState.mediaIssue &&
+          deviceIssue?.detail !== t("voice.deviceError") ? (
             <p className="mt-2 text-[11px] text-danger">
               {t("voice.deviceError")}
             </p>
@@ -537,7 +867,7 @@ function VoiceSection() {
 
       <div>
         <SectionTitle>{t("voice.transmission")}</SectionTitle>
-        <SettingRow label={t("voice.mode")}>
+        <SettingRow label={t("voice.mode")} settingId="voice.mode">
           <Segmented
             value={voice.gate.mode}
             onChange={(mode) =>
@@ -567,7 +897,7 @@ function VoiceSection() {
           />
         </SettingRow>
         {voice.gate.mode === "voiceActivation" ? (
-          <div className="py-2">
+          <div className="py-2" data-setting-id="voice.threshold">
             <div className="flex items-center justify-between text-[11px] text-muted">
               <span>{t("voice.threshold")}</span>
               <span className="tabular-nums text-foreground">
@@ -610,6 +940,7 @@ function VoiceSection() {
         <SettingRow
           label={t("voice.noiseModel")}
           help={t("voice.help.noiseModel")}
+          settingId="voice.noiseModel"
         >
           <Select
             value={voice.processing.noiseModel}
@@ -644,6 +975,7 @@ function VoiceSection() {
             key={stage}
             label={t(`voice.stages.${stage}`)}
             help={t(`voice.help.${stage}`)}
+            settingId={`voice.${stage}`}
           >
             <Switch
               checked={voice.processing[stage]}
@@ -660,7 +992,10 @@ function VoiceSection() {
 
       <div>
         <SectionTitle>{t("voice.soundSection")}</SectionTitle>
-        <SettingRow label={t("voice.outputVolume")}>
+        <SettingRow
+          label={t("voice.outputVolume")}
+          settingId="voice.outputVolume"
+        >
           <div className="flex items-center gap-2">
             <Slider
               className="w-40"
@@ -683,6 +1018,7 @@ function VoiceSection() {
         <SettingRow
           label={t("voice.levelVoices")}
           hint={t("voice.levelVoicesHint")}
+          settingId="voice.levelVoices"
         >
           <Switch
             checked={voice.levelVoices}
@@ -693,7 +1029,10 @@ function VoiceSection() {
             data-testid="settings-level-voices"
           />
         </SettingRow>
-        <SettingRow label={t("voice.soundsEnabled")}>
+        <SettingRow
+          label={t("voice.soundsEnabled")}
+          settingId="voice.soundsEnabled"
+        >
           <Switch
             checked={voice.sounds.enabled}
             onCheckedChange={(enabled) =>
@@ -704,7 +1043,10 @@ function VoiceSection() {
             aria-label={t("voice.soundsEnabled")}
           />
         </SettingRow>
-        <SettingRow label={t("voice.soundsVolume")}>
+        <SettingRow
+          label={t("voice.soundsVolume")}
+          settingId="voice.soundsVolume"
+        >
           <div className="flex items-center gap-2">
             <Slider
               className="w-40"
@@ -730,7 +1072,11 @@ function VoiceSection() {
         </SettingRow>
         <div className="rounded-md border border-border">
           {SOUND_GROUPS.map(([group, events, hint]) => (
-            <div key={group} className="border-b border-border last:border-b-0">
+            <div
+              key={group}
+              className="border-b border-border last:border-b-0"
+              data-setting-id={`voice.soundGroup.${group}`}
+            >
               <div className="flex items-center justify-between gap-3 px-3 py-2">
                 <div className="min-w-0">
                   <span className="block text-[12px] font-medium text-foreground">
@@ -1093,6 +1439,7 @@ function HotkeysSection() {
       <SettingRow
         label={t("voice.hotkeys.background")}
         hint={t("voice.hotkeys.backgroundHint")}
+        settingId="hotkeys.background"
       >
         <Switch
           // The owner's wording is the master switch: checked means "do not
@@ -1132,6 +1479,7 @@ function HotkeysSection() {
             <div
               key={action}
               className="flex items-center justify-between gap-3 px-3 py-2"
+              data-setting-id={`hotkey.${action}`}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-[12px] text-foreground">
@@ -1364,6 +1712,7 @@ function IdentitySection() {
             onChange={(value) => {
               setMode(value);
               setPath(null);
+              setPassword("");
               setDone(null);
               setError(null);
             }}
@@ -1377,7 +1726,12 @@ function IdentitySection() {
           {t("settings.identity.transferHint")}
         </p>
         <div className="mt-2 flex items-center gap-1.5">
-          <Button size="sm" variant="secondary" onClick={() => void chooseFile()}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void chooseFile()}
+            data-setting-id="identity.chooseFile"
+          >
             {mode === "export" ? (
               <Download className="size-3.5" aria-hidden />
             ) : (
@@ -1402,6 +1756,7 @@ function IdentitySection() {
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="new-password"
             data-testid="identity-password"
+            data-setting-id="identity.password"
           />
         </label>
         <div className="mt-2 flex items-center gap-2">
@@ -1516,6 +1871,7 @@ function UpdatesSection() {
         <SettingRow
           label={t("settings.updates.autostart")}
           hint={t("settings.updates.autostartHint")}
+          settingId="updates.autostart"
         >
           <Switch
             checked={settings.autostart}
@@ -1539,6 +1895,7 @@ function UpdatesSection() {
             className="min-w-0 flex-1"
             spellCheck={false}
             data-testid="settings-update-source"
+            data-setting-id="updates.source"
           />
           <Button
             size="sm"
@@ -1563,6 +1920,7 @@ function UpdatesSection() {
             disabled={busy !== null}
             onClick={() => void checkNow()}
             data-testid="settings-check-updates"
+            data-setting-id="updates.checkNow"
           >
             {busy === "check" ? (
               <Loader2 className="size-3.5 animate-spin" aria-hidden />
@@ -1740,13 +2098,91 @@ export function SettingsDialog() {
   const section = useAppStore((state) => state.settingsSection);
   const closeSettings = useAppStore((state) => state.closeSettings);
   const setSection = useAppStore((state) => state.setSettingsSection);
+  const settings = useSettingsStore((state) => state.settings);
   const contentRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [focusTick, setFocusTick] = useState(0);
+
+  const hasQuery = query.trim().length > 0;
+  const results = hasQuery
+    ? searchSettings(query, (key) => t(key), settings ?? undefined)
+    : [];
+  const active =
+    results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
+
+  // Each section starts at its own top instead of inheriting the previous
+  // section's scroll offset.
+  useEffect(() => {
+    const node = contentRef.current;
+    if (node) {
+      node.scrollTop = 0;
+    }
+  }, [section, open]);
+
+  useEffect(() => {
+    const id = pendingFocusRef.current;
+    if (!id) {
+      return;
+    }
+    pendingFocusRef.current = null;
+    const focused = focusSettingIn(contentRef.current, id);
+    if (!focused) {
+      contentRef.current?.focus();
+    }
+  }, [focusTick, section]);
+
+  function resetSearch() {
+    pendingFocusRef.current = null;
+    setQuery("");
+    setActiveIndex(0);
+  }
+
+  function jumpTo(hit: SettingsSearchHit) {
+    pendingFocusRef.current = hit.id;
+    setSection(hit.section as SettingsSection);
+    setQuery("");
+    setActiveIndex(0);
+    setFocusTick((tick) => tick + 1);
+  }
+
+  function handleSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
+    if (event.key === "Escape") {
+      if (query.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        resetSearch();
+      }
+      return;
+    }
+    if (results.length === 0) {
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((active + 1) % results.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((active - 1 + results.length) % results.length);
+    } else if (event.key === "Enter") {
+      const hit = results[active];
+      if (hit) {
+        event.preventDefault();
+        jumpTo(hit);
+      }
+    }
+  }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         if (!next) {
+          resetSearch();
           closeSettings();
         }
       }}
@@ -1761,7 +2197,14 @@ export function SettingsDialog() {
         data-testid="settings-dialog"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          resetSearch();
           contentRef.current?.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (query.length > 0) {
+            event.preventDefault();
+            resetSearch();
+          }
         }}
       >
         <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-4 pr-12">
@@ -1783,38 +2226,110 @@ export function SettingsDialog() {
             aria-label={t("settings.title")}
             className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-border p-2"
           >
-            {sections.map((item) => {
-              const Icon = item.icon;
-              const selected = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  data-testid={`settings-tab-${item.id}`}
-                  onClick={() => setSection(item.id)}
-                  className={cn(
-                    "flex h-8 items-center gap-2 rounded-sm px-2 text-left text-[13px] whitespace-nowrap",
-                    selected
-                      ? "bg-active text-foreground"
-                      : "text-muted hover:bg-hover hover:text-foreground",
-                  )}
-                >
-                  <Icon
+            <div className="relative mb-1">
+              <Search
+                className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-faint"
+                aria-hidden
+              />
+              <Input
+                data-testid="settings-search"
+                role="combobox"
+                aria-label={t("settings.search.label")}
+                aria-expanded={hasQuery}
+                aria-controls={hasQuery ? "settings-search-results" : undefined}
+                aria-activedescendant={
+                  active >= 0 ? `settings-search-option-${active}` : undefined
+                }
+                aria-autocomplete="list"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={t("settings.search.placeholder")}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                className="h-7 pl-7 pr-2 text-[12px]"
+              />
+            </div>
+            {hasQuery ? (
+              <div
+                id="settings-search-results"
+                data-testid="settings-search-results"
+                role={results.length > 0 ? "listbox" : undefined}
+                aria-label={
+                  results.length > 0 ? t("settings.search.results") : undefined
+                }
+                className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"
+              >
+                {results.length === 0 ? (
+                  <p
+                    role="status"
+                    data-testid="settings-search-empty"
+                    className="px-2 py-1 text-[11px] leading-snug text-faint"
+                  >
+                    {t("settings.search.noResults")}
+                  </p>
+                ) : (
+                  results.map((hit, index) => (
+                    <button
+                      key={hit.id}
+                      id={`settings-search-option-${index}`}
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={index === active}
+                      title={hit.hint || undefined}
+                      data-testid={`settings-search-result-${hit.id}`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={() => jumpTo(hit)}
+                      className={cn(
+                        "flex min-w-0 flex-col rounded-sm px-2 py-1 text-left",
+                        index === active
+                          ? "bg-active text-foreground"
+                          : "text-muted hover:bg-hover hover:text-foreground",
+                      )}
+                    >
+                      <span className="truncate text-[12px]">{hit.label}</span>
+                      <span className="truncate text-[10px] text-faint">
+                        {t(sectionLabelKey(hit.section))}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : (
+              sections.map((item) => {
+                const Icon = item.icon;
+                const selected = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={selected ? "page" : undefined}
+                    data-testid={`settings-tab-${item.id}`}
+                    onClick={() => setSection(item.id)}
                     className={cn(
-                      "size-4",
-                      selected ? "text-accent" : "text-faint",
+                      "flex h-8 items-center gap-2 rounded-sm px-2 text-left text-[13px] whitespace-nowrap",
+                      selected
+                        ? "bg-active text-foreground"
+                        : "text-muted hover:bg-hover hover:text-foreground",
                     )}
-                    aria-hidden
-                  />
-                  {t(
-                    item.id === "plugins" ? "newYearShell.plugins" : item.id === "identity"
-                      ? "settings.tabs.identity"
-                      : `settings.tabs.${item.id}`,
-                  )}
-                </button>
-              );
-            })}
+                  >
+                    <Icon
+                      className={cn(
+                        "size-4",
+                        selected ? "text-accent" : "text-faint",
+                      )}
+                      aria-hidden
+                    />
+                    {t(sectionLabelKey(item.id))}
+                  </button>
+                );
+              })
+            )}
             <p className="mt-auto px-2 py-2 text-[10px] leading-snug text-faint">
               {t("settings.about.buildValue")}
             </p>

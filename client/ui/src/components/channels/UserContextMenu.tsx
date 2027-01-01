@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/popover";
 import { Select, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { coreApi } from "@/core";
+import { coreApi, type CoreState } from "@/core";
 import { useAcceleratorCapture } from "@/hooks/useAcceleratorCapture";
 import {
   memberBan,
@@ -23,19 +23,19 @@ import {
 } from "@/lib/admin";
 import { currentVoiceChannelId, joinVoiceChannel } from "@/lib/channels";
 import { asCoreError, coreErrorText } from "@/lib/coreError";
-import { toggleUserMute } from "@/lib/localMute";
 import { hasExplicit, highestPosition } from "@/lib/permissions";
 import {
   assignUserHotkey,
   formatAccelerator,
   participantKey,
   participantPreference,
+  withParticipant,
 } from "@/lib/settings";
 import { canJoinUserChannel, userStatusLine } from "@/lib/userStatus";
 import { cn } from "@/lib/utils";
 import { useAppStore, type UserMenuTarget } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
-import { useCoreStore } from "@/store/coreStore";
+import { useCoreStore, useVoiceStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 
 /**
@@ -56,6 +56,13 @@ export function UserContextMenu() {
   return <UserContextMenuBody key={target.userId} target={target} />;
 }
 
+function isCurrentParticipant(state: CoreState | null, id: number, key: string) {
+  return state?.connection === "connected" &&
+    !!state.server?.id &&
+    participantKey(state.server.id, id) === key &&
+    state.users.some((item) => item.id === id);
+}
+
 function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
   const { t } = useTranslation();
   const close = useAppStore((state) => state.closeUserMenu);
@@ -63,14 +70,19 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
   const openDm = useAppStore((state) => state.openDm);
   const state = useCoreStore((store) => store.state);
   const settings = useSettingsStore((store) => store.settings);
-  const setParticipant = useSettingsStore((store) => store.setParticipant);
   const updateVoice = useSettingsStore((store) => store.updateVoice);
   const user = state?.users.find((item) => item.id === target.userId);
   const key = user ? participantKey(state?.server?.id ?? null, user.id) : "";
   const preference = participantPreference(settings, key);
   const userHotkey = settings?.voice.userHotkeys.find((entry) => entry.key === key);
-  const [volume, setVolume] = useState(preference.volume);
-  const [muted, setMuted] = useState(preference.muted);
+  const channelMuted = useVoiceStore(
+    (store) => store.state?.channelMute.includes(target.userId) ?? false,
+  );
+  const muted = preference.muted || channelMuted;
+  const canEdit = !!settings && !!state?.server?.id && state.connection === "connected";
+  const [draft, setDraft] = useState<number | null>(null);
+  const volume = draft ?? preference.volume;
+  const pending = useRef<{ timer: number; commit: () => void } | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
   const [moderation, setModeration] = useState<"kick" | "ban" | null>(null);
   const [reason, setReason] = useState("");
@@ -80,26 +92,91 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ReturnType<typeof asCoreError> | null>(null);
   const sliderRef = useRef<HTMLInputElement>(null);
+  const muteRef = useRef<HTMLButtonElement>(null);
+
+  function cancelDrag() {
+    if (pending.current) {
+      window.clearTimeout(pending.current.timer);
+      pending.current = null;
+      setDraft(null);
+    }
+  }
 
   useEffect(() => {
-    sliderRef.current?.focus();
-  }, []);
+    const id = target.userId;
+    // A hotkey for somebody else also sends the entire preference list.
+    const stopSettings = useSettingsStore.subscribe(({ settings }, previous) => {
+      if (!pending.current) return;
+      const saved = participantPreference(settings, key);
+      const before = participantPreference(previous.settings, key);
+      if (!settings || saved.volume !== before.volume || saved.muted !== before.muted) {
+        cancelDrag();
+      }
+    });
+    const stopVoice = useVoiceStore.subscribe(({ state }) => {
+      if (pending.current && state?.channelMute.includes(id)) cancelDrag();
+    });
+    const stopCore = useCoreStore.subscribe(({ state }) => {
+      if (!isCurrentParticipant(state, id, key)) {
+        cancelDrag();
+        close();
+      }
+    });
+    return () => {
+      stopSettings();
+      stopVoice();
+      stopCore();
+      const last = pending.current;
+      if (last) {
+        window.clearTimeout(last.timer);
+        pending.current = null;
+        last.commit();
+      }
+    };
+  }, [close, key, target.userId]);
 
-  // A global participant key changes the saved preference without touching
-  // this menu; follow the settings mirror so the menu shows the new state
-  // instead of writing the old one back (P36). A store subscription is used
-  // because the mirror is an external system, not a value to copy on render.
-  useEffect(
-    () =>
-      useSettingsStore.subscribe((state) => {
-        const saved = participantPreference(state.settings, key);
-        setVolume((current) =>
-          current === saved.volume ? current : saved.volume,
-        );
-        setMuted((current) => (current === saved.muted ? current : saved.muted));
-      }),
-    [key],
-  );
+  function saveVolume(next: number, toggleMute = false) {
+    const current = useCoreStore.getState().state;
+    const id = target.userId;
+    if (current?.selfUserId === id || !isCurrentParticipant(current, id, key)) return;
+    const { settings, applyParticipants } = useSettingsStore.getState();
+    if (!settings) return;
+    const saved = participantPreference(settings, key);
+    const overlay = useVoiceStore.getState().state?.channelMute.includes(id);
+    // The keyed command also syncs the running mixer. Passing muted=false
+    // removes this user from mute-all, so only an explicit unmute may do that.
+    if (!toggleMute && (overlay || saved.volume === next)) return;
+    const nextMute = toggleMute ? !(saved.muted || overlay) : saved.muted;
+    const optimistic = withParticipant(settings, key, next, nextMute);
+    applyParticipants(optimistic);
+
+    // A reply carries a full list. Never replay it over a newer core event
+    // or a second edit, and never address an unscoped track after awaiting.
+    const isLatest = () => useSettingsStore.getState().settings?.participants === optimistic;
+    void coreApi.setParticipantPreference(key, next, nextMute).then(
+      (list) => {
+        if (isLatest()) applyParticipants(list);
+      },
+      (error) => {
+        if (isLatest()) {
+          applyParticipants(settings.participants);
+          useCoreStore.getState().setActionError(asCoreError(error));
+        }
+      },
+    );
+  }
+
+  function changeVolume(next: number) {
+    cancelDrag();
+    setDraft(next);
+    const commit = () => saveVolume(next);
+    const timer = window.setTimeout(() => {
+      pending.current = null;
+      setDraft(null);
+      commit();
+    }, 180);
+    pending.current = { timer, commit };
+  }
 
   // Radix closes on Escape at the document level; the window listener keeps
   // the same behaviour when the key event is dispatched to the window.
@@ -112,36 +189,6 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [close]);
-
-  useEffect(() => {
-    if (!key || target.userId === state?.selfUserId) {
-      return;
-    }
-    // Opening the menu must not write the saved state back: the core is the
-    // source of truth, and a mute made by a global key would otherwise be
-    // reverted 180 ms later (P36).
-    if (volume === preference.volume && muted === preference.muted) {
-      return;
-    }
-    const identity = `${target.userId}:voice`;
-    const timer = window.setTimeout(() => {
-      void setParticipant(key, volume, muted);
-      void coreApi
-        .setVoiceParticipantVolume(identity, volume / 100)
-        .catch(() => {});
-      void coreApi.setVoiceParticipantMuted(identity, muted).catch(() => {});
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [
-    volume,
-    muted,
-    key,
-    setParticipant,
-    target.userId,
-    state?.selfUserId,
-    preference.volume,
-    preference.muted,
-  ]);
 
   function saveUserHotkey(accelerator: string | null) {
     if (!settings || !user || !key) {
@@ -279,6 +326,13 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
         role="dialog"
         aria-label={t("userMenu.title", { name: user.nickname })}
         data-testid="user-menu"
+        onOpenAutoFocus={(event) => {
+          const focus = sliderRef.current?.disabled ? muteRef.current : sliderRef.current;
+          if (focus && !focus.disabled) {
+            event.preventDefault();
+            focus.focus();
+          }
+        }}
         style={{ width }}
         className="flex flex-col gap-2 p-2.5"
       >
@@ -490,7 +544,9 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
                 step={5}
                 value={volume}
                 aria-label={t("userMenu.volume")}
-                onChange={(event) => setVolume(Number(event.target.value))}
+                className="disabled:cursor-not-allowed"
+                disabled={!canEdit || channelMuted}
+                onChange={(event) => changeVolume(Number(event.target.value))}
                 data-testid="user-menu-slider"
               />
               <div className="flex justify-between text-[10px] text-faint">
@@ -498,20 +554,20 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
                 <span>100%</span>
                 <span>200%</span>
               </div>
-              <p className="text-[10px] text-faint">{t("userMenu.volumeHint")}</p>
+              <p className="text-[10px] text-faint">
+                {channelMuted ? t("controls.scenes.channelMuted") : t("userMenu.volumeHint")}
+              </p>
             </div>
 
             <button
               type="button"
+              ref={muteRef}
               role="menuitemcheckbox"
               aria-checked={muted}
+              disabled={!canEdit}
               onClick={() => {
-                const next = !muted;
-                setMuted(next);
-                // The same path as an assigned key; it carries the slider so a
-                // pending volume is not discarded, and the debounce above
-                // mirrors both to the running track.
-                void toggleUserMute(user.id, volume);
+                cancelDrag();
+                saveVolume(volume, true);
               }}
               data-testid="user-menu-mute"
               className={cn(
@@ -570,11 +626,12 @@ function UserContextMenuBody({ target }: { target: UserMenuTarget }) {
             <button
               type="button"
               role="menuitem"
+              disabled={!canEdit || channelMuted}
               onClick={() => {
-                setVolume(100);
-                setMuted(false);
+                cancelDrag();
+                saveVolume(100);
               }}
-              className="flex h-8 items-center rounded-sm px-2 text-left text-[11px] text-faint hover:bg-hover hover:text-foreground"
+              className="flex h-8 items-center rounded-sm px-2 text-left text-[11px] text-faint enabled:hover:bg-hover enabled:hover:text-foreground disabled:opacity-50"
             >
               {t("userMenu.reset")}
             </button>

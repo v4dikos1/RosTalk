@@ -1,11 +1,19 @@
-import { Hash, Volume2, VolumeX, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Hash, ListFilter, Search, Volume2, VolumeX, X } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { UserStateIcons } from "@/components/channels/UserStateIcons";
 import { PresenceDot } from "@/components/common/PresenceDot";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { MemberProfileDialog } from "@/components/profile/MemberProfileDialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectItem } from "@/components/ui/select";
 import { coreApi } from "@/core";
 import { useAppStore } from "@/store/appStore";
 import { useChatStore } from "@/store/chatStore";
@@ -13,11 +21,24 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 import { StreamViewerCount } from "@/components/streams/StreamViewers";
 import type { ChannelView, MemberView, RoleView, UserView } from "@/core/api";
+import { flattenChannels } from "@/lib/channels";
+import {
+  emptyMemberFilter,
+  isMemberFilterActive,
+  matchesMemberFilter,
+  memberRoleNames,
+  roleFilterOptions,
+  type MemberDirectoryEntry,
+  type MemberFilter,
+  type MemberVoiceFilter,
+} from "@/lib/memberDirectory";
 import { roleName, roleNameStyle } from "@/lib/roles";
 import { participantKey } from "@/lib/settings";
 import { streamViewers } from "@/lib/streamViewers";
 import { formatRelative } from "@/lib/time";
 import { cn } from "@/lib/utils";
+
+const RELATIVE_TIME_TICK_MS = 30_000;
 
 export interface MembersPaneProps {
   /** The open channel; its voice members come first. */
@@ -101,7 +122,28 @@ export function MembersPane({
   // Focus target for a close that was not requested by the page (a departed
   // participant or a server switch). It is written only in event handlers.
   const profileRestore = useRef<HTMLElement | null>(null);
+  // Stable identity of the row that opened the profile: a member who comes
+  // online or moves to another group gets a new button, so the old node alone
+  // would leave focus on the page body after Escape.
+  const profileRestoreId = useRef<number | null>(null);
   const treeRestore = useRef<HTMLElement | null>(null);
+  const treeRestoreId = useRef<number | null>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Ephemeral roster filter. It is local to this pane and is reset on a server
+  // switch so a query or role from one server never hides rows of another.
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState<MemberFilter>(emptyMemberFilter);
+  const [filterServerId, setFilterServerId] = useState(serverId);
+  const [now, setNow] = useState(() => Date.now());
+  if (filterServerId !== serverId) {
+    setFilterServerId(serverId);
+    setFilter(emptyMemberFilter());
+    setFilterOpen(false);
+  }
+  const filterActive = isMemberFilterActive(filter);
 
   const byName = useMemo(
     () => (a: UserView, b: UserView) =>
@@ -124,12 +166,10 @@ export function MembersPane({
 
   // "Online on the server" lists the other channels only: the open channel is
   // already above, and repeating it would read as a second, different group.
+  // Channels follow the tree order (parent position first), not a flat sort of
+  // per-parent positions, so the groups match the sidebar.
   const elsewhere = useMemo(() => {
-    const order = channels
-      .slice()
-      .sort(
-        (a, b) => a.position - b.position || a.name.localeCompare(b.name),
-      );
+    const order = flattenChannels(channels).map((entry) => entry.channel);
     const groups: Array<{ id: number; name: string; kind: ChannelView["kind"]; users: UserView[] }> =
       [];
     for (const entry of order) {
@@ -180,22 +220,197 @@ export function MembersPane({
   const onlineCount =
     channel.kind === "voice" ? inChannel.length : users.length;
 
-  const mutedAll = (channelMute?.length ?? 0) > 0;
-  // The button is only offered where the snapshot has somebody to take: the
-  // open voice channel must contain at least one other member.
+  // The core's mute-all command snapshots the caller's own voice room, not the
+  // open channel. Offering it in another room would mute the wrong people (or
+  // do nothing), so it belongs only to the channel the self row is in.
+  const selfChannelId =
+    users.find((user) => user.id === selfUserId)?.channelId ?? 0;
+  const inOwnVoiceChannel =
+    channel.kind === "voice" && selfChannelId === channel.id;
+  const mutedAll = inOwnVoiceChannel && (channelMute?.length ?? 0) > 0;
   const canMuteAll =
-    channel.kind === "voice" &&
+    inOwnVoiceChannel &&
     inChannel.some((user) => user.id !== selfUserId);
+  const manualMuted = (userId: number): boolean =>
+    userId !== selfUserId &&
+    (participants?.some(
+      (entry) =>
+        entry.key === participantKey(serverId, userId) && entry.muted,
+    ) ?? false);
   const locallyMuted = (user: UserView): boolean => {
     if (user.id === selfUserId) {
       return false;
     }
-    const manual =
-      participants?.find(
-        (entry) => entry.key === participantKey(serverId, user.id),
-      )?.muted ?? false;
-    return manual || (channelMute?.includes(user.id) ?? false);
+    return (
+      manualMuted(user.id) ||
+      (inOwnVoiceChannel && (channelMute?.includes(user.id) ?? false))
+    );
   };
+
+  const onlineEntries = useMemo(() => {
+    const map = new Map<number, MemberDirectoryEntry>();
+    for (const user of users) {
+      const channelName =
+        user.channelId === 0
+          ? t("members.noChannel")
+          : (channels.find((entry) => entry.id === user.channelId)?.name ?? "");
+      const flags = user.voice;
+      const localMuted =
+        user.id !== selfUserId &&
+        ((participants?.some(
+          (entry) =>
+            entry.key === participantKey(serverId, user.id) && entry.muted,
+        ) ?? false) ||
+          (inOwnVoiceChannel && (channelMute?.includes(user.id) ?? false)));
+      map.set(user.id, {
+        id: user.id,
+        nickname: user.nickname,
+        roleIds: user.roleIds,
+        roleNames: memberRoleNames(user.roleIds, roles, t),
+        channelName,
+        online: true,
+        inVoice: user.channelId > 0,
+        muted:
+          flags.selfMuted ||
+          flags.serverMuted ||
+          flags.selfDeafened ||
+          flags.serverDeafened ||
+          localMuted,
+        away: flags.away,
+      });
+    }
+    return map;
+  }, [
+    users,
+    channels,
+    roles,
+    t,
+    selfUserId,
+    participants,
+    serverId,
+    channelMute,
+    inOwnVoiceChannel,
+  ]);
+
+  const offlineEntries = useMemo(() => {
+    const map = new Map<number, MemberDirectoryEntry>();
+    for (const member of offline) {
+      map.set(member.id, {
+        id: member.id,
+        nickname: member.nickname,
+        roleIds: member.roleIds,
+        roleNames: memberRoleNames(member.roleIds, roles, t),
+        channelName: "",
+        online: false,
+        inVoice: false,
+        muted: false,
+        away: false,
+      });
+    }
+    return map;
+  }, [offline, roles, t]);
+
+  const visibleInChannel = useMemo(() => {
+    if (!filterActive) {
+      return inChannel;
+    }
+    return inChannel.filter((user) => {
+      const entry = onlineEntries.get(user.id);
+      return (
+        entry !== undefined && matchesMemberFilter(entry, filter, locale)
+      );
+    });
+  }, [inChannel, filterActive, onlineEntries, filter, locale]);
+
+  const visibleElsewhere = useMemo(() => {
+    if (!filterActive) {
+      return elsewhere;
+    }
+    return elsewhere
+      .map((group) => ({
+        ...group,
+        users: group.users.filter((user) => {
+          const entry = onlineEntries.get(user.id);
+          return (
+            entry !== undefined && matchesMemberFilter(entry, filter, locale)
+          );
+        }),
+      }))
+      .filter((group) => group.users.length > 0);
+  }, [elsewhere, filterActive, onlineEntries, filter, locale]);
+
+  const visibleOffline = useMemo(() => {
+    if (!filterActive) {
+      return offline;
+    }
+    return offline.filter((member) => {
+      const entry = offlineEntries.get(member.id);
+      return (
+        entry !== undefined && matchesMemberFilter(entry, filter, locale)
+      );
+    });
+  }, [offline, filterActive, offlineEntries, filter, locale]);
+
+  const totalMatches =
+    visibleInChannel.length +
+    visibleElsewhere.reduce((sum, group) => sum + group.users.length, 0) +
+    visibleOffline.length;
+
+  const roleOptions = useMemo(
+    () => roleFilterOptions(roles, t),
+    [roles, t],
+  );
+  if (
+    filter.role !== "any" &&
+    filter.role !== "none" &&
+    !roles.some((role) => String(role.id) === filter.role)
+  ) {
+    setFilter((current) => ({ ...current, role: "any" }));
+  }
+
+  useEffect(() => {
+    if (!filterOpen) {
+      return;
+    }
+    filterPanelRef.current?.querySelector("input")?.focus();
+  }, [filterOpen]);
+
+  function clearQuery() {
+    setFilter((current) => ({ ...current, query: "" }));
+    filterPanelRef.current?.querySelector("input")?.focus();
+  }
+
+  function clearFilterAndFocus() {
+    setFilter(emptyMemberFilter());
+    if (filterOpen) {
+      filterPanelRef.current?.querySelector("input")?.focus();
+    } else {
+      filterButtonRef.current?.focus();
+    }
+  }
+
+  function onFilterKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Escape") {
+      return;
+    }
+    // Events inside a portalled Select menu are not ours to handle.
+    if (
+      !(event.target instanceof Node) ||
+      !filterPanelRef.current?.contains(event.target)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (filter.query !== "") {
+      setFilter((current) => ({ ...current, query: "" }));
+    } else if (filter.role !== "any" || filter.voice !== "any") {
+      setFilter((current) => ({ ...current, role: "any", voice: "any" }));
+    } else {
+      setFilterOpen(false);
+      filterButtonRef.current?.focus();
+    }
+  }
 
   async function toggleMuteAll() {
     try {
@@ -228,6 +443,7 @@ export function MembersPane({
     }
     profileAttempt.current += 1;
     profileRestore.current = row;
+    profileRestoreId.current = user.id;
     useAppStore.getState().setAvatarViewerOpen(true);
     setProfileView({
       userId: user.id,
@@ -242,6 +458,7 @@ export function MembersPane({
   function openOffline(member: MemberView, row: HTMLElement) {
     profileAttempt.current += 1;
     profileRestore.current = row;
+    profileRestoreId.current = member.id;
     useAppStore.getState().setAvatarViewerOpen(true);
     setProfileView({
       userId: member.id,
@@ -285,23 +502,72 @@ export function MembersPane({
   }, [profileOpen]);
   useEffect(() => () => { useAppStore.getState().setAvatarViewerOpen(false); }, []);
 
-  // Focus belongs to the close, not to a row that may already be gone.
+  // Relative times in the offline list and an offline profile stay current
+  // while they are visible; the timer stops when nothing shows them.
+  const showsRelativeTime =
+    offline.length > 0 ||
+    (profileOpen && profileUser === null && profileMember !== null);
   useEffect(() => {
-    if (profileView === null && profileRestore.current?.isConnected) {
-      profileRestore.current.focus();
+    if (!showsRelativeTime) {
+      return;
     }
+    const initial = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(
+      () => setNow(Date.now()),
+      RELATIVE_TIME_TICK_MS,
+    );
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, [showsRelativeTime]);
+
+  // Focus belongs to the close, not to a DOM node that may have been replaced
+  // when the row changed groups (offline → online or another channel).
+  useEffect(() => {
+    if (profileView !== null) {
+      return;
+    }
+    const original = profileRestore.current;
+    if (original?.isConnected) {
+      original.focus();
+      return;
+    }
+    const userId = profileRestoreId.current;
+    if (userId === null) {
+      return;
+    }
+    paneRef.current
+      ?.querySelector<HTMLElement>(
+        `[data-testid="member-pane-${userId}"], [data-testid="member-pane-offline-${userId}"]`,
+      )
+      ?.focus();
   }, [profileView]);
 
   useEffect(() => {
-    if (gameTarget !== null || treeRestore.current === null) return;
-    const row = treeRestore.current;
+    if (gameTarget !== null || treeRestoreId.current === null) return;
+    const userId = treeRestoreId.current;
+    treeRestoreId.current = null;
+    const row =
+      treeRestore.current?.isConnected === true
+        ? treeRestore.current
+        : paneRef.current?.querySelector<HTMLElement>(
+            `[data-testid="member-pane-${userId}"], [data-testid="member-pane-offline-${userId}"]`,
+          );
     treeRestore.current = null;
-    const frame = requestAnimationFrame(() => { if (row.isConnected) row.focus(); });
+    const frame = requestAnimationFrame(() => { if (row?.isConnected) row.focus(); });
     return () => cancelAnimationFrame(frame);
   }, [gameTarget]);
 
+  const showVoiceSection =
+    channel.kind === "voice" && (!filterActive || visibleInChannel.length > 0);
+  const showOnlineSection = filterActive
+    ? visibleElsewhere.length > 0
+    : channel.kind === "text" || elsewhere.length > 0;
+
   return (
     <aside
+      ref={paneRef}
       data-testid="members-pane"
       data-layout={overlay ? "overlay" : "docked"}
       aria-label={t("members.title")}
@@ -318,6 +584,30 @@ export function MembersPane({
         <span className="shrink-0 text-[11px] tabular-nums text-faint">
           {onlineCount}
         </span>
+        <button
+          ref={filterButtonRef}
+          type="button"
+          aria-expanded={filterOpen}
+          aria-controls="members-filter-panel"
+          aria-label={t("members.filter.toggle")}
+          title={t("members.filter.toggle")}
+          onClick={() => setFilterOpen((open) => !open)}
+          data-testid="members-filter-toggle"
+          className={cn(
+            "relative inline-flex size-7 shrink-0 items-center justify-center rounded-sm transition-colors duration-150",
+            filterOpen || filterActive
+              ? "bg-hover text-foreground"
+              : "text-faint hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <ListFilter className="size-3.5" aria-hidden />
+          {filterActive && !filterOpen ? (
+            <span
+              className="absolute right-1 top-1 size-1.5 rounded-full bg-accent"
+              aria-hidden
+            />
+          ) : null}
+        </button>
         {canMuteAll ? (
           <button
             type="button"
@@ -350,68 +640,154 @@ export function MembersPane({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {channel.kind === "voice" ? (
-          <section aria-label={t("members.count", { count: inChannel.length })}>
-            <p className="px-2 pb-1 text-[12px] font-medium text-faint">
-              {channel.name}
-            </p>
-            {inChannel.length === 0 ? (
-              <p
-                className="px-3 py-1 text-[11px] text-faint"
-                data-testid="members-empty"
+      {filterOpen ? (
+        <div
+          ref={filterPanelRef}
+          id="members-filter-panel"
+          data-testid="members-filter-panel"
+          onKeyDown={onFilterKeyDown}
+          className="mx-1.5 mb-2 space-y-1.5 rounded-md border border-border bg-background/65 p-1.5"
+        >
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint"
+              aria-hidden
+            />
+            <Input
+              value={filter.query}
+              onChange={(event) =>
+                setFilter((current) => ({
+                  ...current,
+                  query: event.target.value,
+                }))
+              }
+              placeholder={t("members.filter.searchPlaceholder")}
+              aria-label={t("members.filter.searchLabel")}
+              className="h-7 pr-7 pl-7 text-[12px]"
+              data-testid="members-filter-query"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {filter.query !== "" ? (
+              <button
+                type="button"
+                aria-label={t("members.filter.clearSearch")}
+                title={t("members.filter.clearSearch")}
+                onClick={clearQuery}
+                data-testid="members-filter-clear-query"
+                className="absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               >
-                {t("members.empty")}
-              </p>
-            ) : (
-              <ul className="space-y-px">
-                {inChannel.map((user) => (
-                  <li key={user.id}>
-                    <MemberRow
-                      user={user}
-                      isSelf={user.id === selfUserId}
-                      roles={roles}
-                      serverId={serverId}
-                      speaking={speakingUserIds.has(user.id)}
-                      online={connected}
-                      localMuted={locallyMuted(user)}
-                      viewers={
-                        user.streaming ? streamViewers(users, user.id) : []
-                      }
-                      onPrimary={(row) => openPrimary(user, row)}
-                      onMenu={(position) => openMenu(user, position)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ) : null}
-
-        {channel.kind === "text" || elsewhere.length > 0 ? (
-          <section
-            className={cn(
-              channel.kind === "voice" && "mt-5",
-            )}
-          >
-            <p className="px-2 pb-1 text-[12px] font-medium text-faint">
-              {t("members.onlineTitle")}
-            </p>
-            {elsewhere.length === 0 ? (
-              <p className="px-3 py-1 text-[11px] text-faint">
-                {t("members.onlineEmpty")}
-              </p>
+                <X className="size-3" aria-hidden />
+              </button>
             ) : null}
-            {elsewhere.map((group) => {
-              const Icon = group.kind === "voice" ? Volume2 : Hash;
-              return (
-                <div key={group.id} className="mb-1">
-                  <p className="mt-1.5 flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-faint">
-                    <Icon className="size-3 shrink-0" aria-hidden />
-                    <span className="min-w-0 truncate">{group.name}</span>
+          </div>
+          <div className="flex gap-1.5">
+            <Select
+              value={filter.role}
+              onValueChange={(role) =>
+                setFilter((current) => ({ ...current, role }))
+              }
+              aria-label={t("members.filter.role")}
+              className="h-7 min-w-0 flex-1 px-1.5 text-[11px]"
+              contentClassName="min-w-40"
+              data-testid="members-filter-role"
+            >
+              <SelectItem value="any">{t("members.filter.roleAny")}</SelectItem>
+              <SelectItem value="none">{t("members.filter.roleNone")}</SelectItem>
+              {roleOptions.map((role) => (
+                <SelectItem key={role.id} value={String(role.id)}>
+                  {role.name}
+                </SelectItem>
+              ))}
+            </Select>
+            <Select
+              value={filter.voice}
+              onValueChange={(voice) =>
+                setFilter((current) => ({
+                  ...current,
+                  voice: voice as MemberVoiceFilter,
+                }))
+              }
+              aria-label={t("members.filter.voice")}
+              className="h-7 min-w-0 flex-1 px-1.5 text-[11px]"
+              data-testid="members-filter-voice"
+            >
+              <SelectItem value="any">
+                {t("members.filter.voiceAny")}
+              </SelectItem>
+              <SelectItem value="inVoice">
+                {t("members.filter.voiceInVoice")}
+              </SelectItem>
+              <SelectItem value="muted">
+                {t("members.filter.voiceMuted")}
+              </SelectItem>
+              <SelectItem value="away">
+                {t("members.filter.voiceAway")}
+              </SelectItem>
+            </Select>
+          </div>
+        </div>
+      ) : null}
+
+      {filterActive ? (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 text-[11px] text-faint"
+          data-testid="members-filter-status"
+        >
+          <span role="status" aria-live="polite">
+            {t("members.filter.found", { count: totalMatches })}
+          </span>
+          <button
+            type="button"
+            onClick={clearFilterAndFocus}
+            data-testid="members-filter-clear"
+            className="shrink-0 rounded-sm px-1 py-0.5 text-muted transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          >
+            {t("members.filter.clear")}
+          </button>
+        </div>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {filterActive && totalMatches === 0 ? (
+          <div
+            className="flex flex-col items-center gap-1.5 px-4 py-6 text-center"
+            data-testid="members-filter-empty"
+          >
+            <ListFilter className="size-4 text-faint" aria-hidden />
+            <p className="text-[12px] text-muted">
+              {t("members.filter.empty")}
+            </p>
+            <button
+              type="button"
+              onClick={clearFilterAndFocus}
+              data-testid="members-filter-empty-clear"
+              className="rounded-sm px-1.5 py-0.5 text-[11px] text-muted transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            >
+              {t("members.filter.clear")}
+            </button>
+          </div>
+        ) : (
+          <>
+            {showVoiceSection ? (
+              <section
+                aria-label={t("members.count", {
+                  count: visibleInChannel.length,
+                })}
+              >
+                <p className="px-2 pb-1 text-[12px] font-medium text-faint">
+                  {channel.name}
+                </p>
+                {visibleInChannel.length === 0 ? (
+                  <p
+                    className="px-3 py-1 text-[11px] text-faint"
+                    data-testid="members-empty"
+                  >
+                    {t("members.empty")}
                   </p>
+                ) : (
                   <ul className="space-y-px">
-                    {group.users.map((user) => (
+                    {visibleInChannel.map((user) => (
                       <li key={user.id}>
                         <MemberRow
                           user={user}
@@ -421,9 +797,10 @@ export function MembersPane({
                           speaking={speakingUserIds.has(user.id)}
                           online={connected}
                           localMuted={locallyMuted(user)}
-                          compact
                           viewers={
-                            user.streaming ? streamViewers(users, user.id) : []
+                            user.streaming
+                              ? streamViewers(users, user.id)
+                              : []
                           }
                           onPrimary={(row) => openPrimary(user, row)}
                           onMenu={(position) => openMenu(user, position)}
@@ -431,36 +808,87 @@ export function MembersPane({
                       </li>
                     ))}
                   </ul>
-                </div>
-              );
-            })}
-          </section>
-        ) : null}
+                )}
+              </section>
+            ) : null}
 
-        {offline.length > 0 ? (
-          <section
-            className="mt-5"
-            aria-label={t("members.offlineTitle")}
-            data-testid="members-offline"
-          >
-            <p className="px-2 pb-1 text-[12px] font-medium text-faint">
-              {t("members.offlineTitle")}
-            </p>
-            <ul className="space-y-px">
-              {offline.map((member) => (
-                <li key={member.id}>
-                  <OfflineMemberRow
-                    member={member}
-                    roles={roles}
-                    serverId={serverId}
-                    locale={locale}
-                    onPrimary={(row) => openOffline(member, row)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+            {showOnlineSection ? (
+              <section className={cn(showVoiceSection && "mt-5")}>
+                <p className="px-2 pb-1 text-[12px] font-medium text-faint">
+                  {t("members.onlineTitle")}
+                </p>
+                {visibleElsewhere.length === 0 ? (
+                  <p className="px-3 py-1 text-[11px] text-faint">
+                    {t("members.onlineEmpty")}
+                  </p>
+                ) : null}
+                {visibleElsewhere.map((group) => {
+                  const Icon = group.kind === "voice" ? Volume2 : Hash;
+                  return (
+                    <div key={group.id} className="mb-1">
+                      <p className="mt-1.5 flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-faint">
+                        <Icon className="size-3 shrink-0" aria-hidden />
+                        <span className="min-w-0 truncate">{group.name}</span>
+                      </p>
+                      <ul className="space-y-px">
+                        {group.users.map((user) => (
+                          <li key={user.id}>
+                            <MemberRow
+                              user={user}
+                              isSelf={user.id === selfUserId}
+                              roles={roles}
+                              serverId={serverId}
+                              speaking={speakingUserIds.has(user.id)}
+                              online={connected}
+                              localMuted={locallyMuted(user)}
+                              compact
+                              viewers={
+                                user.streaming
+                                  ? streamViewers(users, user.id)
+                                  : []
+                              }
+                              onPrimary={(row) => openPrimary(user, row)}
+                              onMenu={(position) => openMenu(user, position)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </section>
+            ) : null}
+
+            {visibleOffline.length > 0 ? (
+              <section
+                className={cn(
+                  showVoiceSection || showOnlineSection ? "mt-5" : "mt-1",
+                )}
+                aria-label={t("members.offlineTitle")}
+                data-testid="members-offline"
+              >
+                <p className="px-2 pb-1 text-[12px] font-medium text-faint">
+                  {t("members.offlineTitle")}
+                </p>
+                <ul className="space-y-px">
+                  {visibleOffline.map((member) => (
+                    <li key={member.id}>
+                      <OfflineMemberRow
+                        member={member}
+                        roles={roles}
+                        serverId={serverId}
+                        locale={locale}
+                        localMuted={manualMuted(member.id)}
+                        now={now}
+                        onPrimary={(row) => openOffline(member, row)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+          </>
+        )}
       </div>
       <MemberProfileDialog
         open={profileOpen}
@@ -477,7 +905,8 @@ export function MembersPane({
         roles={roles}
         channels={channels}
         locale={locale}
-        onOpenTree={connected && gameOpen && (profileUser ?? profileMember) ? () => { const peer = profileUser ?? profileMember; if (!peer) return; treeRestore.current = profileRestore.current; useAppStore.getState().openNewYear({ kind: "peer", userId: peer.id, nickname: peer.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setProfileView(null); } : undefined}
+        now={now}
+        onOpenTree={connected && gameOpen && (profileUser ?? profileMember) ? () => { const peer = profileUser ?? profileMember; if (!peer) return; treeRestore.current = profileRestore.current; treeRestoreId.current = profileRestoreId.current; useAppStore.getState().openNewYear({ kind: "peer", userId: peer.id, nickname: peer.nickname }); useAppStore.getState().setAvatarViewerOpen(false); setProfileView(null); } : undefined}
       />
     </aside>
   );
@@ -620,12 +1049,16 @@ function OfflineMemberRow({
   roles,
   serverId,
   locale,
+  localMuted,
+  now,
   onPrimary,
 }: {
   member: MemberView;
   roles: RoleView[];
   serverId: string | null;
   locale: "ru" | "en";
+  localMuted: boolean;
+  now: number;
   onPrimary: (row: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation();
@@ -664,10 +1097,21 @@ function OfflineMemberRow({
         </span>
         <span className="block truncate text-[11px] leading-tight text-faint">
           {t("members.lastSeen", {
-            time: formatRelative(member.lastSeenAtUnixMs, locale),
+            time: formatRelative(member.lastSeenAtUnixMs, locale, now),
           })}
         </span>
       </span>
+      {localMuted ? (
+        <span
+          role="img"
+          aria-label={t("users.localMuted")}
+          title={t("users.localMuted")}
+          data-testid={`member-local-muted-${member.id}`}
+          className="inline-flex shrink-0 text-danger"
+        >
+          <VolumeX className="size-3.5" aria-hidden />
+        </span>
+      ) : null}
     </button>
   );
 }

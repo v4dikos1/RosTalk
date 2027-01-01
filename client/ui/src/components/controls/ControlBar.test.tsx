@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -228,5 +228,452 @@ describe("ControlBar voice issue", () => {
     expect(screen.getByText("Голосовой канал")).toBeInTheDocument();
     expect(screen.queryByTestId("voice-issue")).not.toBeInTheDocument();
     expect(screen.queryByTestId("voice-issue-connect")).not.toBeInTheDocument();
+  });
+
+  it("disables manual voice reconnect while a join request is already in flight", async () => {
+    let finish!: () => void;
+    const join = vi.spyOn(coreApi, "joinChannel").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderBar(ptt, {
+      media: "failed",
+      mediaIssue: issue("unreachable", null, 8),
+    });
+
+    const button = screen.getByTestId("voice-issue-connect");
+    await userEvent.click(button);
+
+    expect(join).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+
+    await userEvent.click(button);
+    expect(join).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish());
+    expect(button).toBeEnabled();
+  });
+
+  it("stops the retry countdown interval once the countdown reaches zero", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 2000),
+      });
+
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Подключаемся…",
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves elapsed time when a fresh issue object repeats the same attempt and delay", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 2000, 2),
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 1 с",
+      );
+
+      // Unrelated voice updates can clone media_issue for the same attempt.
+      act(() => {
+        useVoiceStore.setState({
+          state: voiceState(ptt, {
+            media: "reconnecting",
+            mediaIssue: issue("timeout", 2000, 2),
+          }),
+        });
+      });
+
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 1 с",
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Подключаемся…",
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restarts the countdown when a new attempt repeats the same delay", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 2000, 2),
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 1 с",
+      );
+
+      act(() => {
+        useVoiceStore.setState({
+          state: voiceState(ptt, {
+            media: "reconnecting",
+            mediaIssue: issue("timeout", 2000, 3),
+          }),
+        });
+      });
+
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 2 с",
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 1 с",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restarts the countdown when a newer attempt changes the delay", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 2000, 2),
+      });
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Подключаемся…",
+      );
+
+      act(() => {
+        useVoiceStore.setState({
+          state: voiceState(ptt, {
+            media: "reconnecting",
+            mediaIssue: issue("timeout", 8000, 2),
+          }),
+        });
+      });
+
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 8 с",
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Повтор через 5 с",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows retrying without a timer for a zero delay and clears the old timer", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 4000, 2),
+      });
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => {
+        useVoiceStore.setState({
+          state: voiceState(ptt, {
+            media: "reconnecting",
+            mediaIssue: issue("timeout", 0, 2),
+          }),
+        });
+      });
+
+      expect(screen.getByTestId("voice-issue-reason")).toHaveTextContent(
+        "Подключаемся…",
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the countdown timer on unmount", () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = renderBar(ptt, {
+        media: "reconnecting",
+        mediaIssue: issue("timeout", 4000, 2),
+      });
+      expect(vi.getTimerCount()).toBe(1);
+
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers both default recovery and saved output re-apply in a mixed state", async () => {
+    const user = userEvent.setup();
+    const settings = structuredClone(fixtureSettings);
+    settings.voice.inputDevice = "unplugged-mic";
+    settings.voice.outputDevice = "usb-out";
+    useSettingsStore.setState({ settings, loaded: true, error: null });
+    const update = vi
+      .spyOn(coreApi, "updateSettings")
+      .mockImplementation(async (next) => next);
+    const setOutput = vi
+      .spyOn(coreApi, "setVoiceOutputDevice")
+      .mockResolvedValue();
+    const devices = {
+      inputs: [
+        {
+          id: "fixture-mic",
+          name: "Built-in Mic",
+          isDefault: true,
+          channels: 1,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+      ],
+      outputs: [
+        {
+          id: "fixture-speakers",
+          name: "Speakers",
+          isDefault: true,
+          channels: 2,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+        {
+          id: "usb-out",
+          name: "USB Headset",
+          isDefault: false,
+          channels: 2,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+      ],
+      defaultInput: "fixture-mic",
+      defaultOutput: "fixture-speakers",
+    };
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(devices);
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(
+      voiceState(ptt, {
+        inputDevice: "fixture-mic",
+        outputDevice: "usb-out",
+      }),
+    );
+    useVoiceStore.setState({
+      state: voiceState(ptt, {
+        inputDevice: "fixture-mic",
+        outputDevice: "fixture-speakers",
+      }),
+      levels: null,
+      stats: null,
+      previousStats: null,
+      devices,
+    });
+    render(
+      <TooltipProvider>
+        <ControlBar />
+      </TooltipProvider>,
+    );
+
+    const useDefault = screen.getByTestId("control-device-use-default");
+    const apply = screen.getByTestId("control-device-apply");
+    expect(useDefault).toBeEnabled();
+    expect(apply).toBeEnabled();
+
+    await user.click(apply);
+    expect(setOutput).toHaveBeenCalledWith("usb-out");
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("control-device-apply"),
+      ).not.toBeInTheDocument(),
+    );
+
+    await user.click(useDefault);
+    expect(update).toHaveBeenCalled();
+    expect(useSettingsStore.getState().settings?.voice.inputDevice).toBeNull();
+    // The healthy saved output selection stays intact.
+    expect(useSettingsStore.getState().settings?.voice.outputDevice).toBe(
+      "usb-out",
+    );
+  });
+
+  it("does not claim a connected voice channel while reconnecting or attached to another room", () => {
+    useCoreStore.setState((store) =>
+      store.state
+        ? {
+            state: {
+              ...store.state,
+              connection: "reconnecting",
+            },
+          }
+        : store,
+    );
+    renderBar(ptt, { media: "connected", channelId: 3 });
+
+    expect(screen.queryByText("Голосовой канал")).not.toBeInTheDocument();
+  });
+
+  it("shows compact device fallback feedback and recovers unavailable devices in one click without auto-switching", async () => {
+    const user = userEvent.setup();
+    const settings = structuredClone(fixtureSettings);
+    settings.voice.inputDevice = "unplugged-usb-mic";
+    settings.voice.outputDevice = "fixture-headphones";
+    useSettingsStore.setState({ settings, loaded: true, error: null });
+    const update = vi
+      .spyOn(coreApi, "updateSettings")
+      .mockImplementation(async (next) => next);
+
+    useVoiceStore.setState({
+      state: voiceState(ptt, {
+        inputDevice: "fixture-mic",
+        outputDevice: "fixture-headphones",
+      }),
+      levels: null,
+      stats: null,
+      previousStats: null,
+      devices: {
+        inputs: [
+          {
+            id: "fixture-mic",
+            name: "Built-in Mic",
+            isDefault: true,
+            channels: 1,
+            sampleRate: 48_000,
+            sampleFormat: "F32",
+          },
+        ],
+        outputs: [
+          {
+            id: "fixture-headphones",
+            name: "Headphones",
+            isDefault: true,
+            channels: 2,
+            sampleRate: 48_000,
+            sampleFormat: "F32",
+          },
+        ],
+        defaultInput: "fixture-mic",
+        defaultOutput: "fixture-headphones",
+      },
+    });
+    render(
+      <TooltipProvider>
+        <ControlBar />
+      </TooltipProvider>,
+    );
+
+    // No auto-switch: saved unavailable device stays intact until user acts.
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.getByTestId("control-device-issue-title")).toHaveTextContent(
+      "Микрофон недоступен",
+    );
+    expect(screen.getByTestId("control-device-issue-detail")).toHaveTextContent(
+      "Сейчас используется: Built-in Mic",
+    );
+
+    await user.click(screen.getByTestId("control-device-use-default"));
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(useSettingsStore.getState().settings?.voice.inputDevice).toBeNull();
+    // Healthy saved output device is preserved untouched.
+    expect(useSettingsStore.getState().settings?.voice.outputDevice).toBe(
+      "fixture-headphones",
+    );
+    expect(screen.queryByTestId("control-device-issue")).toBeNull();
+  });
+
+  it("opens audio settings from the device issue banner and lets a reconnected saved device be re-applied", async () => {
+    const user = userEvent.setup();
+    const settings = structuredClone(fixtureSettings);
+    settings.voice.inputDevice = "usb-mic";
+    settings.voice.outputDevice = null;
+    useSettingsStore.setState({ settings, loaded: true, error: null });
+    const setInput = vi
+      .spyOn(coreApi, "setVoiceInputDevice")
+      .mockResolvedValue();
+    const devices = {
+      inputs: [
+        {
+          id: "fixture-mic",
+          name: "Built-in Mic",
+          isDefault: true,
+          channels: 1,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+        {
+          id: "usb-mic",
+          name: "USB Mic",
+          isDefault: false,
+          channels: 1,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+      ],
+      outputs: [
+        {
+          id: "fixture-headphones",
+          name: "Headphones",
+          isDefault: true,
+          channels: 2,
+          sampleRate: 48_000,
+          sampleFormat: "F32",
+        },
+      ],
+      defaultInput: "fixture-mic",
+      defaultOutput: "fixture-headphones",
+    };
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(devices);
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(
+      voiceState(ptt, { inputDevice: "usb-mic" }),
+    );
+    useVoiceStore.setState({
+      state: voiceState(ptt, { inputDevice: "fixture-mic" }),
+      levels: null,
+      stats: null,
+      previousStats: null,
+      devices,
+    });
+    render(
+      <TooltipProvider>
+        <ControlBar />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByTestId("control-device-settings"));
+    expect(useAppStore.getState().settingsOpen).toBe(true);
+    expect(useAppStore.getState().settingsSection).toBe("voice");
+
+    await user.click(screen.getByTestId("control-device-apply"));
+    expect(setInput).toHaveBeenCalledWith("usb-mic");
   });
 });

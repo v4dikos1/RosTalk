@@ -341,6 +341,190 @@ describe("chat mirror", () => {
     stop();
   });
 
+  it("chimes again for a mention after switching to another server", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const stop = startChatMirror();
+    try {
+      listener(snapshot("server-a"));
+      listener(created({ id: 30, mentionUserIds: [1] }));
+      expect(mocks.playVoiceSound).toHaveBeenCalledTimes(1);
+
+      listener(snapshot("server-b"));
+      listener(created({ id: 31, mentionUserIds: [1] }));
+      expect(mocks.playVoiceSound).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      now.mockRestore();
+    }
+  });
+
+  it("keeps an emoji whole when truncating a long notice preview", () => {
+    const stop = startChatMirror();
+    try {
+      listener(snapshot("server-a"));
+      const body = `${"a".repeat(138)}😀${"b".repeat(10)}`;
+      listener(created({ id: 40, body, mentionUserIds: [1] }));
+
+      expect(useChatStore.getState().notices[0]?.body).toBe(
+        `Anya: ${"a".repeat(138)}😀…`,
+      );
+    } finally {
+      stop();
+    }
+  });
+
+  it("stops polling the core for proxy coordinates after the mirror is torn down", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.chatProxy.mockResolvedValue(null);
+      const stop = startChatMirror();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+      stop();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels proxy retries on disconnected and reconnecting deltas", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const connection of ["disconnected", "reconnecting"] as const) {
+        mocks.chatProxy.mockReset();
+        mocks.chatProxy.mockResolvedValue(null);
+        useChatStore.setState({ proxy: null });
+        const stop = startChatMirror();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+        listener({
+          type: "delta",
+          payload: {
+            type: "connection",
+            payload: { connection, reconnect: null, error: null },
+          },
+        });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+        expect(useChatStore.getState().proxy).toBeNull();
+        stop();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a proxy reply that arrives after the connection drops", async () => {
+    for (const connection of ["disconnected", "reconnecting"] as const) {
+      mocks.chatProxy.mockReset();
+      let resolveProxy!: (proxy: { baseUrl: string; token: string }) => void;
+      mocks.chatProxy.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveProxy = resolve;
+        }),
+      );
+      useChatStore.setState({ proxy: null });
+      const stop = startChatMirror();
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+      listener({
+        type: "delta",
+        payload: {
+          type: "connection",
+          payload: { connection, reconnect: null, error: null },
+        },
+      });
+      resolveProxy({ baseUrl: "http://127.0.0.1:9", token: "stale" });
+      for (let tick = 0; tick < 4; tick += 1) {
+        await Promise.resolve();
+      }
+
+      expect(useChatStore.getState().proxy).toBeNull();
+      stop();
+    }
+  });
+
+  it("refreshes proxy coordinates again after the connection returns", async () => {
+    vi.useFakeTimers();
+    try {
+      const proxy = { baseUrl: "http://127.0.0.1:9", token: "fresh" };
+      mocks.chatProxy.mockReset();
+      mocks.chatProxy
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(proxy);
+      useChatStore.setState({ proxy: null });
+      const stop = startChatMirror();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+      listener({
+        type: "delta",
+        payload: {
+          type: "connection",
+          payload: { connection: "disconnected", reconnect: null, error: null },
+        },
+      });
+      listener({
+        type: "delta",
+        payload: {
+          type: "connection",
+          payload: { connection: "connected", reconnect: null, error: null },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(2);
+      expect(useChatStore.getState().proxy).toEqual(proxy);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels proxy retries when a reset arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.chatProxy.mockResolvedValue(null);
+      useChatStore.setState({ proxy: null });
+      const stop = startChatMirror();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+      listener(reset("server-a"));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+      expect(useChatStore.getState().proxy).toBeNull();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a proxy reply that arrives after a reset", async () => {
+    mocks.chatProxy.mockReset();
+    let resolveProxy!: (proxy: { baseUrl: string; token: string }) => void;
+    mocks.chatProxy.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveProxy = resolve;
+      }),
+    );
+    useChatStore.setState({ proxy: null });
+    const stop = startChatMirror();
+    expect(mocks.chatProxy).toHaveBeenCalledTimes(1);
+
+    listener(reset("server-a"));
+    resolveProxy({ baseUrl: "http://127.0.0.1:9", token: "stale" });
+    for (let tick = 0; tick < 4; tick += 1) {
+      await Promise.resolve();
+    }
+
+    expect(useChatStore.getState().proxy).toBeNull();
+    stop();
+  });
+
   it("chimes for a mention even while the conversation is open and focused", () => {
     const stop = startChatMirror();
     listener(snapshot("server-a"));

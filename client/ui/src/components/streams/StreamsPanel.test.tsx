@@ -50,6 +50,16 @@ function baseSnapshot(): Partial<StreamEngineSnapshot> {
   };
 }
 
+function setStreaming(id: number, streaming: boolean) {
+  const state = useCoreStore.getState().state!;
+  useCoreStore.setState({
+    state: {
+      ...state,
+      users: state.users.map((user) => user.id === id ? { ...user, streaming } : user),
+    },
+  });
+}
+
 function renderPanel() {
   return render(
     <TooltipProvider delayDuration={0}>
@@ -70,6 +80,144 @@ describe("StreamsPanel states", () => {
       actionError: null,
     });
     useStreamStore.setState(baseSnapshot());
+  });
+
+  it("moves keyboard focus to the same stream when Watch disappears", async () => {
+    useStreamStore.setState({ watching: [], streams: [] });
+    watchStreamInChannel.mockImplementationOnce(async () => {
+      useStreamStore.setState(baseSnapshot());
+    });
+    renderPanel();
+    screen.getByTestId("watch-6").focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(screen.getByTestId("unwatch-6")).toHaveFocus();
+  });
+
+  it("does not label an ended stream as live", () => {
+    setStreaming(6, false);
+    renderPanel();
+    const tile = within(screen.getByTestId("stream-6"));
+    expect(tile.getByTestId("close-6")).toBeVisible();
+    expect(tile.queryByTestId("live-badge")).toBeNull();
+  });
+
+  it("keeps a muted subscription quiet across publisher restarts", async () => {
+    const mute = vi.spyOn(streamEngine, "setMuted");
+    renderPanel();
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "35" } });
+    await userEvent.click(screen.getByRole("button", { name: "Выключить звук стрима" }));
+    expect(mute).toHaveBeenLastCalledWith(6, true);
+    mute.mockClear();
+
+    act(() => setStreaming(6, false));
+    act(() => setStreaming(6, true));
+
+    expect(mute).not.toHaveBeenCalledWith(6, false);
+    expect(screen.getByRole("slider")).toHaveValue("35");
+    expect(screen.getByRole("button", { name: "Включить звук стрима" })).toBeVisible();
+  });
+
+  it("does not overwrite data saver when a remote publication disappears", () => {
+    const quality = vi.spyOn(streamEngine, "setQuality");
+    useStreamStore.setState({
+      streams: baseSnapshot().streams!.map((stream) => ({ ...stream, quality: "low" })),
+    });
+    renderPanel();
+    const selector = screen.getByTestId("stream-quality-6");
+    expect(selector).toHaveTextContent("Экономия трафика");
+    quality.mockClear();
+
+    act(() => useStreamStore.setState({ streams: [], room: "reconnecting" }));
+
+    expect(quality).not.toHaveBeenCalledWith(6, "high");
+    expect(selector).toHaveTextContent("Экономия трафика");
+  });
+
+  it("keeps both players mounted and restores keyboard focus after theater", async () => {
+    setStreaming(7, true);
+    const first = baseSnapshot().streams![0]!;
+    const unwatch = vi.fn();
+    useStreamStore.setState({
+      watching: [6, 7],
+      streams: [first, { ...first, userId: 7, identity: "7:stream" }],
+      unwatch,
+    });
+    const attach = vi.spyOn(streamEngine, "attachVideo");
+    const audio = vi.spyOn(streamEngine, "attachAudio");
+    renderPanel();
+    const other = screen.getByTestId("stream-7");
+    const otherVideo = other.querySelector("video");
+    expect(otherVideo).toBeVisible();
+    fireEvent.change(within(other).getByRole("slider"), { target: { value: "40" } });
+    const toggle = screen.getByTestId("theater-6");
+    expect(toggle).toHaveAccessibleName(/Kirill/);
+    attach.mockClear();
+    audio.mockClear();
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(other).not.toBeVisible();
+    expect(otherVideo).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("stream-quality-6"));
+    await userEvent.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("menu")).toBeNull();
+    within(screen.getByTestId("stream-6")).getByRole("slider").focus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(otherVideo).toBeVisible();
+    expect(within(other).getByRole("slider")).toHaveValue("40");
+    expect(attach).not.toHaveBeenCalled();
+    expect(audio).not.toHaveBeenCalled();
+    expect(watchStreamInChannel).not.toHaveBeenCalled();
+    expect(unwatch).not.toHaveBeenCalled();
+    expect(useStreamStore.getState().watching).toEqual([6, 7]);
+  });
+
+  it("leaves theater on stream end and does not reopen on restart", async () => {
+    setStreaming(7, true);
+    renderPanel();
+    expect(screen.queryByTestId("theater-7")).toBeNull();
+    await userEvent.click(screen.getByTestId("theater-6"));
+    act(() => setStreaming(6, false));
+    expect(screen.getByTestId("close-6")).toHaveFocus();
+    expect(screen.getByTestId("watch-7")).toBeVisible();
+    expect(screen.queryByTestId("theater-6")).toBeNull();
+    act(() => setStreaming(6, true));
+    expect(screen.getByTestId("theater-6")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("returns to Watch on unwatch and drops theater across server changes", async () => {
+    useStreamStore.setState({
+      unwatch: () => useStreamStore.setState({ watching: [] }),
+    });
+    renderPanel();
+    await userEvent.click(screen.getByTestId("theater-6"));
+    await userEvent.click(screen.getByTestId("unwatch-6"));
+    expect(screen.getByTestId("watch-6")).toHaveFocus();
+    expect(screen.queryByTestId("theater-6")).toBeNull();
+    act(() => useStreamStore.setState(baseSnapshot()));
+    await userEvent.click(screen.getByTestId("theater-6"));
+    const state = useCoreStore.getState().state!;
+    act(() => useCoreStore.setState({
+      state: { ...state, server: { ...state.server!, id: "second" } },
+    }));
+    expect(screen.getByTestId("theater-6")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("returns focus to a remaining stream when the focused publisher leaves", async () => {
+    setStreaming(7, true);
+    renderPanel();
+    await userEvent.click(screen.getByTestId("theater-6"));
+    const state = useCoreStore.getState().state!;
+    act(() => useCoreStore.setState({
+      state: { ...state, users: state.users.filter((user) => user.id !== 6) },
+    }));
+    expect(screen.getByTestId("watch-7")).toHaveFocus();
   });
 
   it("shows a retry action when the stream connection failed", async () => {
@@ -314,6 +462,18 @@ describe("StreamsPanel fullscreen", () => {
       actionError: null,
     });
     useStreamStore.setState(baseSnapshot());
+  });
+
+  it("only double clicking the video enters fullscreen, never its controls", async () => {
+    renderPanel();
+    const tile = screen.getByTestId("stream-6");
+    await userEvent.dblClick(within(tile).getByRole("slider"));
+    expect(document.fullscreenElement).toBeNull();
+    await userEvent.dblClick(within(tile).getByRole("button", { name: "Статистика" }));
+    expect(document.fullscreenElement).toBeNull();
+    await userEvent.dblClick(tile.querySelector("video")!);
+    expect(document.fullscreenElement).toBe(tile);
+    await act(() => document.exitFullscreen());
   });
 
   it("toggles the button and the icon between enter and exit", async () => {

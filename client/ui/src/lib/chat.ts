@@ -250,6 +250,9 @@ async function attachmentToPng(
   }
   const canvas = document.createElement("canvas");
   try {
+    if (signal?.aborted) {
+      throw new DOMException("copy aborted", "AbortError");
+    }
     if (bitmap.width === 0 || bitmap.height === 0) {
       throw new CopyDecodeError();
     }
@@ -297,15 +300,43 @@ export function copyPictureToClipboard(
   attachmentId: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const png = attachmentToPng(proxy, attachmentId, signal);
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.clipboard?.write !== "function" ||
+    typeof ClipboardItem !== "function"
+  ) {
+    throw new CopyClipboardError();
+  }
+  const internal = new AbortController();
+  const onAbort = () => internal.abort();
+  if (signal?.aborted) {
+    internal.abort();
+  } else {
+    signal?.addEventListener("abort", onAbort, { once: true });
+  }
+  const cleanup = () => signal?.removeEventListener("abort", onAbort);
+  const png = attachmentToPng(proxy, attachmentId, internal.signal);
   // Keep a rejected conversion from becoming an unhandled rejection when the
   // clipboard call fails before it observes the promise.
   void png.catch(() => {});
   try {
-    return navigator.clipboard.write([
+    const write = navigator.clipboard.write([
       new ClipboardItem({ "image/png": png }),
     ]);
+    return write.then(
+      (result) => {
+        cleanup();
+        return result;
+      },
+      (error: unknown) => {
+        internal.abort();
+        cleanup();
+        throw error;
+      },
+    );
   } catch (error) {
+    internal.abort();
+    cleanup();
     throw new CopyClipboardError(
       error instanceof Error ? error.message : String(error),
     );
@@ -420,11 +451,19 @@ export function uploadAttachment(
   options: UploadOptions = {},
 ): Promise<number> {
   const { onProgress, signal } = options;
-  if (isFixture(proxy)) {
-    return fixtureUpload(file, onProgress);
-  }
   if (signal?.aborted) {
     return Promise.reject(new ChatHttpError(0, "aborted", "upload cancelled"));
+  }
+  if (isFixture(proxy)) {
+    return fixtureUpload(file, onProgress, signal).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new ChatHttpError(0, "aborted", "upload cancelled");
+      }
+      if (error instanceof Error && error.message === "fixture_network") {
+        throw new ChatHttpError(0, "network", "upload failed");
+      }
+      throw error;
+    });
   }
   const params = new URLSearchParams();
   if (target.kind === "channel") {
@@ -443,7 +482,8 @@ export function uploadAttachment(
     request.setRequestHeader("Content-Type", "application/octet-stream");
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && onProgress) {
-        onProgress(event.total > 0 ? event.loaded / event.total : 0);
+        const fraction = event.total > 0 ? event.loaded / event.total : 0;
+        onProgress(Math.max(0, Math.min(1, fraction)));
       }
     };
     request.onerror = () => {

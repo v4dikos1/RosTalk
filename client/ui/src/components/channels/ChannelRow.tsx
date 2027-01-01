@@ -106,6 +106,9 @@ export function ChannelRow({
       <span
         aria-hidden
         data-testid={`channel-toggle-${channel.id}`}
+        onDoubleClick={(event) => {
+          if (hasChildren) event.stopPropagation();
+        }}
         onClick={(event) => {
           if (hasChildren && onToggle) {
             event.stopPropagation();

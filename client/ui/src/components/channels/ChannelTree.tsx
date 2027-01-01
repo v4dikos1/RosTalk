@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ChannelView, RoleView, UnreadView, UserView } from "@/core/api";
+import { sortedChannels } from "@/lib/channels";
 import { participantKey, participantPreference } from "@/lib/settings";
 import { streamViewers } from "@/lib/streamViewers";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,8 @@ export interface ChannelTreeProps {
   selectedChannelId: number | null;
   /** Unread counters of visible channels. */
   unread?: UnreadView[];
+  /** Reveal and focus a chat without activating its voice action. */
+  revealRef?: Ref<(channelId: number) => void>;
   onSelectChannel: (channelId: number | null) => void;
   onJoinChannel?: (channel: ChannelView) => void;
   /** A click on a live user opens their screen instead of the member list. */
@@ -58,17 +61,6 @@ interface UserRowModel {
 
 type RowModel = ChannelRowModel | UserRowModel;
 
-function ordered(channels: ChannelView[]): ChannelView[] {
-  return channels
-    .slice()
-    .sort(
-      (a, b) =>
-        a.position - b.position ||
-        a.name.localeCompare(b.name) ||
-        a.id - b.id,
-    );
-}
-
 /**
  * Channel tree from design 5.4.
  *
@@ -84,6 +76,7 @@ export function ChannelTree({
   selfUserId,
   selectedChannelId,
   unread = [],
+  revealRef,
   onSelectChannel,
   onJoinChannel,
   onWatchStream,
@@ -102,6 +95,32 @@ export function ChannelTree({
   const [draggingUser, setDraggingUser] = useState<number | null>(null);
   const [dropChannel, setDropChannel] = useState<number | null>(null);
 
+  const pendingFocus = useRef<number | null>(null);
+  useImperativeHandle(revealRef, () => (channelId) => {
+    const parents = new Map(channels.map((channel) => [channel.id, channel.parentId]));
+    const ancestors = new Set<number>();
+    let parent = parents.get(channelId);
+    while (parent && !ancestors.has(parent)) {
+      ancestors.add(parent);
+      parent = parents.get(parent);
+    }
+    pendingFocus.current = channelId;
+    setCollapsed((current) => {
+      const next = new Set(current);
+      for (const id of ancestors) next.delete(id);
+      return next;
+    });
+  }, [channels]);
+
+  // The destination button only exists after its ancestors have expanded.
+  useLayoutEffect(() => {
+    const id = pendingFocus.current;
+    pendingFocus.current = null;
+    if (id !== null) {
+      treeRef.current?.querySelector<HTMLElement>(`[data-channel-id="${id}"]`)?.focus();
+    }
+  }, [collapsed]);
+
   const unreadByChannel = useMemo(() => {
     const map = new Map<number, { unread: number; mentions: number }>();
     for (const counter of unread) {
@@ -118,7 +137,7 @@ export function ChannelTree({
   const rows = useMemo<RowModel[]>(() => {
     const byParent = new Map<number, ChannelView[]>();
     const ids = new Set(channels.map((channel) => channel.id));
-    for (const channel of ordered(channels)) {
+    for (const channel of sortedChannels(channels)) {
       const parent =
         channel.parentId !== 0 && ids.has(channel.parentId)
           ? channel.parentId
@@ -270,9 +289,9 @@ export function ChannelTree({
       }
       return;
     }
-    if (row.kind === "channel" && event.key === "ArrowLeft") {
+    if (event.key === "ArrowLeft") {
       event.preventDefault();
-      if (row.hasChildren && row.expanded) {
+      if (row.kind === "channel" && row.hasChildren && row.expanded) {
         toggle(row.channel.id);
       } else {
         // Focus the nearest parent channel row above.
@@ -288,7 +307,7 @@ export function ChannelTree({
     }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      activate(row);
+      if (!event.repeat) activate(row);
     }
     if (
       row.kind === "user" &&

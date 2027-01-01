@@ -62,7 +62,7 @@ export interface MessageItemProps {
   continued?: boolean;
   onReply?: ((message: MessageView) => void) | undefined;
   replyOriginal?: MessageView | undefined;
-  onEdit: (messageId: number, body: string) => Promise<void>;
+  onEdit: (messageId: number, body: string) => Promise<boolean>;
   onDelete: (messageId: number) => Promise<void>;
 }
 
@@ -174,8 +174,9 @@ export function MessageItem({
     }
     setBusy(true);
     try {
-      await onEdit(message.id, body);
-      setEditing(false);
+      if (await onEdit(message.id, body)) {
+        setEditing(false);
+      }
     } finally {
       setBusy(false);
     }
@@ -205,13 +206,14 @@ export function MessageItem({
       data-message-id={message.id}
       tabIndex={-1}
       onContextMenu={(event) => {
-        if (hasActions) {
+        if (hasActions && !(event.target instanceof HTMLTextAreaElement)) {
           event.preventDefault();
           revealActions();
         }
       }}
       onKeyDown={(event) => {
         if (
+          !(event.target instanceof HTMLTextAreaElement) &&
           event.shiftKey &&
           event.key === "F10" &&
           hasActions
@@ -314,11 +316,13 @@ export function MessageItem({
           <div className="mt-1 space-y-1">
             <textarea
               value={draft}
+              readOnly={busy}
               autoFocus
               rows={Math.min(6, Math.max(2, draft.split("\n").length))}
               maxLength={4000}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Escape") {
                   setEditing(false);
                   setDraft(message.body);
@@ -455,7 +459,7 @@ export function MessageItem({
               <Music2 className="size-3" aria-hidden />
             </Button>
           ) : null}
-          {editable && message.body ? (
+          {editable && !editing && message.body ? (
             <Button
               size="icon-sm" className="size-6"
               variant="ghost"
@@ -563,22 +567,28 @@ function ImageAttachment({
   const [copyState, setCopyState] = useState<CopyState>({ status: "idle" });
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
+  const proxyKeyRef = useRef(`${proxy.baseUrl}\0${proxy.token}`);
   const url = attachmentUrl(proxy, attachment.id);
   const copying = copyState.status === "copying";
 
-  // A session change must cancel this component's copy and invalidate its
-  // completion, including a write that the WebView has already accepted.
+  // A session or proxy change must cancel this component's copy, invalidate
+  // its completion, and clear any stale copy status from the previous session.
   useEffect(() => {
-    const controller = abortRef.current;
-    if (!controller || activeCopyController !== controller) {
+    const nextKey = `${proxy.baseUrl}\0${proxy.token}`;
+    if (proxyKeyRef.current === nextKey) {
       return;
     }
-    activeCopyController = null;
-    activeCopyGeneration += 1;
-    controller.abort();
-    setCopyState((state) =>
-      state.status === "copying" ? { status: "idle" } : state,
-    );
+    proxyKeyRef.current = nextKey;
+    const controller = abortRef.current;
+    if (controller) {
+      if (activeCopyController === controller) {
+        activeCopyController = null;
+        activeCopyGeneration += 1;
+      }
+      controller.abort();
+      abortRef.current = null;
+    }
+    setCopyState({ status: "idle" });
   }, [proxy.baseUrl, proxy.token]);
 
   // Unmount follows the same rule: no late completion may touch a view that
@@ -627,6 +637,14 @@ function ImageAttachment({
     abortRef.current = controller;
     const generation = ++activeCopyGeneration;
     generationRef.current = generation;
+    const onSuperseded = () => {
+      if (generationRef.current === generation) {
+        setCopyState((state) =>
+          state.status === "copying" ? { status: "idle" } : state,
+        );
+      }
+    };
+    controller.signal.addEventListener("abort", onSuperseded, { once: true });
     setCopyState({ status: "copying" });
     try {
       await copyPictureToClipboard(proxy, attachment.id, controller.signal);
@@ -656,6 +674,7 @@ function ImageAttachment({
       const key = copyImageErrorKey(error);
       setCopyState(key ? { status: "error", key } : { status: "idle" });
     } finally {
+      controller.signal.removeEventListener("abort", onSuperseded);
       if (activeCopyController === controller) {
         activeCopyController = null;
       }

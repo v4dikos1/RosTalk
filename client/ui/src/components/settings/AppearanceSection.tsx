@@ -46,11 +46,11 @@ export function AppearanceSection() {
 
   return (
     <SettingsGroups>
-      <SettingRow label={t("settings.appearance.experimental")} hint={t("settings.appearance.experimentalHint")}>
+      <SettingRow label={t("settings.appearance.experimental")} hint={t("settings.appearance.experimentalHint")} settingId="appearance.experimental">
         <Switch checked={appearance.experimental === true} onCheckedChange={(experimental) => patch({ experimental })}
           aria-label={t("settings.appearance.experimental")} data-testid="experimental-design" />
       </SettingRow>
-      <section>
+      <section data-setting-id="appearance.preset">
         <SectionTitle>{t("settings.appearance.preset")}</SectionTitle>
         <div
           className="flex flex-wrap gap-2.5"
@@ -93,7 +93,7 @@ export function AppearanceSection() {
         </div>
       </section>
 
-      <section>
+      <section data-setting-id="appearance.accent">
         <SectionTitle>{t("settings.appearance.accent")}</SectionTitle>
         <div
           className="flex flex-wrap gap-1.5"
@@ -120,6 +120,7 @@ export function AppearanceSection() {
         <SettingRow
           label={t("settings.appearance.density")}
           hint={t("settings.appearance.densityHint")}
+          settingId="appearance.density"
         >
           <Segmented<AppearanceDensity>
             value={appearance.density}
@@ -137,7 +138,7 @@ export function AppearanceSection() {
             ]}
           />
         </SettingRow>
-        <SettingRow label={t("settings.appearance.radius")}>
+        <SettingRow label={t("settings.appearance.radius")} settingId="appearance.radius">
           <Segmented<AppearanceRadius>
             value={appearance.radius}
             onChange={(radius) => patch({ radius })}
@@ -155,6 +156,7 @@ export function AppearanceSection() {
         <SettingRow
           label={t("settings.appearance.fontScale")}
           hint={t("settings.appearance.fontScaleHint")}
+          settingId="appearance.fontScale"
         >
           <Segmented<AppearanceFontScale>
             value={appearance.fontScale}

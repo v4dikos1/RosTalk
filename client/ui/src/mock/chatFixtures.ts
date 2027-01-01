@@ -191,21 +191,53 @@ export function fixtureChatHistory(
   };
 }
 
+const failedOnceKeys = new Set<string>();
+
+function fixtureUploadShouldFailOnce(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return new URLSearchParams(window.location.search).get("uploadFail") === "1";
+}
+
 /** Simulates an upload with progress for the gallery. */
 export function fixtureUpload(
   file: File,
   onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
 ): Promise<number> {
-  return new Promise((resolve) => {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("upload cancelled", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const failKey = `${file.name}:${file.size}:${file.lastModified}`;
+    const failThisAttempt =
+      fixtureUploadShouldFailOnce() && !failedOnceKeys.has(failKey);
     let step = 0;
+    const onAbort = () => {
+      window.clearInterval(timer);
+      reject(new DOMException("upload cancelled", "AbortError"));
+    };
     const timer = window.setInterval(() => {
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       step += 1;
+      if (failThisAttempt && step >= 2) {
+        window.clearInterval(timer);
+        signal?.removeEventListener("abort", onAbort);
+        failedOnceKeys.add(failKey);
+        reject(new Error("fixture_network"));
+        return;
+      }
       onProgress?.(Math.min(1, step / 4));
       if (step >= 4) {
         window.clearInterval(timer);
+        signal?.removeEventListener("abort", onAbort);
         resolve(100 + Math.floor(Math.random() * 1000));
       }
     }, 40);
-    void file;
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }

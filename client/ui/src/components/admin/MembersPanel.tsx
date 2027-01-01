@@ -31,6 +31,7 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { cn } from "@/lib/utils";
 
 import { AdminCard, AdminEmpty, AdminErrorNotice, AdminPending, useAdminAction } from "./AdminCommon";
+import { useAdminQuery } from "./useAdminQuery";
 
 interface Moderator {
   selfId: number;
@@ -56,21 +57,25 @@ export function MembersPanel({
 }) {
   const { t } = useTranslation();
   const settings = useSettingsStore((store) => store.settings);
-  const listAction = useAdminAction();
+  const listAction = useAdminQuery();
   const action = useAdminAction();
   const banAction = useAdminAction();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [bans, setBans] = useState<AdminBan[]>([]);
   const [query, setQuery] = useState("");
   const [includeOffline, setIncludeOffline] = useState(true);
+  const [refreshToken, setRefreshToken] = useState(0);
   const [rowMode, setRowMode] = useState<RowMode>(null);
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(0);
   const [byIp, setByIp] = useState(false);
   const [byKey, setByKey] = useState(true);
-  const [roleChoice, setRoleChoice] = useState<Record<number, number>>({});
 
   const locale = settings?.locale ?? "ru";
+
+  function refreshMembers() {
+    setRefreshToken((value) => value + 1);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -83,7 +88,7 @@ export function MembersPanel({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, includeOffline]);
+  }, [query, includeOffline, refreshToken]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +125,7 @@ export function MembersPanel({
     );
     if (result) {
       onChanged();
+      refreshMembers();
     }
   }
 
@@ -130,6 +136,7 @@ export function MembersPanel({
         setRowMode(null);
         setReason("");
         onChanged();
+        refreshMembers();
       }
       return;
     }
@@ -146,6 +153,7 @@ export function MembersPanel({
       setRowMode(null);
       setReason("");
       onChanged();
+      refreshMembers();
       const refreshed = await banAction.run(banList(false));
       if (refreshed) {
         setBans(resultBans(refreshed));
@@ -160,6 +168,7 @@ export function MembersPanel({
     if (result) {
       setBans((current) => current.filter((item) => item.id !== ban.id));
       onChanged();
+      refreshMembers();
     }
   }
 
@@ -243,10 +252,9 @@ export function MembersPanel({
                   })}
                   {canManageRoles ? (
                     <Select
-                      value={roleChoice[user.id] ?? 0}
+                      value={0}
                       onValueChange={(value) => {
                         const roleId = Number(value);
-                        setRoleChoice((current) => ({ ...current, [user.id]: roleId }));
                         if (roleId !== 0) {
                           void toggleRole(user, roleId, user.roleIds.includes(roleId));
                         }
@@ -276,7 +284,12 @@ export function MembersPanel({
                         <Button
                           size="xs"
                           variant="ghost"
-                          onClick={() => void action.run(memberSetMuted(user.id, true)).then((result) => result && onChanged())}
+                          onClick={() => void action.run(memberSetMuted(user.id, true)).then((result) => {
+                            if (result) {
+                              onChanged();
+                              refreshMembers();
+                            }
+                          })}
                           title={t("admin.members.mute")}
                         >
                           <VolumeX className="size-3" aria-hidden />
@@ -286,7 +299,12 @@ export function MembersPanel({
                         <Button
                           size="xs"
                           variant="ghost"
-                          onClick={() => void action.run(memberSetDeafened(user.id, true)).then((result) => result && onChanged())}
+                          onClick={() => void action.run(memberSetDeafened(user.id, true)).then((result) => {
+                            if (result) {
+                              onChanged();
+                              refreshMembers();
+                            }
+                          })}
                           title={t("admin.members.deafen")}
                         >
                           <VolumeX className="size-3" aria-hidden />

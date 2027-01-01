@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -157,6 +157,28 @@ function prepare(
     settingsOpen: true,
     settingsSection: section,
   });
+}
+
+/** Hold the first mic command while the user leaves or reopens Voice. */
+function renderPendingMicTest(testing: boolean) {
+  prepare("voice");
+  const state = { ...useVoiceStore.getState().state!, micTest: testing };
+  useVoiceStore.setState({ state });
+  vi.spyOn(coreApi, "getVoiceState").mockImplementation(
+    async () => useVoiceStore.getState().state!,
+  );
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const pending = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  const micTest = vi
+    .spyOn(coreApi, "setVoiceMicTest")
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue();
+  renderDialog();
+  return { micTest, resolve, reject };
 }
 
 describe("SettingsDialog", () => {
@@ -746,6 +768,92 @@ describe("SettingsDialog", () => {
     expect(micTest).toHaveBeenCalledTimes(1);
   });
 
+  it("retries a late rejected stop only once after leaving Voice", async () => {
+    const { micTest, reject } = renderPendingMicTest(true);
+    micTest.mockRejectedValueOnce(new Error("cleanup failed"));
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+    expect(micTest.mock.calls).toEqual([[false]]);
+
+    await act(async () => reject(new Error("stop failed")));
+
+    expect(micTest.mock.calls).toEqual([[false], [false]]);
+  });
+
+  it("bounds retries when leaving Voice is itself the first stop", async () => {
+    const { micTest, reject } = renderPendingMicTest(true);
+    micTest.mockRejectedValueOnce(new Error("retry failed"));
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+    expect(micTest.mock.calls).toEqual([[false]]);
+
+    await act(async () => reject(new Error("cleanup failed")));
+
+    expect(micTest.mock.calls).toEqual([[false], [false]]);
+  });
+
+  it("does not duplicate a pending stop that succeeds after closing", async () => {
+    const { micTest, resolve } = renderPendingMicTest(true);
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("settings-mic-test")).toBeNull();
+
+    await act(async () => resolve());
+
+    expect(micTest.mock.calls).toEqual([[false]]);
+  });
+
+  it.each([true, false])(
+    "waits for a pending start before cleanup (success: %s)",
+    async (success) => {
+      const { micTest, resolve, reject } = renderPendingMicTest(false);
+      await userEvent.click(screen.getByTestId("settings-mic-test"));
+      await userEvent.click(screen.getByTestId("settings-tab-general"));
+      expect(micTest.mock.calls).toEqual([[true]]);
+
+      await act(async () => {
+        if (success) resolve();
+        else reject(new Error("start failed"));
+      });
+
+      expect(micTest.mock.calls).toEqual(success ? [[true], [false]] : [[true]]);
+    },
+  );
+
+  it("still cleans up a successful start if a repeat fails before the snapshot", async () => {
+    const { micTest, resolve } = renderPendingMicTest(false);
+    micTest.mockRejectedValueOnce(new Error("repeat failed"));
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    await act(async () => resolve());
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+
+    expect(micTest.mock.calls).toEqual([[true], [true], [false]]);
+  });
+
+  it.each(["stop", "start", "cleanup"])(
+    "does not stop a new test on remount when the previous %s settles late",
+    async (command) => {
+      const { micTest, resolve, reject } = renderPendingMicTest(command !== "start");
+      if (command !== "cleanup") {
+        await userEvent.click(screen.getByTestId("settings-mic-test"));
+      }
+      await userEvent.click(screen.getByTestId("settings-tab-general"));
+      const state = { ...useVoiceStore.getState().state!, micTest: false };
+      useVoiceStore.setState({ state });
+      await userEvent.click(screen.getByTestId("settings-tab-voice"));
+      await userEvent.click(screen.getByTestId("settings-mic-test"));
+
+      await act(async () => {
+        if (command === "start") resolve();
+        else reject(new Error("old stop failed"));
+      });
+
+      expect(micTest.mock.calls).toEqual([[command === "start"], [true]]);
+      await userEvent.click(screen.getByTestId("settings-tab-general"));
+      expect(micTest).toHaveBeenLastCalledWith(false);
+    },
+  );
+
   it("leaves the microphone alone when the loopback is already stopped", async () => {
     prepare("voice");
     const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
@@ -1243,4 +1351,340 @@ describe("SettingsDialog", () => {
       ).not.toHaveClass("max-w-[620px]");
     });
   }
+});
+
+describe("SettingsDialog regressions", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    vi.spyOn(coreApi, "updateSettings").mockImplementation(
+      async (settings: ClientSettings) => settings,
+    );
+  });
+
+  it("resets the content scroll position when switching sections", async () => {
+    prepare("voice");
+    renderDialog();
+    const body = screen.getByTestId("settings-content");
+    body.scrollTop = 240;
+
+    await userEvent.click(screen.getByTestId("settings-tab-hotkeys"));
+
+    await waitFor(() => expect(body.scrollTop).toBe(0));
+  });
+
+  it("stops the microphone loopback when leaving the voice tab before the snapshot updates", async () => {
+    prepare("voice");
+    const state = useVoiceStore.getState().state!;
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(state);
+    const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
+    renderDialog();
+
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    expect(micTest).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByTestId("settings-tab-general"));
+
+    await waitFor(() =>
+      expect(micTest.mock.calls.some(([enabled]) => enabled === false)).toBe(
+        true,
+      ),
+    );
+    expect(micTest.mock.calls.filter(([enabled]) => enabled === false)).toHaveLength(
+      1,
+    );
+  });
+
+  it("shows the saved trimmed nickname in the profile field", async () => {
+    prepare("profile");
+    renderDialog();
+    const field = screen.getByTestId("settings-nickname");
+
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Sasha ");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.nickname).toBe("Sasha"),
+    );
+    expect(field).toHaveValue("Sasha");
+  });
+
+  it("lets the user replace the tray timeout instead of clamping each keystroke", async () => {
+    prepare("general");
+    renderDialog();
+    const input = screen.getByTestId("settings-economy-minutes");
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "15");
+
+    await waitFor(() =>
+      expect(
+        useSettingsStore.getState().settings?.economyModeIdleMinutes,
+      ).toBe(15),
+    );
+    expect(input).toHaveValue(15);
+  });
+
+  it("clears the identity password when switching between export and import", async () => {
+    prepare("identity");
+    renderDialog();
+    const password = screen.getByTestId("identity-password");
+
+    await userEvent.type(password, "secret");
+    expect(password).toHaveValue("secret");
+    await userEvent.click(screen.getByRole("button", { name: "Импорт" }));
+
+    expect(password).toHaveValue("");
+  });
+});
+
+describe("SettingsDialog search", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    vi.spyOn(coreApi, "updateSettings").mockImplementation(
+      async (settings: ClientSettings) => settings,
+    );
+  });
+
+  it("finds a setting across sections without mounting them and focuses its control", async () => {
+    prepare("profile");
+    renderDialog();
+    const search = screen.getByTestId("settings-search");
+    expect(screen.queryByTestId("settings-noise-model")).toBeNull();
+
+    await userEvent.type(search, "модель шумоподавления");
+
+    const result = screen.getByTestId("settings-search-result-voice.noiseModel");
+    expect(result).toHaveTextContent("Модель шумоподавления");
+    expect(result).toHaveTextContent("Голос");
+    // Only the current section is mounted while the index is searched.
+    expect(screen.queryByTestId("settings-noise-model")).toBeNull();
+    expect(screen.queryByTestId("settings-autostart")).toBeNull();
+
+    await userEvent.type(search, "{Enter}");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-noise-model")).toHaveFocus(),
+    );
+    expect(screen.getByTestId("settings-tab-voice")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.queryByTestId("settings-search-result-voice.noiseModel")).toBeNull();
+    expect(search).toHaveValue("");
+  });
+
+  it.each([
+    ["absent", "Установить"],
+    ["disabled", "Включить"],
+    ["enabled", "Выключить"],
+  ] as const)("focuses the primary New Year action when %s", async (newYear, name) => {
+    prepare("profile");
+    useSettingsStore.setState({
+      settings: { ...fixtureSettings, plugins: { newYear } },
+    });
+    renderDialog();
+
+    await userEvent.type(screen.getByTestId("settings-search"), "новогод{Enter}");
+
+    expect(screen.getByRole("button", { name })).toHaveFocus();
+  });
+
+  it("uses English labels and jumps to an identity field", async () => {
+    await i18n.changeLanguage("en");
+    prepare("profile");
+    renderDialog();
+    const search = screen.getByTestId("settings-search");
+
+    await userEvent.type(search, "file password");
+    const result = screen.getByTestId(
+      "settings-search-result-identity.password",
+    );
+    expect(result).toHaveTextContent("File password");
+    expect(result).toHaveTextContent("Identity");
+    await userEvent.click(result);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("identity-password")).toHaveFocus(),
+    );
+    expect(screen.getByTestId("settings-tab-identity")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("navigates results with arrows and shows an empty state", async () => {
+    prepare("profile");
+    renderDialog();
+    const search = screen.getByTestId("settings-search");
+
+    await userEvent.type(search, "тре");
+    const options = screen.getAllByRole("option");
+    expect(options.length).toBeGreaterThan(1);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    await userEvent.type(search, "{ArrowDown}");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(search).toHaveAttribute(
+      "aria-activedescendant",
+      "settings-search-option-1",
+    );
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "zzzz");
+    expect(screen.getByTestId("settings-search-empty")).toHaveTextContent(
+      "Ничего не найдено",
+    );
+  });
+
+  it("clears the query on the first Escape and closes the dialog on the second", async () => {
+    prepare("profile");
+    renderDialog();
+    const search = screen.getByTestId("settings-search");
+
+    await userEvent.type(search, "журнал");
+    expect(screen.getByTestId("settings-search-results")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(search).toHaveValue("");
+    expect(screen.getByTestId("settings-tab-general")).toBeInTheDocument();
+    expect(useAppStore.getState().settingsOpen).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(useAppStore.getState().settingsOpen).toBe(false),
+    );
+  });
+});
+
+describe("SettingsDialog voice devices", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("ru");
+    vi.spyOn(coreApi, "updateSettings").mockImplementation(
+      async (settings: ClientSettings) => settings,
+    );
+  });
+
+  it("shows an explicit unavailable label instead of a blank trigger when a saved audio device is missing", async () => {
+    prepare("voice");
+    const devices = useVoiceStore.getState().devices!;
+    const voiceState = useVoiceStore.getState().state!;
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(devices);
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(voiceState);
+    const settings = structuredClone(useSettingsStore.getState().settings!);
+    settings.voice.inputDevice = "usb-headset-mic";
+    settings.voice.outputDevice = "usb-headset-out";
+    useSettingsStore.setState({ settings });
+
+    renderDialog();
+
+    const inputTrigger = screen.getByTestId("settings-input-device");
+    const outputTrigger = screen.getByTestId("settings-output-device");
+    await waitFor(() => {
+      expect(inputTrigger.textContent?.trim()).not.toBe("");
+      expect(outputTrigger.textContent?.trim()).not.toBe("");
+    });
+    expect(inputTrigger).toHaveTextContent("usb-headset-mic");
+    expect(outputTrigger).toHaveTextContent("usb-headset-out");
+    expect(inputTrigger).not.toHaveTextContent("Системное по умолчанию");
+    expect(outputTrigger).not.toHaveTextContent("Системное по умолчанию");
+  });
+
+  it("keeps the microphone test stop button enabled when input devices disappear during a running test", async () => {
+    prepare("voice");
+    const running = {
+      ...useVoiceStore.getState().state!,
+      micTest: true,
+    };
+    const emptyDevices = {
+      inputs: [],
+      outputs: [],
+      defaultInput: null,
+      defaultOutput: null,
+    };
+    useVoiceStore.setState({ state: running, devices: emptyDevices });
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(running);
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(emptyDevices);
+    const micTest = vi.spyOn(coreApi, "setVoiceMicTest").mockResolvedValue();
+
+    renderDialog();
+
+    const button = screen.getByTestId("settings-mic-test");
+    expect(button).toHaveTextContent("Остановить");
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(micTest).toHaveBeenCalledWith(false);
+  });
+
+  it("shows truthful fallback status and recovers unavailable saved devices to system default in one click", async () => {
+    prepare("voice");
+    const devices = useVoiceStore.getState().devices!;
+    const voiceState = {
+      ...useVoiceStore.getState().state!,
+      inputDevice: "mic-a",
+      outputDevice: "out-a",
+    };
+    useVoiceStore.setState({ state: voiceState, devices });
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(devices);
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(voiceState);
+    const settings = structuredClone(useSettingsStore.getState().settings!);
+    settings.voice.inputDevice = "usb-headset-mic";
+    settings.voice.outputDevice = "out-a";
+    useSettingsStore.setState({ settings });
+
+    renderDialog();
+
+    expect(
+      await screen.findByTestId("settings-device-status-title"),
+    ).toHaveTextContent("Микрофон недоступен");
+    expect(screen.getByTestId("settings-device-status-detail")).toHaveTextContent(
+      "Сейчас используется: Microphone A",
+    );
+
+    await userEvent.click(screen.getByTestId("settings-device-use-default"));
+
+    await waitFor(() =>
+      expect(useSettingsStore.getState().settings?.voice.inputDevice).toBeNull(),
+    );
+    expect(useSettingsStore.getState().settings?.voice.outputDevice).toBe("out-a");
+    expect(screen.queryByTestId("settings-device-status")).toBeNull();
+  });
+
+  it("disables the device refresh button while a refresh is in flight and coalesces repeat clicks", async () => {
+    prepare("voice");
+    const devices = useVoiceStore.getState().devices!;
+    const voiceState = useVoiceStore.getState().state!;
+    let resolveDevices!: (value: typeof devices) => void;
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(voiceState);
+    const getDevices = vi.spyOn(coreApi, "getVoiceDevices").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDevices = resolve;
+        }),
+    );
+
+    renderDialog();
+
+    const refreshButton = screen.getByTestId("settings-devices-refresh");
+    expect(refreshButton).toBeDisabled();
+    expect(getDevices).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveDevices(devices));
+    expect(refreshButton).toBeEnabled();
+  });
+
+  it("shows an inline alert when toggling the microphone test fails", async () => {
+    prepare("voice");
+    const devices = useVoiceStore.getState().devices!;
+    const voiceState = useVoiceStore.getState().state!;
+    vi.spyOn(coreApi, "getVoiceDevices").mockResolvedValue(devices);
+    vi.spyOn(coreApi, "getVoiceState").mockResolvedValue(voiceState);
+    vi.spyOn(coreApi, "setVoiceMicTest").mockRejectedValueOnce(
+      new Error("busy"),
+    );
+
+    renderDialog();
+
+    await userEvent.click(screen.getByTestId("settings-mic-test"));
+    expect(
+      await screen.findByTestId("settings-mic-test-error"),
+    ).toHaveAttribute("role", "alert");
+  });
 });

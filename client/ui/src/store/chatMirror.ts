@@ -33,6 +33,7 @@ export function startChatMirror(): () => void {
   let serverId: string | null = null;
   // Bursts of tags are rate-limited here, not in the cue itself: the core plays
   // whatever it is asked for, and a page of mentions must not become a siren.
+  // The budget belongs to one session; a new snapshot or reset starts afresh.
   let lastMentionSoundAt = Number.NEGATIVE_INFINITY;
   const mentionCue = (now: number) => {
     if (now - lastMentionSoundAt < MENTION_SOUND_MIN_INTERVAL_MS) {
@@ -40,6 +41,47 @@ export function startChatMirror(): () => void {
     }
     lastMentionSoundAt = now;
     void coreApi.playVoiceSound("mention").catch(() => {});
+  };
+  let disposed = false;
+  let proxyRetryTimer: number | null = null;
+  let proxyRequest = 0;
+  const cancelProxyWait = () => {
+    if (proxyRetryTimer !== null) {
+      window.clearTimeout(proxyRetryTimer);
+      proxyRetryTimer = null;
+    }
+  };
+  /** Drops a pending retry and makes an in-flight reply stale. */
+  const invalidateProxyWait = () => {
+    cancelProxyWait();
+    proxyRequest += 1;
+  };
+  /** The core starts the proxy right after Welcome; retry briefly. */
+  const refreshProxy = async (attempt = 0): Promise<void> => {
+    if (disposed) {
+      return;
+    }
+    if (attempt === 0) {
+      cancelProxyWait();
+      proxyRequest += 1;
+    }
+    const request = proxyRequest;
+    const proxy = await coreApi.chatProxy().catch(() => null);
+    if (disposed || request !== proxyRequest) {
+      return;
+    }
+    if (proxy) {
+      useChatStore.getState().setProxy(proxy);
+      return;
+    }
+    if (attempt < 9) {
+      proxyRetryTimer = window.setTimeout(() => {
+        proxyRetryTimer = null;
+        void refreshProxy(attempt + 1);
+      }, 150);
+    } else {
+      useChatStore.getState().setProxy(null);
+    }
   };
   void refreshProxy();
   const unsubscribe = coreApi.subscribe((event: CoreEvent) => {
@@ -55,6 +97,7 @@ export function startChatMirror(): () => void {
       }
       serverScope = nextScope;
       serverId = nextServerId;
+      lastMentionSoundAt = Number.NEGATIVE_INFINITY;
       // A snapshot follows every successful connect, including a reconnect.
       // Live deltas that were missed meanwhile are not replayed, so the open
       // feed reloads its first page instead of showing a silent gap.
@@ -79,6 +122,9 @@ export function startChatMirror(): () => void {
           delta.payload.connection === "disconnected" ||
           delta.payload.connection === "reconnecting"
         ) {
+          // The proxy coordinates belong to the live session; do not let a
+          // pending retry or late reply repopulate them while offline.
+          invalidateProxyWait();
           useChatStore.getState().setProxy(null);
         }
         break;
@@ -119,6 +165,8 @@ export function startChatMirror(): () => void {
         break;
       case "reset": {
         const nextScope = delta.payload.activeServerId ?? null;
+        invalidateProxyWait();
+        lastMentionSoundAt = Number.NEGATIVE_INFINITY;
         // Typing is session state: a reset drops every indicator.
         useTypingStore.getState().reset();
         if (isAnotherServer(serverScope, nextScope)) {
@@ -140,26 +188,16 @@ export function startChatMirror(): () => void {
         break;
     }
   });
-  return unsubscribe;
+  return () => {
+    disposed = true;
+    invalidateProxyWait();
+    unsubscribe();
+  };
 }
 
 /** True only when both scopes are known and different. */
 function isAnotherServer(previous: string | null, next: string | null): boolean {
   return previous !== null && next !== null && previous !== next;
-}
-
-/** The core starts the proxy right after Welcome; retry briefly. */
-async function refreshProxy(attempt = 0): Promise<void> {
-  const proxy = await coreApi.chatProxy().catch(() => null);
-  if (proxy) {
-    useChatStore.getState().setProxy(proxy);
-    return;
-  }
-  if (attempt < 9) {
-    window.setTimeout(() => void refreshProxy(attempt + 1), 150);
-  } else {
-    useChatStore.getState().setProxy(null);
-  }
 }
 
 function onIncoming(
@@ -217,9 +255,12 @@ function onIncoming(
       ? `#${channel.name}`
       : i18n.t("chat.title");
   const preview = message.body.trim() || i18n.t("chat.attachmentOnly");
-  const body = `${message.senderNickname}: ${
-    preview.length > 140 ? `${preview.slice(0, 139)}…` : preview
-  }`;
+  const characters = Array.from(preview);
+  const excerpt =
+    characters.length > 140
+      ? `${characters.slice(0, 139).join("")}…`
+      : preview;
+  const body = `${message.senderNickname}: ${excerpt}`;
 
   useChatStore.getState().pushNotice({ key, title, body, mention: mentioned });
 }

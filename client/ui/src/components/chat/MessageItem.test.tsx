@@ -97,7 +97,7 @@ function messageViewItem(
       serverId={null}
       proxy={proxyValue}
       canManage={false}
-      onEdit={vi.fn().mockResolvedValue(undefined)}
+      onEdit={vi.fn().mockResolvedValue(true)}
       onDelete={vi.fn().mockResolvedValue(undefined)}
     />
   );
@@ -458,6 +458,57 @@ describe("MessageItem picture copy", () => {
     // The file name keeps the panel accessible.
     expect(close).toHaveAccessibleName(i18n.t("common.close"));
   });
+
+  it("unlocks a superseded image copy button immediately and clears stale copy status on proxy rotation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(bodyResponse(new Uint8Array([1]))),
+    );
+    const write = installSuccessClipboard();
+    let finishFirstWrite: () => void = () => {};
+    write
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFirstWrite = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const { rerender } = renderMessage([picture(11), picture(12)]);
+    const buttons = screen.getAllByTestId("attachment-image-copy");
+
+    fireEvent.click(buttons[0] as HTMLElement);
+    expect(buttons[0]).toBeDisabled();
+    expect(buttons[0]).toHaveAttribute("aria-busy", "true");
+
+    // Clicking the second image supersedes the first even while the OS
+    // clipboard promise from the first attempt has not settled yet.
+    fireEvent.click(buttons[1] as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByTestId("attachment-copy-status")).toHaveTextContent(
+        i18n.t("chat.copyImageCopied"),
+      ),
+    );
+    expect(screen.getAllByTestId("attachment-image-copy")[0]).not.toBeDisabled();
+    expect(screen.getAllByTestId("attachment-image-copy")[0]).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+
+    // Rotating the proxy token must clear the previous session's copy status.
+    rerender(
+      messageItem([picture(11), picture(12)], 2, {
+        ...proxy,
+        token: "rotated-token",
+      }),
+    );
+    expect(screen.queryByTestId("attachment-copy-status")).toBeNull();
+
+    await waitFor(() => {
+      finishFirstWrite();
+    });
+  });
 });
 
 describe("MessageItem author menu", () => {
@@ -529,6 +580,26 @@ describe("MessageItem action panel", () => {
       hydrated: true,
       pending: [],
     });
+  });
+
+  it("leaves Enter and Escape to the IME while editing", () => {
+    render(messageItem([], 1, proxy, null, { body: "original" }));
+    fireEvent.click(screen.getByTestId("message-edit"));
+    const input = screen.getByTestId("message-edit-input");
+    fireEvent.change(input, { target: { value: "入力" } });
+    expect(fireEvent.keyDown(input, { key: "Enter", isComposing: true })).toBe(true);
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("入力");
+  });
+
+  it("leaves Shift+F10 in the edit field for the text context menu", () => {
+    render(messageItem([], 1, proxy, null, { body: "original" }));
+    fireEvent.click(screen.getByTestId("message-edit"));
+    const input = screen.getByTestId("message-edit-input");
+    expect(fireEvent.keyDown(input, { key: "F10", shiftKey: true })).toBe(true);
+    fireEvent.contextMenu(input);
+    expect(input).toHaveFocus();
   });
 
   it("stays flat and reveals only for hover or keyboard focus", () => {

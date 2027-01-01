@@ -23,11 +23,16 @@ interface VoiceMirror {
   /** Previous statistics snapshot, for per-second counter deltas. */
   previousStats: VoiceStats | null;
   devices: DeviceList | null;
+  refreshing: boolean;
 
   hydrate: (state: VoiceState, devices: DeviceList) => void;
   refresh: () => Promise<void>;
   apply: (event: VoiceEvent) => void;
 }
+
+let stateRevision = 0;
+let devicesRevision = 0;
+let inFlightRefresh: Promise<void> | null = null;
 
 export const useVoiceStore = create<VoiceMirror>()((set) => ({
   state: null,
@@ -35,25 +40,56 @@ export const useVoiceStore = create<VoiceMirror>()((set) => ({
   stats: null,
   previousStats: null,
   devices: null,
+  refreshing: false,
 
-  hydrate: (state, devices) => set({ state, devices }),
+  hydrate: (state, devices) => {
+    stateRevision += 1;
+    devicesRevision += 1;
+    set({ state, devices });
+  },
 
   refresh: async () => {
-    try {
-      const [state, devices] = await Promise.all([
-        coreApi.getVoiceState(),
-        coreApi.getVoiceDevices(),
-      ]);
-      set({ state, devices });
-    } catch {
-      // The device list is optional: a machine without audio hardware still
-      // gets the full interface with an explanatory empty state.
+    if (inFlightRefresh) {
+      return inFlightRefresh;
     }
+    const startStateRev = stateRevision;
+    const startDevicesRev = devicesRevision;
+    set({ refreshing: true });
+    const run = (async () => {
+      try {
+        const [stateResult, devicesResult] = await Promise.allSettled([
+          coreApi.getVoiceState(),
+          coreApi.getVoiceDevices(),
+        ]);
+        set((current) => {
+          const patch: Partial<VoiceMirror> = {};
+          if (
+            stateResult.status === "fulfilled" &&
+            stateRevision === startStateRev
+          ) {
+            patch.state = stateResult.value;
+          }
+          if (
+            devicesResult.status === "fulfilled" &&
+            devicesRevision === startDevicesRev
+          ) {
+            patch.devices = devicesResult.value;
+          }
+          return Object.keys(patch).length > 0 ? { ...current, ...patch } : current;
+        });
+      } finally {
+        inFlightRefresh = null;
+        set({ refreshing: false });
+      }
+    })();
+    inFlightRefresh = run;
+    return run;
   },
 
   apply: (event) => {
     switch (event.type) {
       case "state":
+        stateRevision += 1;
         set({ state: event.payload });
         break;
       case "levels":
@@ -66,6 +102,7 @@ export const useVoiceStore = create<VoiceMirror>()((set) => ({
         }));
         break;
       case "devices":
+        devicesRevision += 1;
         set({ devices: event.payload });
         break;
     }

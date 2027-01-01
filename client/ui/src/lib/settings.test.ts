@@ -15,10 +15,70 @@ import {
   mergeSettings,
   migrateAccelerator,
   normalizeHotkeys,
+  normalizeSettingSearch,
   normalizeUserHotkeys,
   participantKey,
+  searchSettings,
   withoutConflictingUserHotkeys,
 } from "./settings";
+import { i18n } from "@/i18n";
+
+describe("settings search", () => {
+  const translateRu = (key: string) => String(i18n.t(key, { lng: "ru" }));
+  const translateEn = (key: string) => String(i18n.t(key, { lng: "en" }));
+
+  it("finds localized labels and hints across sections", () => {
+    const noiseRu = searchSettings(
+      "модель шумоподавления",
+      translateRu,
+      DEFAULT_SETTINGS,
+    );
+    expect(noiseRu[0]).toMatchObject({
+      id: "voice.noiseModel",
+      section: "voice",
+      label: "Модель шумоподавления",
+    });
+    expect(
+      searchSettings("noise model", translateEn, DEFAULT_SETTINGS).map(
+        (hit) => hit.id,
+      ),
+    ).toContain("voice.noiseModel");
+    // Hint text is searchable too, so the model name from the help line works.
+    expect(
+      searchSettings("RNNoise", translateEn, DEFAULT_SETTINGS)[0]?.id,
+    ).toBe("voice.noiseModel");
+    expect(
+      searchSettings("закрывать в трей", translateRu, DEFAULT_SETTINGS)[0]?.id,
+    ).toBe("general.closeToTray");
+    expect(
+      searchSettings("file password", translateEn, DEFAULT_SETTINGS)[0]?.id,
+    ).toBe("identity.password");
+  });
+
+  it("normalizes case, diacritics and extra spaces", () => {
+    expect(normalizeSettingSearch("  ЁЛКА  ")).toBe("елка");
+    expect(
+      searchSettings("  новогодняя   ЕЛКА ", translateRu, DEFAULT_SETTINGS).map(
+        (hit) => hit.id,
+      ),
+    ).toContain("plugins.newYear");
+    expect(searchSettings("   ", translateRu, DEFAULT_SETTINGS)).toEqual([]);
+    expect(searchSettings("нет-такой-настройки", translateRu, DEFAULT_SETTINGS)).toEqual(
+      [],
+    );
+  });
+
+  it("omits rows that are not rendered in the current state", () => {
+    expect(
+      searchSettings("порог активации", translateRu, DEFAULT_SETTINGS)[0]?.id,
+    ).toBe("voice.threshold");
+    const pushToTalk = structuredClone(DEFAULT_SETTINGS);
+    pushToTalk.voice.gate = { mode: "pushToTalk" };
+    expect(
+      searchSettings("порог активации", translateRu, pushToTalk),
+    ).toEqual([]);
+  });
+});
 
 describe("participantKey", () => {
   it("matches the shared Rust vectors", () => {

@@ -1,4 +1,5 @@
 import { ServerCog } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ServerAdmin } from "@/components/admin/ServerAdmin";
@@ -19,7 +20,8 @@ import { useCoreStore } from "@/store/coreStore";
  * The old settings dialog mixed the client and one server; here the server
  * name, tabs and audit belong to the current connection only. The menu entry is
  * hidden without rights, but `ServerAdmin` still checks the same permission
- * list so a stale IPC state cannot open an empty screen.
+ * list so a stale IPC state cannot open an empty screen. Losing the server
+ * session or switching to another server closes the dialog.
  */
 export function ServerSettingsDialog() {
   const { t } = useTranslation();
@@ -28,6 +30,32 @@ export function ServerSettingsDialog() {
   const state = useCoreStore((store) => store.state);
   const canAdmin = adminTabIds(state?.permissions?.server).length > 0;
   const name = state?.server?.name ?? t("serverSettings.title");
+  const sessionKey = state?.server
+    ? `${state.server.id}:${state.selfUserId}`
+    : null;
+  const sessionRef = useRef<string | null>(sessionKey);
+
+  useEffect(() => {
+    if (!open) {
+      sessionRef.current = sessionKey;
+      return;
+    }
+    if (!state) {
+      return;
+    }
+    if (!sessionKey || state.connection === "disconnected") {
+      close();
+      return;
+    }
+    if (
+      sessionRef.current !== null &&
+      sessionKey !== sessionRef.current
+    ) {
+      close();
+      return;
+    }
+    sessionRef.current = sessionKey;
+  }, [close, open, sessionKey, state]);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>

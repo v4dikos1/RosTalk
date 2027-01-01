@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +25,16 @@ vi.mock("@/core", () => ({
 
 const fingerprint =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function disconnectedState(profileNickname = ""): CoreState {
   return {
@@ -288,5 +298,181 @@ describe("ConnectDialog", () => {
     expect(screen.queryByTestId("connect-certificate")).not.toBeInTheDocument();
     expect(screen.getByTestId("connect-submit")).toBeDisabled();
     expect(connectMock).not.toHaveBeenCalled();
+  });
+
+  it("previews the destination and hides the invite code", async () => {
+    const user = userEvent.setup();
+    renderDialog("alice");
+    const token = "secret-invite-token-9f3a";
+    await user.type(
+      screen.getByTestId("connect-link"),
+      `rostalk://join?host=192.168.1.20:7443&fp=${fingerprint}&invite=${token}`,
+    );
+
+    const preview = screen.getByTestId("connect-preview");
+    expect(preview).toHaveTextContent("192.168.1.20:7443");
+    expect(screen.getByTestId("connect-preview-fingerprint")).toHaveTextContent(
+      "01234567…89abcdef",
+    );
+    expect(screen.getByTestId("connect-preview-invite")).toHaveTextContent(
+      "Invite code hidden",
+    );
+    expect(preview).toHaveTextContent(
+      "The address and fingerprint are used as written",
+    );
+    expect(preview).not.toHaveTextContent(token);
+    expect(screen.getByTestId("connect-submit")).toBeEnabled();
+  });
+
+  it("warns about a loopback destination in the preview without rewriting it", async () => {
+    const user = userEvent.setup();
+    renderDialog("alice");
+    await user.type(
+      screen.getByTestId("connect-link"),
+      `rostalk://join?host=localhost:7443&fp=${fingerprint}`,
+    );
+
+    expect(screen.getByTestId("connect-preview-host")).toHaveTextContent(
+      "localhost:7443",
+    );
+    expect(screen.getByTestId("connect-preview-loopback")).toHaveTextContent(
+      "sound and video use the local network address",
+    );
+    expect(screen.getByTestId("connect-preview")).toHaveTextContent(
+      "No invite code in the link",
+    );
+    expect(screen.getByTestId("connect-preview")).not.toHaveTextContent("saved server");
+  });
+
+  it.each([
+    "host=other.example",
+    `%66p=${"cd".repeat(32)}`,
+    "invite=",
+    "password&pass%77ord",
+  ])("clears the preview and blocks a duplicate field (%s)", (repeat) => {
+    renderDialog("alice");
+    const input = screen.getByTestId("connect-link");
+    const link = `rostalk://join?host=voice.example&fp=${fingerprint}&invite=first`;
+    fireEvent.change(input, { target: { value: link } });
+    expect(screen.getByTestId("connect-preview")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: `${link}&${repeat}` } });
+    expect(screen.queryByTestId("connect-preview")).not.toBeInTheDocument();
+    expect(screen.getByTestId("connect-link-error")).toBeInTheDocument();
+    expect(screen.getByTestId("connect-submit")).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    expect(connectMock).not.toHaveBeenCalled();
+    expect(probeMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed invite link inline before sending it", async () => {
+    const user = userEvent.setup();
+    renderDialog("alice");
+    const input = screen.getByTestId("connect-link");
+
+    for (const [bad, message] of [
+      ["https://example.com", "This is not a RosTalk invite link."],
+      [`rostalk://join?fp=${fingerprint}`, "The link has no server address."],
+      [
+        "rostalk://join?host=10.0.0.1:7443&fp=abcd",
+        "The link has no valid certificate fingerprint.",
+      ],
+    ] as const) {
+      await user.clear(input);
+      await user.type(input, bad);
+      expect(screen.queryByTestId("connect-preview")).not.toBeInTheDocument();
+      expect(screen.getByTestId("connect-submit")).toBeDisabled();
+      expect(screen.getByTestId("connect-link-error")).toHaveTextContent(message);
+      fireEvent.submit(input.closest("form")!);
+      expect(connectMock).not.toHaveBeenCalled();
+    }
+    await user.click(screen.getByTestId("connect-submit"));
+    expect(connectMock).not.toHaveBeenCalled();
+    expect(probeMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stale probe result after the address changes", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<ServerProbeView>();
+    probeMock.mockReturnValueOnce(pending.promise);
+    renderDialog("alice");
+
+    await user.click(screen.getByTestId("connect-mode-direct"));
+    const host = screen.getByTestId("connect-host");
+    await user.type(host, "10.0.0.1:7443");
+    await user.click(screen.getByTestId("connect-password"));
+    expect(probeMock).toHaveBeenCalledWith("10.0.0.1:7443");
+
+    await user.clear(host);
+    await user.type(host, "10.0.0.2:7443");
+    await act(async () => {
+      pending.resolve(
+        probe({
+          host: "10.0.0.1:7443",
+          hostname: "10.0.0.1",
+          fingerprint: "11".repeat(32),
+        }),
+      );
+      await pending.promise;
+    });
+
+    expect(screen.queryByTestId("connect-certificate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("connect-fingerprint")).not.toBeInTheDocument();
+    expect(screen.getByTestId("connect-submit")).toBeDisabled();
+  });
+
+  it("clears a probe error when the address changes", async () => {
+    const user = userEvent.setup();
+    probeMock.mockRejectedValueOnce({
+      code: "invalidFingerprint",
+      message: "not a digest",
+      retryable: false,
+      actionUrl: null,
+      serverCode: null,
+    });
+    renderDialog("alice");
+
+    await user.click(screen.getByTestId("connect-mode-direct"));
+    const host = screen.getByTestId("connect-host");
+    await user.type(host, "10.0.0.1:7443");
+    await user.click(screen.getByTestId("connect-password"));
+    await waitFor(() =>
+      expect(screen.getByTestId("connect-error")).toBeInTheDocument(),
+    );
+
+    await user.clear(host);
+    await user.type(host, "10.0.0.2:7443");
+    expect(screen.queryByTestId("connect-error")).not.toBeInTheDocument();
+  });
+
+  it("does not let a pending direct probe block or fail a link join", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<ServerProbeView>();
+    probeMock.mockReturnValueOnce(pending.promise);
+    renderDialog("alice");
+
+    await user.click(screen.getByTestId("connect-mode-direct"));
+    await user.type(screen.getByTestId("connect-host"), "10.0.0.1:7443");
+    await user.click(screen.getByTestId("connect-password"));
+
+    await user.click(screen.getByTestId("connect-mode-link"));
+    await user.type(
+      screen.getByTestId("connect-link"),
+      `rostalk://join?host=10.0.0.1:7443&fp=${fingerprint}`,
+    );
+    expect(screen.getByTestId("connect-submit")).toBeEnabled();
+
+    await act(async () => {
+      pending.reject({
+        code: "invalidFingerprint",
+        message: "not a digest",
+        retryable: false,
+        actionUrl: null,
+        serverCode: null,
+      });
+      await pending.promise.catch(() => {});
+    });
+    expect(screen.queryByTestId("connect-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("connect-submit")).toBeEnabled();
   });
 });

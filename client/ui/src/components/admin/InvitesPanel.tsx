@@ -38,6 +38,9 @@ const EXPIRY = [
   { value: 2592000, key: "month" },
 ];
 
+/** Largest delay WebView/browser timers accept; longer waits must reschedule. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export function InvitesPanel({
   roles,
   actor,
@@ -53,7 +56,7 @@ export function InvitesPanel({
   const [roleId, setRoleId] = useState(0);
   const [expiry, setExpiry] = useState(86400);
   const [maxUses, setMaxUses] = useState(1);
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   const locale = settings?.locale ?? "ru";
   const grantable = useMemo(
@@ -78,6 +81,39 @@ export function InvitesPanel({
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Later invite data can arrive after the mount clock, so refresh the
+  // displayed time with it instead of keeping an old now that would show an
+  // already expired invite as active.
+  useEffect(() => {
+    setNow(Date.now());
+  }, [invites]);
+
+  // Wake at the next expiry so an invite does not stay "active" with an
+  // enabled revoke button after it has already expired. No timer is kept while
+  // no active invite can expire. Delays beyond the 32-bit timer cap wake early
+  // and reschedule from the actual clock until the real expiry.
+  useEffect(() => {
+    const current = Date.now();
+    let nextExpiry = Infinity;
+    for (const invite of invites) {
+      if (invite.revokedAtUnixMs > 0 || invite.usedCount >= invite.maxUses) {
+        continue;
+      }
+      if (
+        invite.expiresAtUnixMs > current &&
+        invite.expiresAtUnixMs < nextExpiry
+      ) {
+        nextExpiry = invite.expiresAtUnixMs;
+      }
+    }
+    if (!Number.isFinite(nextExpiry)) {
+      return;
+    }
+    const delay = Math.min(Math.max(0, nextExpiry - current), MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [invites, now]);
 
   async function create() {
     const result = await action.run(

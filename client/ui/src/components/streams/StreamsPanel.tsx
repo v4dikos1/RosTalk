@@ -2,16 +2,18 @@ import {
   BarChart3,
   Cast,
   EyeOff,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   MonitorOff,
   MonitorUp,
   Radio,
+  RectangleHorizontal,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@/components/common/EmptyState";
@@ -23,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectItem } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { isDesktop } from "@/core";
-import type { ChannelView, UserView } from "@/core/api";
+import type { ChannelView, CoreState, UserView } from "@/core/api";
 import {
   STREAM_PRESETS,
   type RemoteStreamState,
@@ -48,72 +50,7 @@ import { streamEngine, useStreamStore } from "@/store/streamStore";
 export function StreamsPanel({ channel }: { channel: ChannelView }) {
   const { t } = useTranslation();
   const state = useCoreStore((core) => core.state);
-  const connection = state?.connection;
-  const local = useStreamStore((stream) => stream.local);
-  const watching = useStreamStore((stream) => stream.watching);
-  const remote = useStreamStore((stream) => stream.streams);
-  const room = useStreamStore((stream) => stream.room);
-  const error = useStreamStore((stream) => stream.error);
-
-  const streamers = (state?.users ?? []).filter(
-    (user) => user.channelId === channel.id && user.streaming,
-  );
-  const self = state?.users.find((user) => user.id === state.selfUserId);
-  const serverId = state?.server?.id ?? null;
-  const remoteStreamers = streamers.filter((user) => user.id !== self?.id);
-  // A watched stream that just ended keeps its tile (with an explicit
-  // "stream ended" state) until the viewer closes it.
-  const endedStreamers = (state?.users ?? []).filter(
-    (user) =>
-      user.channelId === channel.id &&
-      user.id !== self?.id &&
-      !user.streaming &&
-      watching.includes(user.id),
-  );
-
-  // A stream that stopped had its audience cleared on the server. When it goes
-  // live again the open tiles keep watching, so the list is published again
-  // instead of leaving the streamer with a permanent zero (stage P12).
-  const watchingKey = watching.join(",");
-  const liveKey = streamers
-    .map((user) => user.id)
-    .join(",");
-  useEffect(() => {
-    streamEngine.refreshWatching();
-  }, [channel.id, watchingKey, liveKey]);
-
-  // A keyboard user must not lose focus when the tile's own action disappears
-  // (the ended-stream "Close" unmounts the tile). Prefer the same tile's Watch
-  // button, then any remaining stream action, then the streams tab/panel.
-  function unwatchAndRestoreFocus(userId: number) {
-    useStreamStore.getState().unwatch(userId);
-    if (typeof window === "undefined") {
-      return;
-    }
-    window.setTimeout(() => {
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        active !== document.body &&
-        active.isConnected
-      ) {
-        return;
-      }
-      const watch = document.querySelector<HTMLElement>(
-        `[data-testid="watch-${userId}"]`,
-      );
-      if (watch?.isConnected) {
-        watch.focus();
-        return;
-      }
-      const next = document.querySelector<HTMLElement>(
-        '[data-testid^="unwatch-"], [data-testid^="watch-"], [data-testid^="retry-"], [data-testid^="close-"], [data-testid="main-tab-streams"], [data-testid="streams-panel"]',
-      );
-      next?.focus();
-    }, 0);
-  }
-
-  if (connection !== "connected") {
+  if (state?.connection !== "connected") {
     return (
       <ErrorState
         className="flex-1"
@@ -123,10 +60,71 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
     );
   }
 
-  const tileCount =
-    (local.streaming ? 1 : 0) +
-    remoteStreamers.length +
-    endedStreamers.length;
+  return (
+    <StreamGrid
+      key={`${state.server?.id}:${state.selfUserId}:${channel.id}`}
+      channel={channel}
+      state={state}
+    />
+  );
+}
+
+function StreamGrid({ channel, state }: { channel: ChannelView; state: CoreState }) {
+  const { t } = useTranslation();
+  const panel = useRef<HTMLDivElement>(null);
+  const lastControl = useRef<{ element: HTMLElement; tile: Element } | null>(null);
+  const [theaterId, setTheaterId] = useState<number | null>(null);
+  const local = useStreamStore((stream) => stream.local);
+  const watching = useStreamStore((stream) => stream.watching);
+  const remote = useStreamStore((stream) => stream.streams);
+  const room = useStreamStore((stream) => stream.room);
+  const error = useStreamStore((stream) => stream.error);
+
+  const serverId = state.server?.id ?? null;
+  // Keep the same mounted player through an end/restart so a still-watched
+  // stream cannot silently replace the viewer's gain or mute setting.
+  const remoteStreamers = state.users.filter(
+    (user) =>
+      user.channelId === channel.id &&
+      user.id !== state.selfUserId &&
+      (user.streaming || watching.includes(user.id)),
+  );
+  const inTheater =
+    theaterId !== null &&
+    watching.includes(theaterId) &&
+    remoteStreamers.some((user) => user.id === theaterId && user.streaming);
+
+  if (theaterId !== null && !inTheater) setTheaterId(null);
+
+  // Recover only when React removed the focused control. A delayed Watch
+  // result must never take focus back from another part of the app.
+  useLayoutEffect(() => {
+    const previous = lastControl.current;
+    if (!previous || previous.element.isConnected || !panel.current) return;
+    lastControl.current = null;
+    if (document.activeElement !== document.body) return;
+    const tile = previous.tile.isConnected ? previous.tile : null;
+    const next =
+      tile?.querySelector<HTMLElement>("[data-stream-action]") ??
+      panel.current.querySelector<HTMLElement>(
+        "section:not([hidden]) [data-stream-action]",
+      );
+    (next ?? panel.current).focus();
+  });
+
+  // A stream that stopped had its audience cleared on the server. When it goes
+  // live again the open tiles keep watching, so the list is published again
+  // instead of leaving the streamer with a permanent zero (stage P12).
+  const watchingKey = watching.join(",");
+  const liveKey = remoteStreamers
+    .filter((user) => user.streaming)
+    .map((user) => user.id)
+    .join(",");
+  useEffect(() => {
+    streamEngine.refreshWatching();
+  }, [channel.id, watchingKey, liveKey]);
+
+  const tileCount = (local.streaming ? 1 : 0) + remoteStreamers.length;
   const watchError =
     error !== null &&
     error.code !== "noSource" &&
@@ -139,6 +137,11 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
 
   return (
     <div
+      ref={panel}
+      onFocusCapture={(event) => {
+        const tile = event.target.closest("section");
+        lastControl.current = tile ? { element: event.target, tile } : null;
+      }}
       data-testid="streams-panel"
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background p-4"
@@ -166,48 +169,35 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
         <div
           data-testid="streams-grid"
           className={cn(
-            "grid min-h-0 grid-cols-1 gap-3",
-            tileCount > 1 && "sm:grid-cols-2",
+            "min-h-0 gap-3",
+            inTheater ? "flex flex-1" : "grid grid-cols-1",
+            !inTheater && tileCount > 1 && "sm:grid-cols-2",
           )}
         >
-        {local.streaming ? (
-          <LocalTile
-            viewers={streamViewers(state?.users ?? [], state?.selfUserId ?? 0)}
-            serverId={serverId}
-          />
-        ) : null}
-        {remoteStreamers.map((user) => {
-          const info = remote.find((entry) => entry.userId === user.id);
-          const isWatched = watching.includes(user.id);
-          return (
+          {local.streaming ? (
+            <LocalTile
+              hidden={inTheater}
+              viewers={streamViewers(state.users, state.selfUserId)}
+              serverId={serverId}
+            />
+          ) : null}
+          {remoteStreamers.map((user) => (
             <RemoteTile
               key={user.id}
               user={user}
-              info={info}
-              watched={isWatched}
+              info={remote.find((entry) => entry.userId === user.id)}
+              watched={watching.includes(user.id)}
               room={room}
               error={watchError}
-              viewers={streamViewers(state?.users ?? [], user.id)}
+              viewers={user.streaming ? streamViewers(state.users, user.id) : []}
               serverId={serverId}
+              hidden={inTheater && theaterId !== user.id}
+              theater={inTheater && theaterId === user.id}
+              onToggleTheater={() => setTheaterId(inTheater ? null : user.id)}
               onWatch={() => void watchStreamInChannel(channel.id, user.id)}
-              onUnwatch={() => unwatchAndRestoreFocus(user.id)}
+              onUnwatch={() => useStreamStore.getState().unwatch(user.id)}
             />
-          );
-        })}
-        {endedStreamers.map((user) => (
-          <RemoteTile
-            key={user.id}
-            user={user}
-            info={undefined}
-            watched
-            room={room}
-            error={null}
-            viewers={[]}
-            serverId={serverId}
-            onWatch={() => void watchStreamInChannel(channel.id, user.id)}
-            onUnwatch={() => unwatchAndRestoreFocus(user.id)}
-          />
-        ))}
+          ))}
         </div>
       )}
     </div>
@@ -215,9 +205,11 @@ export function StreamsPanel({ channel }: { channel: ChannelView }) {
 }
 
 function LocalTile({
+  hidden,
   viewers,
   serverId,
 }: {
+  hidden: boolean;
   viewers: UserView[];
   serverId: string | null;
 }) {
@@ -237,6 +229,7 @@ function LocalTile({
   return (
     <section
       ref={containerRef}
+      hidden={hidden}
       data-testid="stream-local"
       data-fullscreen={fullscreen.active ? "true" : undefined}
       onDoubleClick={(event) => {
@@ -246,6 +239,7 @@ function LocalTile({
       }}
       className={cn(
         "relative flex aspect-video min-h-[180px] w-full flex-col overflow-hidden rounded-lg bg-black ring-1 ring-accent/50",
+        hidden && "hidden",
         fullscreen.active && "fixed inset-0 z-50 aspect-auto max-w-none rounded-none",
       )}
     >
@@ -369,6 +363,9 @@ function RemoteTile({
   error,
   viewers,
   serverId,
+  hidden,
+  theater,
+  onToggleTheater,
   onWatch,
   onUnwatch,
 }: {
@@ -379,6 +376,9 @@ function RemoteTile({
   error: { code: string } | null;
   viewers: UserView[];
   serverId: string | null;
+  hidden: boolean;
+  theater: boolean;
+  onToggleTheater: () => void;
   onWatch: () => void;
   onUnwatch: () => void;
 }) {
@@ -386,19 +386,26 @@ function RemoteTile({
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const watchRef = useRef<HTMLButtonElement>(null);
+  const theaterButton = useRef<HTMLButtonElement>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [volume, setVolume] = useState(100);
   const [muted, setMuted] = useState(false);
-  const [restoreFocus, setRestoreFocus] = useState(false);
+  // The publication can temporarily disappear during reconnect. Keep the
+  // viewer's choice until the tile leaves the current channel/session.
+  const [quality, setQuality] = useState<StreamQualityMode>(
+    info?.quality ?? "high",
+  );
   const fullscreen = useFullscreen(containerRef);
   const exitFullscreen = fullscreen.exit;
   const fullscreenActive = useRef(fullscreen.active);
 
   const state = tileState(user, info, watched, room, error);
   const showVideo = state === "live";
-  const quality = info?.quality ?? "high";
   const showFooter = watched && user.streaming;
+  if (!showFooter && statsOpen) setStatsOpen(false);
+  const theaterLabel = theater
+    ? t("streams.theater.exit")
+    : t("streams.theater.enter", { name: user.nickname });
 
   useEffect(() => {
     fullscreenActive.current = fullscreen.active;
@@ -408,32 +415,11 @@ function RemoteTile({
   // leave a stale desktop-window fullscreen behind. The room's DOM fullscreen
   // is dropped by the browser when the element goes away; the window needs
   // the explicit call from the hook.
-  useEffect(
-    () => () => {
-      if (fullscreenActive.current) {
-        void exitFullscreen();
-      }
-    },
-    [exitFullscreen],
-  );
-
-  // After "Stop watching" the stream is still live, so the tile stays with a
-  // Watch button. Put keyboard focus there once React has rendered it.
   useEffect(() => {
-    if (restoreFocus && !watched && watchRef.current) {
-      watchRef.current.focus();
-      setRestoreFocus(false);
-    }
-  }, [restoreFocus, watched]);
-
-  function stopWatching() {
-    // Unsubscribe first: the other tile and the room must react immediately.
-    onUnwatch();
-    if (fullscreen.active) {
-      void fullscreen.exit();
-    }
-    setRestoreFocus(true);
-  }
+    return () => {
+      if (fullscreenActive.current) void exitFullscreen();
+    };
+  }, [showFooter, exitFullscreen]);
 
   useEffect(() => {
     streamEngine.attachVideo(user.id, showVideo ? videoRef.current : null);
@@ -454,13 +440,13 @@ function RemoteTile({
   }, [user.id, muted]);
 
   useEffect(() => {
-    streamEngine.setQuality(user.id, quality);
-  }, [user.id, quality]);
+    if (showFooter) streamEngine.setQuality(user.id, quality);
+  }, [user.id, quality, showFooter]);
 
   // "Auto" asks for the layer the tile can actually show, in device pixels:
   // a small grid tile gets 720p, a fullscreen one gets the top layer.
   useEffect(() => {
-    if (quality !== "auto") {
+    if (!showFooter || hidden || quality !== "auto") {
       return;
     }
     const element = containerRef.current;
@@ -482,7 +468,7 @@ function RemoteTile({
     const observer = new ResizeObserver(apply);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [user.id, quality]);
+  }, [user.id, quality, showFooter, hidden]);
 
   const message =
     state === "idle"
@@ -503,19 +489,27 @@ function RemoteTile({
     <section
       ref={containerRef}
       data-testid={`stream-${user.id}`}
+      hidden={hidden}
       data-state={state}
-      data-fullscreen={fullscreen.active ? "true" : undefined}
-      onDoubleClick={(event) => {
-        if (showVideo) {
-          void fullscreen.toggle();
-          return;
-        }
-        if (!(event.target instanceof Element) || !event.target.closest("button")) {
-          void fullscreen.toggle();
+      onKeyDown={(event) => {
+        if (
+          theater &&
+          !fullscreen.active &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          event.currentTarget.contains(event.target as Node)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggleTheater();
+          theaterButton.current?.focus();
         }
       }}
+      data-fullscreen={fullscreen.active ? "true" : undefined}
       className={cn(
-        "relative flex aspect-video min-h-[180px] w-full flex-col overflow-hidden rounded-lg bg-black",
+        "@container relative flex aspect-video min-h-[180px] w-full flex-col overflow-hidden rounded-lg bg-black",
+        theater && "aspect-auto",
+        hidden && "hidden",
         fullscreen.active && "fixed inset-0 z-50 aspect-auto max-w-none rounded-none",
       )}
     >
@@ -524,6 +518,8 @@ function RemoteTile({
           ref={videoRef}
           playsInline
           autoPlay
+          tabIndex={theater ? -1 : undefined}
+          onDoubleClick={() => void fullscreen.toggle()}
           className="min-h-0 flex-1 object-contain"
         />
       ) : (
@@ -544,9 +540,9 @@ function RemoteTile({
           ) : null}
           {state === "idle" ? (
             <Button
-              ref={watchRef}
               size="xs"
               onClick={onWatch}
+              data-stream-action
               data-testid={`watch-${user.id}`}
             >
               {t("streams.watch")}
@@ -560,6 +556,7 @@ function RemoteTile({
               <Button
                 size="xs"
                 onClick={onWatch}
+                data-stream-action
                 data-testid={`retry-${user.id}`}
               >
                 {t("streams.retry")}
@@ -570,7 +567,11 @@ function RemoteTile({
             <Button
               size="xs"
               variant="secondary"
-              onClick={stopWatching}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                onUnwatch();
+              }}
+              data-stream-action
               data-testid={`close-${user.id}`}
             >
               <X className="size-3" aria-hidden />
@@ -581,7 +582,9 @@ function RemoteTile({
       )}
       <audio ref={audioRef} className="hidden" />
       <header className="absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/60 to-transparent px-3 py-2.5">
-        <LiveBadge onMedia />
+        {user.streaming ? (
+          <LiveBadge onMedia className="hidden @[440px]:inline-flex" />
+        ) : null}
         <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-black/50 py-0.5 pl-0.5 pr-2">
           <UserAvatar
             name={user.nickname}
@@ -598,26 +601,53 @@ function RemoteTile({
         <StreamViewers
           viewers={viewers}
           serverId={serverId}
+          className="sm:@max-[440px]:[&>span:first-child]:hidden"
           testId={`stream-viewers-${user.id}`}
         />
-        <TileActions
-          statsOpen={statsOpen}
-          onToggleStats={() => setStatsOpen((open) => !open)}
-          onFullscreen={() => void fullscreen.toggle()}
-          fullscreen={fullscreen.active}
-          label={
-            fullscreen.active
-              ? t("streams.exitFullscreen")
-              : t("streams.fullscreen")
-          }
-          statsLabel={t("streams.stats")}
-        />
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {showFooter && !fullscreen.active ? (
+            <Button
+              ref={theaterButton}
+              size={theater ? "sm" : "icon-sm"}
+              variant="ghost"
+              data-testid={`theater-${user.id}`}
+              aria-label={theaterLabel}
+              title={theaterLabel}
+              aria-pressed={theater}
+              aria-keyshortcuts={theater ? "Escape" : undefined}
+              onClick={onToggleTheater}
+              className="shrink-0 bg-black/40 text-white/85 hover:bg-white/15 hover:text-white focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {theater ? (
+                <>
+                  <LayoutGrid className="size-3.5" aria-hidden />
+                  {t("streams.theater.grid")}
+                </>
+              ) : (
+                <RectangleHorizontal className="size-4" aria-hidden />
+              )}
+            </Button>
+          ) : null}
+          <TileActions
+            statsOpen={showFooter ? statsOpen : undefined}
+            onToggleStats={() => setStatsOpen((open) => !open)}
+            onFullscreen={() => void fullscreen.toggle()}
+            fullscreen={fullscreen.active}
+            label={
+              fullscreen.active
+                ? t("streams.exitFullscreen")
+                : t("streams.fullscreen")
+            }
+            statsLabel={t("streams.stats")}
+          />
+        </span>
       </header>
       {showFooter ? (
         <footer className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-2 bg-gradient-to-t from-black/60 to-transparent px-3 py-2.5">
           <button
             type="button"
-            onClick={stopWatching}
+            onClick={onUnwatch}
+            data-stream-action
             data-testid={`unwatch-${user.id}`}
             aria-label={t("streams.unwatchHint", { name: user.nickname })}
             title={t("streams.unwatchHint", { name: user.nickname })}
@@ -632,7 +662,7 @@ function RemoteTile({
             aria-label={t("streams.quality")}
             data-testid={`stream-quality-${user.id}`}
             onValueChange={(value) =>
-              streamEngine.setQuality(user.id, value as StreamQualityMode)
+              setQuality(value as StreamQualityMode)
             }
           >
             <SelectItem value="high">{t("streams.qualityHigh")}</SelectItem>
@@ -668,7 +698,7 @@ function RemoteTile({
           </span>
         </footer>
       ) : null}
-      {statsOpen ? <StatsOverlay stats={info?.stats ?? null} /> : null}
+      {showFooter && statsOpen ? <StatsOverlay stats={info?.stats ?? null} /> : null}
     </section>
   );
 }
@@ -681,7 +711,7 @@ function TileActions({
   statsLabel,
   label,
 }: {
-  statsOpen: boolean;
+  statsOpen: boolean | undefined;
   onToggleStats: () => void;
   onFullscreen: () => void;
   fullscreen: boolean;
@@ -690,16 +720,18 @@ function TileActions({
 }) {
   return (
     <span className="ml-auto flex items-center gap-1 text-white/85">
-      <button
-        type="button"
-        aria-label={statsLabel}
-        title={statsLabel}
-        aria-pressed={statsOpen}
-        onClick={onToggleStats}
-        className="inline-flex size-7 items-center justify-center rounded-sm bg-black/40 hover:bg-white/15 hover:text-white"
-      >
-        <BarChart3 className="size-3.5" aria-hidden />
-      </button>
+      {statsOpen !== undefined ? (
+        <button
+          type="button"
+          aria-label={statsLabel}
+          title={statsLabel}
+          aria-pressed={statsOpen}
+          onClick={onToggleStats}
+          className="inline-flex size-7 items-center justify-center rounded-sm bg-black/40 hover:bg-white/15 hover:text-white"
+        >
+          <BarChart3 className="size-3.5" aria-hidden />
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label={label}

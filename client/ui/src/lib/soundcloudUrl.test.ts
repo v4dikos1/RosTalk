@@ -116,6 +116,20 @@ describe("parseSoundCloudUrl", () => {
     expect(parseSoundCloudUrl(raw).ok).toBe(false);
   });
 
+  it("rejects dot segments that WHATWG URL normalisation would hide", () => {
+    for (const raw of [
+      "https://soundcloud.com/artist/./track",
+      "https://soundcloud.com/artist/../other/track",
+      "https://soundcloud.com/artist/%2e/track",
+      "https://soundcloud.com/artist/%2E%2E/other/track",
+    ]) {
+      expect(parseSoundCloudUrl(raw), raw).toEqual({
+        ok: false,
+        error: "invalid",
+      });
+    }
+  });
+
   it("names the parser errors the dialog explains", () => {
     expect(parseSoundCloudUrl("https://on.soundcloud.com/abc")).toEqual({
       ok: false,

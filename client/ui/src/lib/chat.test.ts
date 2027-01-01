@@ -1,6 +1,8 @@
+import { vi } from "vitest";
+
 import { fixtureState } from "@/mock/fixtures";
 
-import { mentionCandidates } from "./chat";
+import { ChatHttpError, mentionCandidates, uploadAttachment } from "./chat";
 
 const self = fixtureState.selfUserId;
 
@@ -25,5 +27,32 @@ describe("mentionCandidates", () => {
       self,
     ).map((user) => user.id);
     expect(ids).toEqual([peerId]);
+  });
+});
+
+describe("uploadAttachment fixture abort", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("rejects with aborted and clears the fixture interval when signal aborts", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const onProgress = vi.fn();
+    const upload = uploadAttachment(
+      { baseUrl: "fixture://chat", token: "fixture" },
+      { kind: "channel", channelId: 1 },
+      new File(["x"], "sample.png", { type: "image/png" }),
+      { signal: controller.signal, onProgress },
+    );
+
+    controller.abort();
+    await expect(upload).rejects.toMatchObject({
+      name: "ChatHttpError",
+      code: "aborted",
+    } satisfies Partial<ChatHttpError>);
+
+    vi.advanceTimersByTime(500);
+    expect(onProgress).not.toHaveBeenCalled();
   });
 });

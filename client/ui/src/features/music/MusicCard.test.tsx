@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { coreApi } from "@/core";
 import type { ChannelView } from "@/core/api";
 import { i18n } from "@/i18n";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
@@ -64,7 +65,7 @@ describe("MusicCard listener consent", () => {
   });
 
   afterEach(() => {
-    useChatStore.getState().setProxy(null);
+    act(() => useChatStore.getState().setProxy(null));
     vi.useRealTimers();
   });
 
@@ -160,30 +161,45 @@ describe("MusicCard listener consent", () => {
     send.mockRestore();
   });
 
-  it("waits for the track and reloads the iframe after a timeout", () => {
+  it.each([
+    ["starter", "timeout"],
+    ["starter", "error"],
+    ["listener", "timeout"],
+    ["listener", "error"],
+  ])("keeps the %s's %s local and reloads only that player", (role, failure) => {
     vi.useFakeTimers();
     installStores("accepted");
     const origin = "http://127.0.0.1:38101";
     useChatStore.getState().setProxy({ baseUrl: origin, token: "fixture" });
-    renderCard();
+    const channel = channelWithMusic();
+    if (role === "starter") channel.music!.startedBy = fixtureState.selfUserId;
+    const action = vi.spyOn(coreApi, "setChannelMusic").mockResolvedValue(undefined);
+    renderCard(channel);
 
     const first = screen.getByTestId<HTMLIFrameElement>("music-widget");
     const firstWindow = first.contentWindow!;
     const emit = (source: Window, type: string) => {
       act(() => window.dispatchEvent(new MessageEvent("message", {
-        source, origin, data: { type },
+        source, origin, data: type === "error" ? { type, kind: "widget" } : { type },
       })));
     };
     emit(firstWindow, "ready");
     expect(first).not.toBeVisible();
-    act(() => vi.advanceTimersByTime(12_000));
+    if (failure === "timeout") {
+      act(() => vi.advanceTimersByTime(12_000));
+    } else {
+      emit(firstWindow, "loaded");
+      emit(firstWindow, "error");
+    }
     expect(screen.getByTestId("music-error")).toBeVisible();
+    expect(screen.getByTestId("music-stop")).toBeEnabled();
+    expect(action).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Загрузить снова" }));
     const second = screen.getByTestId<HTMLIFrameElement>("music-widget");
     expect(second).not.toBe(first);
     const secondWindow = second.contentWindow!;
-    const send = vi.spyOn(secondWindow, "postMessage");
+    const send = vi.spyOn(secondWindow, "postMessage").mockImplementation(() => {});
     emit(secondWindow, "ready");
     emit(firstWindow, "loaded");
     expect(send.mock.calls.map(([command]) => command.type)).toEqual(["load"]);
@@ -195,6 +211,52 @@ describe("MusicCard listener consent", () => {
     );
     expect(send).toHaveBeenCalledWith({ type: "play" }, origin);
     expect(second).toBeVisible();
+    expect(screen.queryByTestId("music-error")).toBeNull();
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("music-stop"));
+    expect(action).toHaveBeenCalledExactlyOnceWith({
+      action: "stop", reason: "stopped", trackId: 42,
+    });
+  });
+
+  it.each([
+    { role: "starter", position: 5_000, needsSeek: true },
+    { role: "listener", position: 5_000, needsSeek: true },
+    { role: "starter", position: 15_000, needsSeek: false },
+  ])("checks drift before delayed manual play by the $role at $position ms", ({ role, position, needsSeek }) => {
+    vi.useFakeTimers();
+    installStores("accepted");
+    const origin = "http://127.0.0.1:38101";
+    useChatStore.getState().setProxy({ baseUrl: origin, token: "fixture" });
+    const channel = channelWithMusic();
+    if (role === "starter") channel.music!.startedBy = fixtureState.selfUserId;
+    const action = vi.spyOn(coreApi, "setChannelMusic").mockResolvedValue(undefined);
+    renderCard(channel);
+    const source = screen.getByTestId<HTMLIFrameElement>("music-widget").contentWindow!;
+    const send = vi.spyOn(source, "postMessage").mockImplementation(() => {});
+    const emit = (type: string, ms?: number) => {
+      act(() => window.dispatchEvent(new MessageEvent("message", {
+        source, origin, data: { type, ms },
+      })));
+    };
+    emit("ready");
+    emit("loaded");
+    // No play event: autoplay was blocked while the room clock kept running.
+    act(() => vi.advanceTimersByTime(12_000));
+    emit("position", position);
+    send.mockClear();
+    fireEvent.click(screen.getByTestId("music-listen"));
+    expect(send.mock.calls.map(([command]) => command)).toEqual([
+      ...(needsSeek ? [{ type: "seek", ms: 17_000 }] : []),
+      { type: "play" },
+    ]);
+    if (needsSeek) {
+      emit("seek");
+      emit("position", 17_000);
+    }
+    emit("play");
+    expect(action).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("music-listen")).toBeNull();
   });
 
   it("gives a non-starter in the voice channel the shared queue", async () => {

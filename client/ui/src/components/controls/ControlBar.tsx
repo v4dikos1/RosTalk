@@ -1,16 +1,23 @@
-import { AlertTriangle, LogIn, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, LogIn, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { VoiceControls } from "./VoiceControls";
 import { QualityIndicator } from "@/components/common/QualityIndicator";
 import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { Button } from "@/components/ui/button";
+import { coreApi } from "@/core";
 import type { MediaIssue, MediaIssueKind } from "@/core/api";
+import {
+  describeAudioDeviceIssue,
+  summarizeAudioDevices,
+  type AudioDeviceSummary,
+} from "@/lib/audioDevices";
 import { joinVoiceChannel } from "@/lib/channels";
 import { qualityFor } from "@/lib/quality";
 import { useAppStore } from "@/store/appStore";
-import { useCoreStore } from "@/store/coreStore";
+import { runCoreAction, useCoreStore } from "@/store/coreStore";
+import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
 const ISSUE_REASON: Record<MediaIssueKind, string> = {
@@ -30,15 +37,24 @@ const ISSUE_REASON: Record<MediaIssueKind, string> = {
 function IssueCountdown({ retryInMs }: { retryInMs: number }) {
   const { t } = useTranslation();
   const [remaining, setRemaining] = useState(() =>
-    Math.max(1, Math.ceil(retryInMs / 1000)),
+    retryInMs <= 0 ? 0 : Math.ceil(retryInMs / 1000),
   );
 
   useEffect(() => {
+    if (retryInMs <= 0) {
+      return;
+    }
     const timer = window.setInterval(() => {
-      setRemaining((current) => (current > 0 ? current - 1 : 0));
+      setRemaining((current) => {
+        if (current <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return current - 1;
+      });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [retryInMs]);
 
   return (
     <span className="tabular-nums">
@@ -66,6 +82,22 @@ function VoiceIssue({
 }) {
   const { t } = useTranslation();
   const gaveUp = issue.retryInMs == null;
+  const [reconnecting, setReconnecting] = useState(false);
+  const reconnectingRef = useRef(false);
+
+  async function reconnect() {
+    if (reconnectingRef.current || channelId <= 0) {
+      return;
+    }
+    reconnectingRef.current = true;
+    setReconnecting(true);
+    try {
+      await joinVoiceChannel(channelId);
+    } finally {
+      reconnectingRef.current = false;
+      setReconnecting(false);
+    }
+  }
 
   return (
     <div
@@ -103,13 +135,151 @@ function VoiceIssue({
         <Button
           variant="secondary"
           size="xs"
-          onClick={() => void joinVoiceChannel(channelId)}
+          disabled={reconnecting}
+          aria-busy={reconnecting}
+          onClick={() => void reconnect()}
           data-testid="voice-issue-connect"
         >
           <RefreshCw className="size-3" aria-hidden />
           {t("controls.voiceConnect")}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Compact audio device availability and fallback feedback in the centre of the
+ * bottom bar, with manual one-click recovery via existing controls.
+ */
+function DeviceIssue({ summary }: { summary: AudioDeviceSummary }) {
+  const { t } = useTranslation();
+  const openSettings = useAppStore((app) => app.openSettings);
+  const updateVoice = useSettingsStore((store) => store.updateVoice);
+  const refreshing = useVoiceStore((voice) => voice.refreshing);
+  const [recovering, setRecovering] = useState(false);
+  const recoveringRef = useRef(false);
+  const message = describeAudioDeviceIssue(summary, t);
+
+  if (!message) {
+    return null;
+  }
+
+  async function switchToSystemDefault() {
+    if (recoveringRef.current || summary.recoverableToDefault.length === 0) {
+      return;
+    }
+    recoveringRef.current = true;
+    setRecovering(true);
+    try {
+      const patch: { inputDevice?: null; outputDevice?: null } = {};
+      if (summary.recoverableToDefault.includes("input")) {
+        patch.inputDevice = null;
+      }
+      if (summary.recoverableToDefault.includes("output")) {
+        patch.outputDevice = null;
+      }
+      await updateVoice(patch);
+    } finally {
+      recoveringRef.current = false;
+      setRecovering(false);
+    }
+  }
+
+  async function reapplySaved() {
+    if (recoveringRef.current || summary.reapplyable.length === 0) {
+      return;
+    }
+    recoveringRef.current = true;
+    setRecovering(true);
+    try {
+      if (summary.reapplyable.includes("input") && summary.input.savedId) {
+        await runCoreAction(() =>
+          coreApi.setVoiceInputDevice(summary.input.savedId),
+        );
+      }
+      if (summary.reapplyable.includes("output") && summary.output.savedId) {
+        await runCoreAction(() =>
+          coreApi.setVoiceOutputDevice(summary.output.savedId),
+        );
+      }
+      await useVoiceStore.getState().refresh();
+    } finally {
+      recoveringRef.current = false;
+      setRecovering(false);
+    }
+  }
+
+  return (
+    <div
+      data-testid="control-device-issue"
+      className="flex min-w-0 max-w-full items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1"
+    >
+      <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
+      <div className="min-w-0">
+        <p
+          role="status"
+          data-testid="control-device-issue-title"
+          className="truncate text-[12px] font-medium text-foreground"
+        >
+          {message.title}
+        </p>
+        <p
+          data-testid="control-device-issue-detail"
+          className="truncate text-[11px] text-muted"
+        >
+          {message.detail}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {summary.recoverableToDefault.length > 0 ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={recovering}
+            aria-busy={recovering}
+            onClick={() => void switchToSystemDefault()}
+            data-testid="control-device-use-default"
+          >
+            {t("voice.deviceStatus.useDefault")}
+          </Button>
+        ) : null}
+        {summary.reapplyable.length > 0 ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={recovering}
+            aria-busy={recovering}
+            onClick={() => void reapplySaved()}
+            data-testid="control-device-apply"
+          >
+            {t("voice.deviceStatus.applySelected")}
+          </Button>
+        ) : null}
+        {summary.recoverableToDefault.length === 0 &&
+        summary.reapplyable.length === 0 ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={refreshing}
+            aria-busy={refreshing}
+            onClick={() => void useVoiceStore.getState().refresh()}
+            data-testid="control-device-refresh"
+          >
+            <RefreshCw className="size-3" aria-hidden />
+            {t("voice.refresh")}
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() => openSettings("voice")}
+          data-testid="control-device-settings"
+        >
+          <SlidersHorizontal className="size-3" aria-hidden />
+          {t("voice.deviceStatus.openSettings")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -130,8 +300,10 @@ export function ControlBar({ docked = false }: { docked?: boolean }) {
   const state = useCoreStore((core) => core.state);
   const openConnect = useAppStore((app) => app.openConnect);
   const voiceState = useVoiceStore((voice) => voice.state);
+  const devices = useVoiceStore((voice) => voice.devices);
   const stats = useVoiceStore((voice) => voice.stats);
   const previousStats = useVoiceStore((voice) => voice.previousStats);
+  const voiceSettings = useSettingsStore((store) => store.settings?.voice ?? null);
 
   const connected = state?.connection === "connected";
   const self = state?.users.find((user) => user.id === state.selfUserId);
@@ -139,7 +311,13 @@ export function ControlBar({ docked = false }: { docked?: boolean }) {
   const media = voiceState?.media ?? null;
   const voiceChannelId = voiceState?.channelId ?? 0;
   const liveVoice = connected && voiceChannelId !== 0 && media === "connected";
+  const channelMediaConnected =
+    connected &&
+    media === "connected" &&
+    channel != null &&
+    voiceChannelId === channel.id;
   const issue = voiceState?.mediaIssue ?? null;
+  const deviceSummary = summarizeAudioDevices(voiceSettings, voiceState, devices);
   const issueChannelId = voiceChannelId || channel?.id || 0;
   const connection = qualityFor({
     connection: state?.connection ?? null,
@@ -183,6 +361,8 @@ export function ControlBar({ docked = false }: { docked?: boolean }) {
           </Button>
         ) : issue ? (
           <VoiceIssue issue={issue} channelId={issueChannelId} />
+        ) : deviceSummary.hasIssue ? (
+          <DeviceIssue summary={deviceSummary} />
         ) : null}
       </div>
 
@@ -203,13 +383,17 @@ export function ControlBar({ docked = false }: { docked?: boolean }) {
                 {channel.name}
               </p>
               <p className="truncate text-[10px] text-faint">
-                {media === "connected"
-                  ? t("controls.connected")
-                  : media === "failed"
-                    ? t("controls.voiceDown")
-                    : media === "reconnecting"
-                      ? t("quality.reconnecting")
-                      : t("quality.connecting")}
+                {!connected
+                  ? state?.connection === "reconnecting"
+                    ? t("quality.reconnecting")
+                    : t("quality.offline")
+                  : channelMediaConnected
+                    ? t("controls.connected")
+                    : media === "failed"
+                      ? t("controls.voiceDown")
+                      : media === "reconnecting"
+                        ? t("quality.reconnecting")
+                        : t("quality.connecting")}
               </p>
             </>
           ) : null}

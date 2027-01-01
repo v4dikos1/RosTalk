@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,6 +33,24 @@ describe("ChannelTree", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("ru");
     useSettingsStore.setState({ settings: null, loaded: false });
+  });
+
+  it("never joins voice when double-clicking the disclosure arrow", async () => {
+    const user = userEvent.setup();
+    const { onJoinChannel } = renderTree();
+    await user.dblClick(screen.getByTestId("channel-toggle-101"));
+    expect(onJoinChannel).not.toHaveBeenCalled();
+    expect(screen.getByTestId("channel-101")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("returns from a member to its channel with ArrowLeft", async () => {
+    const user = userEvent.setup();
+    const { onJoinChannel, onSelectChannel } = renderTree();
+    act(() => screen.getByTestId("user-2").focus());
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByTestId("channel-3")).toHaveFocus();
+    expect(onJoinChannel).not.toHaveBeenCalled();
+    expect(onSelectChannel).not.toHaveBeenCalled();
   });
 
   it("renders a valid ARIA tree with treeitems for channels and people", () => {

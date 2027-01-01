@@ -1,11 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ChatPanel } from "@/components/chat/ChatPanel";
+import { VoiceControls } from "@/components/controls/VoiceControls";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
 import type { VoiceState } from "@/core/api";
 import { i18n } from "@/i18n";
+import { fixtureMessages } from "@/mock/chatFixtures";
 import { fixtureSettings, fixtureState } from "@/mock/fixtures";
 import { useAppStore } from "@/store/appStore";
+import { useChatStore } from "@/store/chatStore";
 import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
@@ -100,6 +105,91 @@ describe("useGlobalHotkeys", () => {
       channelPasswordId: null,
     });
     vi.restoreAllMocks();
+  });
+
+  function focusedFeed() {
+    const target = { kind: "channel", channelId: 1 } as const;
+    useChatStore.setState({
+      conversations: {
+        "channel:1": {
+          key: "channel:1", target, messages: fixtureMessages.slice(0, 1), loaded: true, loading: false,
+          error: null, stale: false, hasMore: false, nextCursor: "",
+        },
+      },
+    });
+    render(<><Harness /><ChatPanel target={target} /></>, { wrapper: TooltipProvider });
+    const feed = screen.getByTestId("message-list");
+    act(() => feed.focus());
+    return feed;
+  }
+
+  const find = { code: "KeyF", key: "а", ctrlKey: true };
+  const volume = { code: "F10", key: "F10", shiftKey: true };
+
+  it("lets the feed own Ctrl+F and leaves the window binding available elsewhere", () => {
+    bind("leaveChannel", "Ctrl+F");
+    const leave = vi.spyOn(coreApi, "leaveChannel").mockResolvedValue();
+    const feed = focusedFeed();
+    fireEvent.keyDown(feed, find);
+    expect(screen.getByRole("search")).toBeInTheDocument();
+    expect(leave).not.toHaveBeenCalled();
+    fireEvent.keyUp(feed, find);
+    press(find);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens volume with Shift+F10 without also leaving the channel", () => {
+    bind("leaveChannel", "Shift+F10");
+    const leave = vi.spyOn(coreApi, "leaveChannel").mockResolvedValue();
+    render(<><Harness /><VoiceControls /></>, { wrapper: TooltipProvider });
+    const trigger = screen.getByTestId("control-sound-settings");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, volume);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it.each(["pushToTalk", "toggleMute", "toggleDeafen", "muteChannel", "participant"])(
+    "leaves Ctrl+F to Raw Input for %s without also starting find",
+    (action) => {
+      if (action === "participant") bindUser("fixture-server:2", "Ctrl+F");
+      else bind(action, "Ctrl+F");
+      voiceWithHook("active", { keyboardCaptured: true });
+      const toggle = vi.spyOn(coreApi, "toggleVoiceState").mockResolvedValue();
+      const feed = focusedFeed();
+      expect(fireEvent.keyDown(feed, find)).toBe(false);
+      expect(screen.queryByRole("search")).toBeNull();
+      expect(toggle).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["pushToTalk", false],
+    ["toggleMute", true],
+  ] as const)("matches extra modifiers according to the native %s rule", (action, opens) => {
+    bind(action, "F");
+    voiceWithHook("active", { keyboardCaptured: true });
+    fireEvent.keyDown(focusedFeed(), find);
+    expect(!!screen.queryByRole("search")).toBe(opens);
+  });
+
+  it("keeps find when Raw Input registered another action only", () => {
+    bind("toggleMute", "Ctrl+F");
+    voiceWithHook("active", { keyboardCaptured: true, toggleMute: false });
+    const toggle = vi.spyOn(coreApi, "toggleVoiceState").mockResolvedValue();
+    fireEvent.keyDown(focusedFeed(), find);
+    expect(screen.getByRole("search")).toBeInTheDocument();
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it("leaves Shift+F10 to a registered voice shortcut", () => {
+    bind("toggleMute", "Shift+F10");
+    voiceWithHook("active", { keyboardCaptured: true });
+    render(<><Harness /><VoiceControls /></>, { wrapper: TooltipProvider });
+    const trigger = screen.getByTestId("control-sound-settings");
+    act(() => trigger.focus());
+    expect(fireEvent.keyDown(trigger, volume)).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
   it("opens the palette with Ctrl+K in the Russian layout", () => {

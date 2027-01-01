@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data screens synchronise with the core through async requests */
 import { GripVertical, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +26,7 @@ import { roleName } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
 import { AdminCard, AdminEmpty, AdminErrorNotice, AdminPending, useAdminAction } from "./AdminCommon";
+import { useAdminQuery } from "./useAdminQuery";
 
 interface Draft {
   name: string;
@@ -37,6 +38,20 @@ interface Draft {
   afk: boolean;
   password: string;
   clearPassword: boolean;
+}
+
+interface OverrideEditorState {
+  channelId: number;
+  roleId: number;
+  items: AdminOverride[];
+  allow: string[];
+  deny: string[];
+  /** The user edited the current checkboxes since selecting the role/channel. */
+  dirty: boolean;
+}
+
+function emptyOverrideEditor(): OverrideEditorState {
+  return { channelId: 0, roleId: 0, items: [], allow: [], deny: [], dirty: false };
 }
 
 function draftOf(channel: ChannelView): Draft {
@@ -95,6 +110,7 @@ export function ChannelEditor({
   const { t } = useTranslation();
   const action = useAdminAction();
   const overrideAction = useAdminAction();
+  const overrideListAction = useAdminQuery();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [newName, setNewName] = useState("");
@@ -105,47 +121,111 @@ export function ChannelEditor({
   const [newPassword, setNewPassword] = useState("");
   const [dragId, setDragId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | "root" | null>(null);
-  const [overrides, setOverrides] = useState<AdminOverride[]>([]);
-  const [overrideRoleId, setOverrideRoleId] = useState<number>(0);
-  const [allow, setAllow] = useState<string[]>([]);
-  const [deny, setDeny] = useState<string[]>([]);
+  const [overrideEditor, setOverrideEditor] = useState<OverrideEditorState>(emptyOverrideEditor);
+  const syncedChannel = useRef<string | null>(null);
+  const lastChannelId = useRef<number | null>(null);
 
   const tree = useMemo(() => orderedTree(channels), [channels]);
   const selected = channels.find((channel) => channel.id === selectedId) ?? null;
+  const activeOverride =
+    selected !== null && overrideEditor.channelId === selected.id
+      ? overrideEditor
+      : null;
+  const overrideRoleId = activeOverride?.roleId ?? 0;
+  const allow = activeOverride?.allow ?? [];
+  const deny = activeOverride?.deny ?? [];
 
+  // A server refresh rebuilds every channel object even when nothing changed.
+  // Reset the draft only when the selected channel or its confirmed values
+  // change, so switching a channel or saving another form does not discard
+  // unsaved edits here.
   useEffect(() => {
-    if (selected) {
-      setDraft(draftOf(selected));
-      setAllow([]);
-      setDeny([]);
-      setOverrideRoleId(roles[0]?.id ?? 0);
-    } else {
+    if (!selected) {
+      syncedChannel.current = null;
+      lastChannelId.current = null;
       setDraft(null);
+      setOverrideEditor(emptyOverrideEditor());
+      return;
     }
+    if (lastChannelId.current !== selected.id) {
+      lastChannelId.current = selected.id;
+      setOverrideEditor({
+        channelId: selected.id,
+        roleId: roles[0]?.id ?? 0,
+        items: [],
+        allow: [],
+        deny: [],
+        dirty: false,
+      });
+    } else if (roles.length > 0) {
+      setOverrideEditor((current) => {
+        if (current.channelId !== selected.id) {
+          return current;
+        }
+        if (roles.some((role) => role.id === current.roleId)) {
+          return current;
+        }
+        const roleId = roles[0]!.id;
+        const existing = current.items.find((item) => item.roleId === roleId);
+        return {
+          ...current,
+          roleId,
+          allow: existing?.allow ?? [],
+          deny: existing?.deny ?? [],
+          dirty: false,
+        };
+      });
+    }
+    const snapshot = [
+      selected.id,
+      selected.name,
+      selected.topic,
+      selected.kind,
+      selected.userLimit,
+      selected.voiceProfile,
+      selected.temporary,
+      selected.afk,
+      selected.passwordProtected,
+    ].join("\u0000");
+    if (syncedChannel.current === snapshot) {
+      return;
+    }
+    syncedChannel.current = snapshot;
+    setDraft(draftOf(selected));
   }, [selected, roles]);
 
   useEffect(() => {
     if (!selected) {
-      setOverrides([]);
       return;
     }
+    const channelId = selected.id;
     let cancelled = false;
-    void overrideAction.run(overrideList(selected.id)).then((result) => {
-      if (!cancelled && result) {
-        setOverrides(resultOverrides(result));
+    void overrideListAction.run(overrideList(channelId)).then((result) => {
+      if (cancelled || !result) {
+        return;
       }
+      const items = resultOverrides(result);
+      setOverrideEditor((current) => {
+        if (current.channelId !== channelId) {
+          return current;
+        }
+        if (current.dirty) {
+          return { ...current, items };
+        }
+        const existing = items.find((item) => item.roleId === current.roleId);
+        return {
+          ...current,
+          items,
+          allow: existing?.allow ?? [],
+          deny: existing?.deny ?? [],
+        };
+      });
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, channels]);
-
-  useEffect(() => {
-    const existing = overrides.find((item) => item.roleId === overrideRoleId);
-    setAllow(existing?.allow ?? []);
-    setDeny(existing?.deny ?? []);
-  }, [overrideRoleId, overrides]);
+  }, [selected?.id]);
 
   async function save() {
     if (!selected || !draft) {
@@ -222,52 +302,85 @@ export function ChannelEditor({
   }
 
   function togglePermission(name: string, column: "allow" | "deny", checked: boolean) {
-    const set = column === "allow" ? allow : deny;
-    const other = column === "allow" ? deny : allow;
-    const next = new Set(set);
-    if (checked) {
-      next.add(name);
-    } else {
-      next.delete(name);
+    if (selectedId === null) {
+      return;
     }
-    const otherSet = new Set(other);
-    if (checked) {
-      otherSet.delete(name);
-    }
-    if (column === "allow") {
-      setAllow([...next]);
-      setDeny([...otherSet]);
-    } else {
-      setDeny([...next]);
-      setAllow([...otherSet]);
-    }
+    setOverrideEditor((current) => {
+      if (current.channelId !== selectedId) {
+        return current;
+      }
+      const set = column === "allow" ? current.allow : current.deny;
+      const other = column === "allow" ? current.deny : current.allow;
+      const next = new Set(set);
+      if (checked) {
+        next.add(name);
+      } else {
+        next.delete(name);
+      }
+      const otherSet = new Set(other);
+      if (checked) {
+        otherSet.delete(name);
+      }
+      return {
+        ...current,
+        allow: [...(column === "allow" ? next : otherSet)],
+        deny: [...(column === "deny" ? next : otherSet)],
+        dirty: true,
+      };
+    });
   }
 
   async function saveOverride() {
-    if (!selected || overrideRoleId === 0) {
+    if (!selected || !activeOverride || activeOverride.roleId === 0) {
       return;
     }
+    const channelId = selected.id;
+    const roleId = activeOverride.roleId;
+    const nextAllow = [...activeOverride.allow];
+    const nextDeny = [...activeOverride.deny];
     const result = await overrideAction.run(
       overrideSet({
-        channelId: selected.id,
-        roleId: overrideRoleId,
-        allow: namesToPermissions(allow),
-        deny: namesToPermissions(deny),
+        channelId,
+        roleId,
+        allow: namesToPermissions(nextAllow),
+        deny: namesToPermissions(nextDeny),
       }),
     );
     if (result) {
+      setOverrideEditor((current) => {
+        if (current.channelId !== channelId) {
+          return current;
+        }
+        return {
+          ...current,
+          items: [
+            ...current.items.filter((item) => item.roleId !== roleId),
+            { channelId, roleId, allow: nextAllow, deny: nextDeny },
+          ],
+        };
+      });
       onChanged();
     }
   }
 
   async function clearOverride() {
-    if (!selected || overrideRoleId === 0) {
+    if (!selected || !activeOverride || activeOverride.roleId === 0) {
       return;
     }
-    const result = await overrideAction.run(overrideClear(selected.id, overrideRoleId));
+    const channelId = selected.id;
+    const roleId = activeOverride.roleId;
+    const result = await overrideAction.run(overrideClear(channelId, roleId));
     if (result) {
-      setAllow([]);
-      setDeny([]);
+      setOverrideEditor((current) => {
+        if (current.channelId !== channelId) {
+          return current;
+        }
+        const items = current.items.filter((item) => item.roleId !== roleId);
+        if (current.roleId === roleId) {
+          return { ...current, items, allow: [], deny: [], dirty: false };
+        }
+        return { ...current, items };
+      });
       onChanged();
     }
   }
@@ -566,12 +679,32 @@ export function ChannelEditor({
             <AdminCard
               title={t("admin.channels.overridesTitle")}
               hint={t("admin.channels.overridesHint")}
-              actions={<AdminPending pending={overrideAction.pending} />}
+              actions={<AdminPending pending={overrideAction.pending || overrideListAction.pending} />}
             >
               <div className="flex items-center gap-1.5">
                 <Select
                   value={overrideRoleId}
-                  onValueChange={(value) => setOverrideRoleId(Number(value))}
+                  onValueChange={(value) => {
+                    const roleId = Number(value);
+                    if (selectedId === null) {
+                      return;
+                    }
+                    setOverrideEditor((current) => {
+                      if (current.channelId !== selectedId) {
+                        return current;
+                      }
+                      const existing = current.items.find(
+                        (item) => item.roleId === roleId,
+                      );
+                      return {
+                        ...current,
+                        roleId,
+                        allow: existing?.allow ?? [],
+                        deny: existing?.deny ?? [],
+                        dirty: false,
+                      };
+                    });
+                  }}
                   aria-label={t("admin.channels.overrideRole")}
                   data-testid="override-role"
                 >
@@ -644,7 +777,7 @@ export function ChannelEditor({
                 </tbody>
               </table>
               <p className="mt-1 text-[10px] text-faint">{t("admin.channels.overridesOrder")}</p>
-              <AdminErrorNotice error={overrideAction.error} />
+              <AdminErrorNotice error={overrideAction.error ?? overrideListAction.error} />
             </AdminCard>
           </>
         ) : (

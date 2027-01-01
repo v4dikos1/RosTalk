@@ -163,4 +163,36 @@ describe("picture clipboard", () => {
       copyPictureToClipboard(proxy, 11, new AbortController().signal),
     ).rejects.toBeInstanceOf(CopyDecodeError);
   });
+
+  it("does not fetch attachment bytes when the Clipboard API is unavailable", () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+
+    expect(() => copyPictureToClipboard(proxy, 11)).toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("aborts the attachment fetch when clipboard.write rejects asynchronously", async () => {
+    let seenSignal: AbortSignal | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        seenSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }),
+    );
+    const write = vi.fn().mockRejectedValueOnce(new DOMException("busy", "NotAllowedError"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { write },
+      configurable: true,
+    });
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+
+    await expect(copyPictureToClipboard(proxy, 11)).rejects.toThrow("busy");
+    expect(seenSignal?.aborted).toBe(true);
+  });
 });

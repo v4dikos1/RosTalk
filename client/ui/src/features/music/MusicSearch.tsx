@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -17,17 +17,45 @@ export function MusicSearch({ onSelect }: { onSelect: (url: string) => void }) {
   const [query, setQuery] = useState("");
   const [tracks, setTracks] = useState<SearchTrack[] | null>(null);
   const [status, setStatus] = useState<"searching" | "unconfigured" | "limited" | "failed" | null>(null);
+  const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      requestSeq.current += 1;
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  function changeQuery(value: string) {
+    setQuery(value);
+    if (status === "searching") {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      requestSeq.current += 1;
+      setStatus(null);
+      setTracks(null);
+    }
+  }
 
   async function search(event: FormEvent) {
     event.preventDefault();
-    if (!proxy || status === "searching" || query.trim().length < 2) return;
+    const submitted = query.trim();
+    if (!proxy || status === "searching" || submitted.length < 2) return;
+    const request = ++requestSeq.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setStatus("searching");
     setTracks(null);
     try {
-      const params = new URLSearchParams({ q: query.trim() });
+      const params = new URLSearchParams({ q: submitted });
       const response = await fetch(`${proxy.baseUrl}/music/search?${params}`, {
         headers: { "X-RosTalk-Proxy-Token": proxy.token },
+        signal: controller.signal,
       });
+      if (request !== requestSeq.current || controller.signal.aborted) return;
       if (!response.ok) {
         setStatus(response.status === 404 || response.status === 501
           ? "unconfigured"
@@ -35,10 +63,16 @@ export function MusicSearch({ onSelect }: { onSelect: (url: string) => void }) {
         return;
       }
       const items = (await response.json()) as SearchTrack[];
+      if (request !== requestSeq.current || controller.signal.aborted) return;
       setTracks(items);
       setStatus(null);
     } catch {
+      if (request !== requestSeq.current || controller.signal.aborted) return;
       setStatus("failed");
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
     }
   }
 
@@ -55,7 +89,7 @@ export function MusicSearch({ onSelect }: { onSelect: (url: string) => void }) {
           placeholder={t("music.search.query")}
           value={query}
           maxLength={100}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => changeQuery(event.target.value)}
         />
         <Button size="sm" type="submit" disabled={status === "searching" || query.trim().length < 2}>
           {t("music.search.submit")}

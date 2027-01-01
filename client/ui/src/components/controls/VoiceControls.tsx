@@ -11,11 +11,15 @@ import {
   MonitorUp,
   Radio,
   SlidersHorizontal,
+  Undo2,
+  Volume1,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +35,12 @@ import {
 } from "@/components/ui/tooltip";
 import { coreApi } from "@/core";
 import type { GateMode } from "@/core/api";
+import { rawInputOwnsKey } from "@/hooks/useGlobalHotkeys";
+import {
+  describeAudioDeviceIssue,
+  summarizeAudioDevices,
+} from "@/lib/audioDevices";
+import { quieter, toggleOutputPreset, useOutputPreset } from "@/lib/audioScenes";
 import { leaveVoiceChannel } from "@/lib/channels";
 import { formatAccelerator } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -102,6 +112,116 @@ function ControlButton({
   );
 }
 
+function SoundSettings() {
+  const { t } = useTranslation();
+  const openSettings = useAppStore((app) => app.openSettings);
+  const voiceSettings = useSettingsStore((store) => store.settings?.voice ?? null);
+  const voiceState = useVoiceStore((voice) => voice.state);
+  const devices = useVoiceStore((voice) => voice.devices);
+  const volume = voiceSettings?.outputVolume;
+  const { restore, busy, failed } = useOutputPreset();
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const undo = restore !== null && volume === quieter(restore);
+  const next = undo ? restore : quieter(volume ?? 0);
+  const ActionIcon = undo ? Undo2 : Volume1;
+  const hint = t("controls.scenes.hint");
+  const deviceSummary = summarizeAudioDevices(voiceSettings, voiceState, devices);
+  const deviceIssue = describeAudioDeviceIssue(deviceSummary, t);
+  const description = deviceIssue ? `${deviceIssue.title}. ${hint}` : hint;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverAnchor asChild>
+            <button
+              ref={anchor}
+              type="button"
+              data-testid="control-sound-settings"
+              aria-label={t("controls.soundSettings")}
+              aria-description={description}
+              aria-keyshortcuts="Shift+F10"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              onClick={() => openSettings("voice")}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                  event.preventDefault();
+                  if (!rawInputOwnsKey(event.nativeEvent)) setOpen(true);
+                }
+              }}
+              className={cn(
+                "relative flex size-8 items-center justify-center rounded-md border transition-transform duration-150 active:scale-[0.97]",
+                undo
+                  ? "border-accent/60 bg-accent/15 text-accent"
+                  : deviceIssue
+                    ? "border-warning/50 bg-warning/10 text-warning hover:bg-warning/15"
+                    : "border-transparent text-muted hover:bg-hover hover:text-foreground",
+              )}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden />
+              {deviceIssue ? (
+                <span
+                  aria-hidden
+                  data-testid="device-status-dot"
+                  className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-warning"
+                />
+              ) : null}
+            </button>
+          </PopoverAnchor>
+        </TooltipTrigger>
+        <TooltipContent>
+          {t("controls.soundSettings")}
+          {deviceIssue ? (
+            <span className="block text-warning">{deviceIssue.title}</span>
+          ) : null}
+          <span className="block text-muted">{hint}</span>
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        aria-label={t("voice.outputVolume")}
+        side="top"
+        align="center"
+        className="w-60 space-y-2 p-3"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (document.activeElement === document.body) anchor.current?.focus();
+        }}
+      >
+        <div className="flex items-center justify-between text-xs font-medium">
+          {t("voice.outputVolume")}
+          <span role="status" className="tabular-nums">
+            {volume === undefined ? "—" : `${volume}%`}
+          </span>
+        </div>
+        <p className="text-[11px] text-muted">{t("controls.scenes.scope")}</p>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full"
+          aria-busy={busy}
+          aria-disabled={busy || volume === undefined || volume === next}
+          disabled={volume === undefined || (!busy && volume === next)}
+          onClick={() => void toggleOutputPreset()}
+        >
+          <ActionIcon className="size-3.5" aria-hidden />
+          {volume === next
+            ? t("controls.scenes.minimum")
+            : t(undo ? "controls.scenes.restore" : "controls.scenes.reduce", { volume: next })}
+        </Button>
+        {failed && <p role="alert" className="text-xs text-danger">{t("controls.scenes.error")}</p>}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /**
  * The single voice group of stage P26 (ADR 0038).
  *
@@ -122,7 +242,6 @@ export function VoiceControls({ className }: { className?: string }) {
     (store) => store.settings?.voice.activationThresholdDb ?? -45,
   );
   const openStreamDialog = useAppStore((app) => app.openStreamDialog);
-  const openSettings = useAppStore((app) => app.openSettings);
   const camera = useStreamStore((stream) => stream.local.camera);
   const streaming = useStreamStore((stream) => stream.local.streaming);
   const [gateOpen, setGateOpen] = useState(false);
@@ -176,7 +295,7 @@ export function VoiceControls({ className }: { className?: string }) {
     ? t("controls.leaveHint", { channel: voiceChannel.name })
     : t("channel.leave");
 
-  function chooseGate(mode: GateMode["mode"]) {
+  async function chooseGate(mode: GateMode["mode"]) {
     setGateOpen(false);
     const next: GateMode =
       mode === "voiceActivation"
@@ -186,7 +305,9 @@ export function VoiceControls({ className }: { className?: string }) {
             hold_ms: 300,
           }
         : { mode };
-    void runCoreAction(() => coreApi.setVoiceGate(next));
+    // Route through settingsStore so the dedicated IPC is serialized with
+    // full settings writes and the mirror follows the persisted gate.
+    await runCoreAction(() => useSettingsStore.getState().setGate(next));
   }
 
   async function leave() {
@@ -337,12 +458,7 @@ export function VoiceControls({ className }: { className?: string }) {
           }}
           testId="control-share"
         />
-        <ControlButton
-          icon={SlidersHorizontal}
-          label={t("controls.soundSettings")}
-          onClick={() => openSettings("voice")}
-          testId="control-sound-settings"
-        />
+        <SoundSettings />
 
         <span
           aria-hidden

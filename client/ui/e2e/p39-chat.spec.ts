@@ -32,14 +32,15 @@ test.describe("P39 typing indicator", () => {
 test.describe("P39 message reactions", () => {
   test("adds and removes a reaction with the keyboard", async ({ page }) => {
     await openChat(page, "channel=1&view=chat");
-    // Message 1 is Anya's. The fixture user moderates the channel, so the
-    // panel opens on "delete" first; the reaction trigger follows it.
+    // The fixture moderator can delete Anya's message and reply to it.
     const row = page.locator('[data-message-id="1"]');
     await expect(row).toBeVisible();
 
     await row.focus();
     await page.keyboard.press("Shift+F10");
     await expect(row.getByTestId("message-delete")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(row.getByTestId("message-reply")).toBeFocused();
     await page.keyboard.press("Tab");
     const add = row.getByTestId("message-add-reaction");
     await expect(add).toBeFocused();

@@ -339,6 +339,11 @@ export function MusicCard({
     return () => window.clearTimeout(timer);
   }, [frameKey, error, hostUrl, mayLoad, trackLoaded, trackUrl]);
 
+  const seekWidget = useCallback((ms: number) => {
+    commandedSeek.current = { ms, until: Date.now() + COMMAND_ECHO_MS };
+    send({ type: "seek", ms });
+  }, [send]);
+
   useEffect(() => {
     if (!ready || !trackLoaded || music === null || error) {
       return;
@@ -358,29 +363,27 @@ export function MusicCard({
     }
     lastSyncRevision.current = decision.revision;
     if (decision.action === "seek") {
-      commandedSeek.current = {
-        ms: decision.positionMs,
-        until: Date.now() + COMMAND_ECHO_MS,
-      };
-      send({ type: "seek", ms: decision.positionMs });
+      seekWidget(decision.positionMs);
     }
-  }, [ready, trackLoaded, music, error, send]);
+  }, [ready, trackLoaded, music, error, seekWidget]);
+
+  const catchUp = useCallback(() => {
+    const current = musicRef.current;
+    if (!current || current.paused) return;
+    const target = musicPositionAt(false, current.positionMs, receivedAt.current, performance.now());
+    if (Math.abs(positionRef.current - target) > MUSIC_SEEK_THRESHOLD_MS) {
+      seekWidget(target);
+    }
+  }, [seekWidget]);
 
   const followPlayingTrack =
     ready && trackLoaded && music !== null && !music.paused &&
     !isStarter && !localMuted && !needsClick && !error;
   useEffect(() => {
     if (!followPlayingTrack) return;
-    const timer = window.setInterval(() => {
-      const current = musicRef.current;
-      if (!current || current.paused) return;
-      const target = musicPositionAt(false, current.positionMs, receivedAt.current, performance.now());
-      if (Math.abs(positionRef.current - target) > MUSIC_SEEK_THRESHOLD_MS) {
-        send({ type: "seek", ms: target });
-      }
-    }, RESYNC_INTERVAL_MS);
+    const timer = window.setInterval(catchUp, RESYNC_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [followPlayingTrack, send]);
+  }, [followPlayingTrack, catchUp]);
 
   // Ignore brief noise and keep the level steady through pauses between words.
   useEffect(() => {
@@ -446,6 +449,8 @@ export function MusicCard({
   }
 
   function listen() {
+    // The room clock kept advancing while the widget waited for a gesture.
+    catchUp();
     suppressEcho("play");
     useMusicStore.getState().setNeedsClick(false);
     send({ type: "play" });

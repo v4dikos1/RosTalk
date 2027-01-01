@@ -8,7 +8,31 @@ import { useCoreStore } from "@/store/coreStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
-import { currentVoiceChannelId, joinVoiceChannel } from "./channels";
+import { currentVoiceChannelId, joinVoiceChannel, unreadQueue } from "./channels";
+
+describe("unreadQueue", () => {
+  it("prioritizes mentions, then follows tree order and stable peer ids", () => {
+    const state = structuredClone(fixtureState);
+    const item = (channelId: number, peerUserId = 0, mentions = 0) => ({
+      channelId, peerUserId, mentions, unread: 1, peerNickname: "",
+      lastReadMessageId: 0, lastMessageId: 1,
+    });
+    const order = [
+      item(2, 0, 1), { ...item(0, 11, 1), unread: 0 },
+      item(100), item(1), item(0, 2), item(0, 12),
+    ];
+    state.unread = [
+      ...order, item(0, state.selfUserId), item(999),
+      { ...item(3), unread: 0 }, item(0), item(4, 2),
+    ].reverse();
+    expect(unreadQueue(state)).toEqual(order);
+    state.unread.reverse().forEach((entry, index) => {
+      entry.lastMessageId = 100 + index;
+    });
+    expect(unreadQueue(state)).toEqual(order);
+    expect(unreadQueue(null)).toEqual([]);
+  });
+});
 
 describe("joinVoiceChannel", () => {
   beforeEach(() => {

@@ -86,7 +86,10 @@ export function DiagnosticsSection() {
         <p className="mt-1 text-[11px] leading-snug text-muted">
           {t("settings.diagnostics.hint")}
         </p>
-        <div className="mt-3 flex items-start justify-between gap-4">
+        <div
+          className="mt-3 flex items-start justify-between gap-4"
+          data-setting-id="diagnostics.enabled"
+        >
           <div className="min-w-0">
             <p className="text-[13px] font-medium text-foreground">
               {t("settings.diagnostics.enabled")}
@@ -125,6 +128,7 @@ export function DiagnosticsSection() {
           disabled={exporting}
           onClick={() => void exportReport()}
           data-testid="diagnostics-export"
+          data-setting-id="diagnostics.export"
         >
           {exporting ? (
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
@@ -149,7 +153,10 @@ export function DiagnosticsSection() {
         ) : null}
       </div>
 
-      <div className="rounded-md border border-border p-3">
+      <div
+        className="rounded-md border border-border p-3"
+        data-setting-id="diagnostics.clear"
+      >
         <SectionTitle>{t("settings.diagnostics.clearTitle")}</SectionTitle>
         <p className="text-[11px] leading-snug text-muted">
           {t("settings.diagnostics.clearHint")}

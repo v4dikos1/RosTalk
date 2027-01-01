@@ -22,18 +22,20 @@ export function SettingRow({
   label,
   hint,
   help,
+  settingId,
   children,
 }: {
   label: string;
   hint?: string;
   help?: string;
+  settingId?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   const [helpOpen, setHelpOpen] = useState(false);
 
   return (
-    <div data-setting-row className="py-2">
+    <div data-setting-row data-setting-id={settingId} className="py-2">
       <div className="grid grid-cols-[200px_minmax(0,1fr)] items-center gap-x-5">
         <div className="flex min-w-0 items-center gap-1">
           <p className="min-w-0 break-words text-[13px] font-medium text-foreground">
@@ -70,7 +72,12 @@ export function SettingRow({
             </Tooltip>
           ) : null}
         </div>
-        <div className="flex min-w-0 items-center gap-2">{children}</div>
+        <div
+          data-setting-control
+          className="flex min-w-0 items-center gap-2"
+        >
+          {children}
+        </div>
       </div>
       {hint ? (
         <p className="mt-1 break-words text-[11px] text-muted">{hint}</p>
